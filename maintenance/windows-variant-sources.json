@@ -28,7 +28,7 @@
   "src/desktop/authority.py:authenticate_local -> src.desktop.platform.windows_authority:authenticate_local": "2f7f9f8cf2804f40ab0a018b9b03a13efaab485aed3762ff0388c9c8c98ebac1",
   "src/desktop/commands.py:__init__ -> src.desktop.platform.windows_desktop:journal_store_init": "f816e45602cfaec388ee03afd4e3eec6e6b52e856801ee139755c9a0a205e785",
   "src/desktop/commands.py:close -> src.desktop.platform.windows_desktop:journal_store_close": "b563486d485c1d638498379d33ab36e03f2edb1eb3fb8bb3bf707cf901814df0",
-  "src/desktop/computer_binding.py:start -> src.desktop.platform.windows_desktop:computer_binding_start": "752504afeb8237912b63439864a2125719006c89d149f50d59570c1aaa164c21",
+  "src/desktop/computer_binding.py:start -> src.desktop.platform.windows_desktop:computer_binding_start": "4ce47b2c6ca961c495bfc8046a5ca58af353f78ca053918b9b90c3f36dca6774",
   "src/desktop/ipc.py:start -> src.desktop.platform.windows_ipc:ipc_server_start": "9f40948c3f3b0c168a1ba8d6b971e74445e5a06dd4f28d627b359b8bc71b8a73",
   "src/desktop/ipc_auth.py:load_token -> src.desktop.platform.windows_desktop:load_token": "b899ea8714957febe12b97bf60ce0abd9bf5b6df07465f7778e415e76ed4745f",
   "src/desktop/local_client.py:connect -> src.desktop.platform.windows_ipc:local_client_connect": "a7d8d7ec9eb8129ea2387ed49acb2f4b7323b2a62537d5eabbacce0f1d129414",

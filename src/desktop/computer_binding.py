@@ -37,6 +37,8 @@ class _RequestBinding:
     context: RequestContext
     active: bool = True
     turn: object = None
+    # The turn's own verdict at finish_turn: None until the tool loop reports it.
+    completed: bool | None = None
 
 
 class ComputerForegroundBinding(ComputerIntegration):
@@ -166,10 +168,17 @@ class ComputerForegroundBinding(ComputerIntegration):
             and tool_scope_allows(grant.tool_name)
         )
 
-    async def finish_turn(self, st):
+    async def finish_turn(self, st, *, completed: bool = True):
         # Retained runner's cancellation observer is a child of this request.
         # Cleanup never becomes a fresh observation or input authorization.
-        return await self.controller.finish_turn(self._context(st, cleanup=True))
+        context = self._context(st, cleanup=True)
+        binding = self._requests.get()
+        # A cancellation or failure is final: a later report cannot undo it.
+        binding.completed = completed is True and binding.completed is not False
+        if binding.completed:
+            # A clean X11 turn end pauses the task for the next visual request.
+            return await self.controller.finish_turn(context)
+        return await self.controller.finish_turn(context, completed=False)
 
     async def leave_request(self, token):
         binding = self._requests.get()
@@ -181,7 +190,11 @@ class ComputerForegroundBinding(ComputerIntegration):
         try:
             # Cleanup uses the already-recorded exact lineage, even after owner
             # revocation, cancellation or terminal persistence. Never a replay.
-            return await self.controller.finish_turn(binding.context)
+            # Only a turn that reported a clean end keeps its paused X11 task;
+            # any other request stops whatever it still holds.
+            if binding.completed is True:
+                return await self.controller.finish_turn(binding.context)
+            return await self.controller.finish_turn(binding.context, completed=False)
         finally:
             self._requests.reset(token)
 
@@ -369,6 +382,7 @@ class ComputerBindingService:
                 self._integration = integration
                 self.controller = integration.controller
             self.controller.authorize = self._authorize
+            self.controller.management_authority_check = self._authority_check
             self.controller.enabled = bool(self.settings.config.computer.enabled)
             if self._backend_factory is not None:
                 self.controller.backend_factory = self._backend_factory
@@ -387,6 +401,19 @@ class ComputerBindingService:
             and self.permissions.get_request_owner() is binding[1]
             and context.owner_id == binding[1].owner_id and context.host_id == "localhost"
         )
+
+    def _authority_check(self, context):
+        """A live-reconcile probe's recheck that the bound owner is still accepted.
+
+        Captured in the owner's own management task. The probe calls it from its
+        task, so it checks the owner's authority rather than the task.
+        """
+        if not self._authorize(context):
+            return None
+        owner = self._bindings.get()[1]
+        return lambda: bool(self._started and not self._closed
+                            and self.authority.accepts(owner)
+                            and self.permissions.get_request_owner() is owner)
 
     @staticmethod
     def _params(method, params):

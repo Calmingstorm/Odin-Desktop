@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.10.0]
+
+**Computer use keeps its place between replies, and GPT-6.2 is here.** Linux, Windows and macOS (Odin 4.27.0
+through 4.30.0).
+
+- **Computer use pauses at the end of a reply instead of closing (Linux, X11).** Odin lets go of the mouse and
+  keyboard but keeps the task. Your next message that needs the screen resumes it with a fresh view, and Odin never
+  repeats an action from the earlier reply. A reply you stop, or one that fails, still closes the task. Also from Odin
+  4.27.0 to 4.27.4:
+  - When you move the mouse or another window takes focus, Odin brings back the exact window it was using without
+    clicking, including a dialog of the same app.
+  - If you press a key just as Odin is about to act, it waits and tries once more.
+  - Batches are larger: up to 16 actions, 512 stroke points and 1,024 typed characters.
+  - Painting over earlier strokes no longer stops a batch, long text goes into a field in one action, and a webcam or
+    keyboard that reconnects no longer ends a stroke.
+  - A window that another app opens and closes somewhere on the desktop no longer voids Odin's next action.
+  - A task can run for 4 hours, closing after 30 idle minutes, with up to 2,000 actions (it was 20 minutes and 200).
+  - **Check recovery** in Settings → Tools can close a stuck task while its controller is still running, once Odin
+    proves that its own virtual input devices have every key and button up. Settings shows that as "Cleanup proof".
+    It does not cover your physical keyboard and mouse.
+  - The computer-use tool descriptions are about three quarters shorter.
+- **GPT-6.2 Astra and Sol lead every Codex model list.** `gpt-6.2-astra` is first and `gpt-6.2-sol` second for the
+  main chat, agents, background work and automatic agent selection. Both accept efforts `low` through `max` (not
+  `none`), with usable input budgets of 921,597 tokens. New profiles keep their defaults, and a list of models you
+  chose is not changed.
+- **Fixes from Odin 4.27.6, 4.29.0 and 4.30.0:**
+  - A long answer from a reply that used many tools is remembered whole. It was cut to its last paragraph, so a
+    follow-up lost what it said. The newest 20 messages (it was 12) always skip the keyword filter.
+  - Checking a running job whose output keeps growing no longer draws a false "no new output" warning that could stop
+    the reply.
+  - `post_file` reads a local file off the main loop, at most 25 MB plus one byte. A named pipe or a device is refused,
+    and a file that is too large reports its real size.
+  - A web page that fails to load says why (name not resolved, timed out, connection failed) instead of "blocked by
+    client". `fetch_url` says "timed out (15-second per-request limit)" and answers HTTP 403 with a fixed explanation,
+    and `web_search` decodes HTML entities once.
+  - A `${VAR}` placeholder inside a comment in the configuration no longer stops Odin from starting.
+
 ## [1.9.0]
 
 **Odin can act on the first agent that finishes.** Linux, Windows and macOS (Odin 4.26.0).

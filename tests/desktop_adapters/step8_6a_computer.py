@@ -61,6 +61,9 @@ CORPUS_EXCLUSIONS = {
         {'case':'test_attached_http_provenance_capabilities_and_public_null_app','reviewer':'Claude, review of step 8 part 4','reason':'Removed Odin web UI HTTP GET /api/computer attached status projection.','source_path':'tests/test_computer_product_status_r11.py','source_sha256':'550799804cd6fbb4c3334d2e5c3570971edf93bb1762d1215c88ea8f8f0f40bb'},
         {'case':'test_http_retains_isolated_fixed_launch_list_and_capability_fallback','reviewer':'Claude, review of step 8 part 4','reason':'Removed Odin web UI HTTP GET /api/computer isolated launch-list projection.','source_path':'tests/test_computer_product_status_r11.py','source_sha256':'550799804cd6fbb4c3334d2e5c3570971edf93bb1762d1215c88ea8f8f0f40bb'}
     ],
+    'test_computer_identity_sequences_r21': [
+        {'case': 'test_exact_source_lifecycle_gate_precedes_identity_dispatch', 'reviewer': 'Claude, Odin Desktop 1.10.0 carry of Odin 4.27.0 (PR #749)', 'reason': "Odin 4.27.0 recovers an exact X11 target before a sequence's identity dispatch, so this case's lifecycle gate order changed; Odin's 4.30.0 version runs in tests/test_desktop_odin_4300_computer_identity_sequences_r21.py", 'source_path': 'tests/test_computer_identity_sequences_r21.py', 'source_sha256': '3ce2e7d22070ce4c670b3ba58a8f17871b4fbfffd355273cd9a9dad62055ed7b'}
+    ],
     'test_computer_scope_readiness_r13': [
         {'case':'test_http_retains_only_known_scope_failure_reasons','reviewer':'Claude, review of step 8 part 4','reason':'Removed Odin web UI HTTP GET /api/computer bearer-authenticated scope diagnostic projection.','source_path':'tests/test_computer_scope_readiness_r13.py','source_sha256':'f3c4f80c1d8aafa864c1781355698f17cb03228f72b759cf1ee8430e996c646b'}
     ]

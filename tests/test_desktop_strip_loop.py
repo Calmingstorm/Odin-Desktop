@@ -129,6 +129,41 @@ ODIN_422_LOOP_EDITS = {
 }
 
 
+
+# Odin 4.27.0's own edits (#749): the turn's outcome reaches the computer finalizer, so a
+# completed turn pauses an X11 task and a cancelled or failed one stops it.
+ODIN_427_LOOP_EDITS = {
+    "_stop_computer_turn": (
+        ("async def _stop_computer_turn(self, st):\n",
+         "async def _stop_computer_turn(self, st, *, completed: bool = True):\n"),
+        ("                await computer.finish_turn(st)\n",
+         "                if completed:\n"
+         "                    await computer.finish_turn(st)\n"
+         "                else:\n"
+         "                    await computer.finish_turn(st, completed=False)\n"),
+    ),
+}
+ODIN_427_RUN_WITH_GUARDS = (
+    ("        async def observe_cancel():\n"
+     "            await st._cancel.wait()\n"
+     "            await self._stop_computer_turn(st)\n",
+     "        completed = False\n"
+     "\n"
+     "        async def observe_cancel():\n"
+     "            await st._cancel.wait()\n"
+     "            await self._stop_computer_turn(st, completed=False)\n"),
+    ("                    result = (stop_result, *result[1:])\n"
+     "            return result\n",
+     "                    result = (stop_result, *result[1:])\n"
+     "            completed = not cancelled and not bool(result[2]) and bool(terminal_confirmed)\n"
+     "            return result\n"),
+    ("            await self._stop_computer_turn(st)\n"
+     "            if computer_stop_observer is not None:\n",
+     "            await self._stop_computer_turn(st, completed=completed"
+     " and not st._cancel.is_set())\n"
+     "            if computer_stop_observer is not None:\n"),
+)
+
 def test_all_unadapted_loop_phase_bodies_are_byte_identical():
     path = "src/discord/tool_loop.py"
     baseline = _methods(_baseline(path), "ToolLoopRunner")
@@ -139,7 +174,7 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
         carried = carried.replace(old, new)
     assert desktop["_audit_loop_tool_outcome"] == carried
     guarded = baseline["_run_with_guards"]
-    for old, new in ODIN_418_RUN_WITH_GUARDS:
+    for old, new in (*ODIN_418_RUN_WITH_GUARDS, *ODIN_427_RUN_WITH_GUARDS):
         assert guarded.count(old) == 1, old
         guarded = guarded.replace(old, new)
     assert desktop["_run_with_guards"] == guarded
@@ -153,7 +188,8 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
         assert baseline[name].count(close) == 1, name
         reports = f'        self._channel_state.close_reports(st._ch_id, st._req_id, "{reason}")\n'
         assert desktop[name] == baseline[name].replace(close, reports + close), name
-    for name, edits in (*ODIN_421_LOOP_EDITS.items(), *ODIN_422_LOOP_EDITS.items()):
+    for name, edits in (*ODIN_421_LOOP_EDITS.items(), *ODIN_422_LOOP_EDITS.items(),
+                        *ODIN_427_LOOP_EDITS.items()):
         edited = baseline[name]
         for old, new in edits:
             assert edited.count(old) == 1, (name, old)
@@ -166,10 +202,10 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
         # Step 6B replaces only the proxy/removed prompt parameter and adds
         # admitted owner checks. Real execution is exercised by background_core.
         "_prepare_loop_turn", "dispatch_loop_tool_inner",
-        # Exactly Odin 4.17's, 4.18's, 4.19's, 4.21's and 4.22's edits, pinned above.
+        # Exactly Odin 4.17's, 4.18's, 4.19's, 4.21's, 4.22's and 4.27's edits, pinned above.
         "_audit_loop_tool_outcome", "_run_with_guards",
         "_run_chat_iterations", "_stopped", "_suspend_turn",
-        *ODIN_421_LOOP_EDITS, *ODIN_422_LOOP_EDITS,
+        *ODIN_421_LOOP_EDITS, *ODIN_422_LOOP_EDITS, *ODIN_427_LOOP_EDITS,
     }
     assert baseline.keys() == desktop.keys()
     for name in baseline.keys() - adapted:

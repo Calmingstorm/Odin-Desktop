@@ -104,18 +104,25 @@ MAX_STORED_SEGMENTS = 100     # per-session cap on stored segments (oldest dropp
 KEEP_TAIL_MIN = 20            # always retain at least this many raw recent messages
 
 # Relevance scoring constants
-RELEVANCE_KEEP_RECENT = 12  # always include the most recent N messages
+# The newest N messages are not judged by the keyword filter (12 until #767).
+# They are not sent unconditionally: the token budget is applied afterwards and
+# has its own floor, BUDGET_KEEP_RECENT.
+RELEVANCE_KEEP_RECENT = 20
 RELEVANCE_MIN_SCORE = 0.08  # minimum overlap score to include an older message
 RELEVANCE_MAX_OLDER = 40  # max older messages to include beyond recent window
 
-# Tool output summarization constants. These cap what the bot REMEMBERS of
-# its own responses after an operation ends (the user always sees the full
-# response on Discord). Raised from 500/1500 — the old caps meant a long
-# investigation survived in history as a half-KB stub, forcing tools to
-# rediscover results on follow-up requests.
+# What the bot REMEMBERS of a text-only (no-tool) response after it ends (the
+# user always sees the full response on Discord). A response from a turn that
+# used tools is stored as written: cutting it to its last paragraph left
+# follow-up requests with nothing to refer to (#768).
+CHAT_RESPONSE_MAX_CHARS = 4000  # max chars for text-only (no-tool) response in history
+
+# Desktop only: Odin 4.29.0 (#768) removed summarize_tool_response and these two
+# constants with its last caller. Desktop's frozen copy of Odin's
+# tests/test_sessions_manager.py imports the function at module level and its
+# gate forbids editing that copy, so the function stays here, called by nothing.
 TOOL_SUMMARY_THRESHOLD = 10  # summarize when this many tool calls occurred
 TOOL_SUMMARY_MAX_CHARS = 2000  # max chars for summarized tool response in history
-CHAT_RESPONSE_MAX_CHARS = 4000  # max chars for text-only (no-tool) response in history
 
 # Max chars of each source message fed into a compaction summary. Must be at
 # least CHAT_RESPONSE_MAX_CHARS or assistant responses (which persist up to
@@ -793,7 +800,7 @@ class SessionManager:
         candidate_msgs = session.messages[-max_messages:]
 
         if current_query and len(candidate_msgs) > RELEVANCE_KEEP_RECENT:
-            # Always include the most recent messages unconditionally
+            # The newest messages bypass the keyword filter (the budget pass still applies)
             recent = candidate_msgs[-RELEVANCE_KEEP_RECENT:]
             older = candidate_msgs[:-RELEVANCE_KEEP_RECENT]
 

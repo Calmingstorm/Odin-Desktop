@@ -145,6 +145,21 @@ def test_every_changed_catalog_name_description_and_schema_is_exact_c1_c3():
                     assert model["description"].count(old) == 1
                     model["description"] = model["description"].replace(
                         old, f"gpt-6.1-terra = {terra}; {old}", 1)
+                    # Odin 4.30.0 (#776), carried: gpt-6.2-astra then gpt-6.2-sol lead the list.
+                    astra = ("newest flagship (GPT-6.2): preferred for the hardest, highest-stakes "
+                             "work, ahead of gpt-6-astra; rejects effort 'none'")
+                    sol = ("newest Sol (GPT-6.2): preferred for complex coding, debugging, and "
+                           "multi-step agentic work that needs applied, verified changes, ahead of "
+                           "gpt-6.1-sol; reserve gpt-6.2-astra for the hardest problems; rejects "
+                           "effort 'none'")
+                    old = "gpt-6-astra (flag"
+                    assert tool["description"].count(old) == 1
+                    tool["description"] = tool["description"].replace(
+                        old, f"gpt-6.2-astra ({astra}), gpt-6.2-sol ({sol}), {old}", 1)
+                    old = "gpt-6-astra = flag"
+                    assert model["description"].count(old) == 1
+                    model["description"] = model["description"].replace(
+                        old, f"gpt-6.2-astra = {astra}; gpt-6.2-sol = {sol}; {old}", 1)
                 if name == "send_to_agent":  # Odin 4.19, carried: reports route elsewhere
                     tool["description"] += (
                         " For interim reports to your spawner, use report_to_parent, "

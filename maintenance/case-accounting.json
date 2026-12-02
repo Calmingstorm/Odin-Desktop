@@ -3916,12 +3916,12 @@
           "source_sha256": "4a3dceb4c44fdf7590b463b3a3a39e443ffc899fa7008d9db9a2b4332626fe0c",
           "disposition": "executable",
           "executable": [
-            "tests/test_desktop_odin_4250_cases.py::test_agent_allowlist_entries_returns_legacy_defaults_as_a_list"
+            "tests/test_desktop_odin_4300_agent_tool_policy_branch_coverage.py::test_agent_allowlist_entries_returns_legacy_defaults_as_a_list"
           ],
           "replacement_cases": [],
           "collection_evidence": ".test-state/additional-desktop-boundaries.xml",
           "triage_source": null,
-          "reason": "Odin 4.25.0 (PR #743) adds gpt-6.1-terra to the legacy default list, so the frozen case is superseded; Odin's 4.25.0 version runs under the same name in tests/test_desktop_odin_4250_cases.py. Execution and independent review remain separate acceptance gates.",
+          "reason": "Odin 4.25.0 (PR #743) and 4.30.0 (PR #776) extend the legacy default list (gpt-6.1-terra; gpt-6.2-astra and gpt-6.2-sol first), so the frozen case is superseded; Odin's 4.30.0 version runs under the same name in tests/test_desktop_odin_4300_agent_tool_policy_branch_coverage.py. Execution and independent review remain separate acceptance gates.",
           "blocks_phase1": false
         },
         {
@@ -29181,10 +29181,6 @@
       "executable": "tests/test_computer_action_boundaries_r19.py::test_visual_verdict_is_only_raster_evidence[False-False-not_satisfied]"
     },
     {
-      "original": "tests/test_computer_action_boundaries_r19.py::test_hints_survive_but_never_authorize_even_after_delivery",
-      "executable": "tests/test_computer_action_boundaries_r19.py::test_hints_survive_but_never_authorize_even_after_delivery"
-    },
-    {
       "original": "tests/test_computer_actions_contract_r11.py::test_generic_chords_not_an_enum[ctrl+alt+t]",
       "executable": "tests/test_computer_actions_contract_r11.py::test_generic_chords_not_an_enum[ctrl+alt+t]"
     },
@@ -29503,26 +29499,6 @@
     {
       "original": "tests/test_computer_actions_r4.py::test_expired_grounding_denies_input[authorization]",
       "executable": "tests/test_computer_actions_r4.py::test_expired_grounding_denies_input[authorization]"
-    },
-    {
-      "original": "tests/test_computer_actions_r4.py::test_environment_counts_and_deadlines[existing]",
-      "executable": "tests/test_computer_actions_r4.py::test_environment_counts_and_deadlines[existing]"
-    },
-    {
-      "original": "tests/test_computer_actions_r4.py::test_environment_counts_and_deadlines[count]",
-      "executable": "tests/test_computer_actions_r4.py::test_environment_counts_and_deadlines[count]"
-    },
-    {
-      "original": "tests/test_computer_actions_r4.py::test_environment_counts_and_deadlines[task_deadline]",
-      "executable": "tests/test_computer_actions_r4.py::test_environment_counts_and_deadlines[task_deadline]"
-    },
-    {
-      "original": "tests/test_computer_actions_r4.py::test_environment_counts_and_deadlines[wall_deadline]",
-      "executable": "tests/test_computer_actions_r4.py::test_environment_counts_and_deadlines[wall_deadline]"
-    },
-    {
-      "original": "tests/test_computer_actions_r4.py::test_environment_counts_and_deadlines[disabled]",
-      "executable": "tests/test_computer_actions_r4.py::test_environment_counts_and_deadlines[disabled]"
     },
     {
       "original": "tests/test_computer_actions_r4.py::test_only_measured_matching_postconditions_verify[ok_only-unknown]",
@@ -30301,16 +30277,8 @@
       "executable": "tests/test_computer_attached_controller_r5.py::test_not_created_claim_requires_backend_no_device_contract[None]"
     },
     {
-      "original": "tests/test_computer_audit_reason_codes.py::test_all_fixed_computer_boundary_codes_are_audited_or_documented_internal",
-      "executable": "tests/test_computer_audit_reason_codes.py::test_all_fixed_computer_boundary_codes_are_audited_or_documented_internal"
-    },
-    {
       "original": "tests/test_computer_audit_reason_codes.py::test_regression_codes_cannot_silently_fall_back_to_internal",
       "executable": "tests/test_computer_audit_reason_codes.py::test_regression_codes_cannot_silently_fall_back_to_internal"
-    },
-    {
-      "original": "tests/test_computer_audit_reason_codes.py::test_approved_audit_vocabulary_is_not_silently_shrunk",
-      "executable": "tests/test_computer_audit_reason_codes.py::test_approved_audit_vocabulary_is_not_silently_shrunk"
     },
     {
       "original": "tests/test_computer_audit_reason_codes.py::test_every_allowlisted_code_survives_and_runtime_text_stays_generic",
@@ -37869,142 +37837,6 @@
       "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_pixels_keyboard_only_and_no_replay[drag-fields3-isolated]"
     },
     {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_hyprland_predispatch_focus_recovery_registers_fresh_binding_never_dispatches",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_hyprland_predispatch_focus_recovery_registers_fresh_binding_never_dispatches"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_hyprland_recovery_rechecks_pending_receipt_before_fresh_binding_or_input",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_hyprland_recovery_rechecks_pending_receipt_before_fresh_binding_or_input"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_pause_cancels_inflight_hyprland_recovery_before_backend_pause_waits",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_pause_cancels_inflight_hyprland_recovery_before_backend_pause_waits"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_x11_predispatch_binding_failure_does_not_call_hyprland_recovery",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_x11_predispatch_binding_failure_does_not_call_hyprland_recovery"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change0-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change0-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change0-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change0-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change1-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change1-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change1-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change1-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change2-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change2-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change2-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change2-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change3-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change3-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change3-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change3-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change4-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change4-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change4-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change4-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change5-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change5-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change5-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change5-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change6-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change6-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change6-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change6-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change7-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change7-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change7-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change7-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change8-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change8-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change8-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change8-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change9-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change9-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change9-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change9-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change10-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change10-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change10-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change10-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change11-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change11-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change11-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change11-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change12-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change12-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change12-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change12-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change13-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change13-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change13-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change13-key-fields1]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change14-type-fields0]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change14-type-fields0]"
-    },
-    {
-      "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change14-key-fields1]",
-      "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_native_scope_rejects_before_injection[change14-key-fields1]"
-    },
-    {
       "original": "tests/test_computer_keyboard_grounding_r6.py::test_changed_pixels_does_not_bypass_delivery",
       "executable": "tests/test_computer_keyboard_grounding_r6.py::test_changed_pixels_does_not_bypass_delivery"
     },
@@ -38275,18 +38107,6 @@
     {
       "original": "tests/test_computer_lifecycle_races_r21.py::test_start_rechecks_generation_after_async_authorization",
       "executable": "tests/test_computer_lifecycle_races_r21.py::test_start_rechecks_generation_after_async_authorization"
-    },
-    {
-      "original": "tests/test_computer_lifecycle_races_r21.py::test_resume_failure_after_native_resume_stops_backend[denied]",
-      "executable": "tests/test_computer_lifecycle_races_r21.py::test_resume_failure_after_native_resume_stops_backend[denied]"
-    },
-    {
-      "original": "tests/test_computer_lifecycle_races_r21.py::test_resume_failure_after_native_resume_stops_backend[cancelled]",
-      "executable": "tests/test_computer_lifecycle_races_r21.py::test_resume_failure_after_native_resume_stops_backend[cancelled]"
-    },
-    {
-      "original": "tests/test_computer_lifecycle_races_r21.py::test_resume_failure_after_native_resume_stops_backend[capture]",
-      "executable": "tests/test_computer_lifecycle_races_r21.py::test_resume_failure_after_native_resume_stops_backend[capture]"
     },
     {
       "original": "tests/test_computer_lifecycle_races_r21.py::test_pause_response_reflects_concurrent_stop",
@@ -39361,10 +39181,6 @@
       "executable": "tests/test_computer_r19_effects.py::test_batch_continuation_requires_distributed_local_evidence[None-False]"
     },
     {
-      "original": "tests/test_computer_r19_effects.py::test_repeated_short_path_not_eligible_for_continuation",
-      "executable": "tests/test_computer_r19_effects.py::test_repeated_short_path_not_eligible_for_continuation"
-    },
-    {
       "original": "tests/test_computer_r19_wayland_cleanup.py::test_cleanup_requires_portal_transport_close[True]",
       "executable": "tests/test_computer_r19_wayland_cleanup.py::test_cleanup_requires_portal_transport_close[True]"
     },
@@ -39629,14 +39445,6 @@
       "executable": "tests/test_computer_round14_grounding.py::test_controller_attached_click_tolerates_caret_and_preserves_once_only[scroll]"
     },
     {
-      "original": "tests/test_computer_round14_grounding.py::test_changed_target_and_focus_are_not_authorized[pixels]",
-      "executable": "tests/test_computer_round14_grounding.py::test_changed_target_and_focus_are_not_authorized[pixels]"
-    },
-    {
-      "original": "tests/test_computer_round14_grounding.py::test_changed_target_and_focus_are_not_authorized[focus]",
-      "executable": "tests/test_computer_round14_grounding.py::test_changed_target_and_focus_are_not_authorized[focus]"
-    },
-    {
       "original": "tests/test_computer_round14_grounding.py::test_four_monitors_follow_focus_only_for_new_observation",
       "executable": "tests/test_computer_round14_grounding.py::test_four_monitors_follow_focus_only_for_new_observation"
     },
@@ -39671,22 +39479,6 @@
     {
       "original": "tests/test_computer_round14_grounding.py::test_stroke_checks_start_once_and_allows_its_own_canvas_changes[polyline]",
       "executable": "tests/test_computer_round14_grounding.py::test_stroke_checks_start_once_and_allows_its_own_canvas_changes[polyline]"
-    },
-    {
-      "original": "tests/test_computer_round14_grounding.py::test_stroke_still_refuses_changed_start_or_native_target_before_press[pixels-drag]",
-      "executable": "tests/test_computer_round14_grounding.py::test_stroke_still_refuses_changed_start_or_native_target_before_press[pixels-drag]"
-    },
-    {
-      "original": "tests/test_computer_round14_grounding.py::test_stroke_still_refuses_changed_start_or_native_target_before_press[pixels-polyline]",
-      "executable": "tests/test_computer_round14_grounding.py::test_stroke_still_refuses_changed_start_or_native_target_before_press[pixels-polyline]"
-    },
-    {
-      "original": "tests/test_computer_round14_grounding.py::test_stroke_still_refuses_changed_start_or_native_target_before_press[focus-drag]",
-      "executable": "tests/test_computer_round14_grounding.py::test_stroke_still_refuses_changed_start_or_native_target_before_press[focus-drag]"
-    },
-    {
-      "original": "tests/test_computer_round14_grounding.py::test_stroke_still_refuses_changed_start_or_native_target_before_press[focus-polyline]",
-      "executable": "tests/test_computer_round14_grounding.py::test_stroke_still_refuses_changed_start_or_native_target_before_press[focus-polyline]"
     },
     {
       "original": "tests/test_computer_runtime_coverage_r10.py::test_accessibility_load_uses_bounded_timeout_once",
@@ -40385,10 +40177,6 @@
       "executable": "tests/test_computer_stop_store_failure_r23.py::test_persistence_failure_keeps_fenced_adapter_for_cleanup_retry[get_session]"
     },
     {
-      "original": "tests/test_computer_stop_store_failure_r23.py::test_failed_stop_cannot_resume_stored_paused_grant",
-      "executable": "tests/test_computer_stop_store_failure_r23.py::test_failed_stop_cannot_resume_stored_paused_grant"
-    },
-    {
       "original": "tests/test_computer_stop_store_failure_r23.py::test_detach_failure_and_store_failure_never_restore_authority",
       "executable": "tests/test_computer_stop_store_failure_r23.py::test_detach_failure_and_store_failure_never_restore_authority"
     },
@@ -40421,52 +40209,8 @@
       "executable": "tests/test_computer_stop_store_failure_r23.py::test_no_live_adapter_read_failure_cannot_preserve_delivery"
     },
     {
-      "original": "tests/test_computer_store_r19.py::test_sequence_reservation_survives_reopen_without_replaying",
-      "executable": "tests/test_computer_store_r19.py::test_sequence_reservation_survives_reopen_without_replaying"
-    },
-    {
-      "original": "tests/test_computer_store_r19.py::test_invalid_sequence_does_not_spend_budget_or_reserve_ids[steps0]",
-      "executable": "tests/test_computer_store_r19.py::test_invalid_sequence_does_not_spend_budget_or_reserve_ids[steps0]"
-    },
-    {
-      "original": "tests/test_computer_store_r19.py::test_invalid_sequence_does_not_spend_budget_or_reserve_ids[steps1]",
-      "executable": "tests/test_computer_store_r19.py::test_invalid_sequence_does_not_spend_budget_or_reserve_ids[steps1]"
-    },
-    {
-      "original": "tests/test_computer_store_r19.py::test_invalid_sequence_does_not_spend_budget_or_reserve_ids[steps2]",
-      "executable": "tests/test_computer_store_r19.py::test_invalid_sequence_does_not_spend_budget_or_reserve_ids[steps2]"
-    },
-    {
-      "original": "tests/test_computer_store_r19.py::test_invalid_sequence_does_not_spend_budget_or_reserve_ids[steps3]",
-      "executable": "tests/test_computer_store_r19.py::test_invalid_sequence_does_not_spend_budget_or_reserve_ids[steps3]"
-    },
-    {
-      "original": "tests/test_computer_store_r19.py::test_sequence_admission_is_atomic[generation]",
-      "executable": "tests/test_computer_store_r19.py::test_sequence_admission_is_atomic[generation]"
-    },
-    {
-      "original": "tests/test_computer_store_r19.py::test_sequence_admission_is_atomic[paused]",
-      "executable": "tests/test_computer_store_r19.py::test_sequence_admission_is_atomic[paused]"
-    },
-    {
-      "original": "tests/test_computer_store_r19.py::test_sequence_admission_is_atomic[expiry]",
-      "executable": "tests/test_computer_store_r19.py::test_sequence_admission_is_atomic[expiry]"
-    },
-    {
-      "original": "tests/test_computer_store_r19.py::test_sequence_admission_is_atomic[budget]",
-      "executable": "tests/test_computer_store_r19.py::test_sequence_admission_is_atomic[budget]"
-    },
-    {
-      "original": "tests/test_computer_store_r19.py::test_reserved_step_and_envelope_conflicts_cannot_alias_input",
-      "executable": "tests/test_computer_store_r19.py::test_reserved_step_and_envelope_conflicts_cannot_alias_input"
-    },
-    {
       "original": "tests/test_computer_store_r19.py::test_failed_second_insert_rolls_back_envelope_first_step_and_budget",
       "executable": "tests/test_computer_store_r19.py::test_failed_second_insert_rolls_back_envelope_first_step_and_budget"
-    },
-    {
-      "original": "tests/test_computer_store_r19.py::test_two_connections_reserve_shared_step_once",
-      "executable": "tests/test_computer_store_r19.py::test_two_connections_reserve_shared_step_once"
     },
     {
       "original": "tests/test_computer_store_r19.py::test_invalid_provenance_never_enters_receipt_or_spends_budget[value0-begin_action]",
@@ -40491,10 +40235,6 @@
     {
       "original": "tests/test_computer_store_r19.py::test_invalid_provenance_never_enters_receipt_or_spends_budget[invalid-begin_sequence]",
       "executable": "tests/test_computer_store_r19.py::test_invalid_provenance_never_enters_receipt_or_spends_budget[invalid-begin_sequence]"
-    },
-    {
-      "original": "tests/test_computer_store_r19.py::test_recovery_rollback_does_not_publish_partial_unknown_receipts",
-      "executable": "tests/test_computer_store_r19.py::test_recovery_rollback_does_not_publish_partial_unknown_receipts"
     },
     {
       "original": "tests/test_computer_store_r19.py::test_canonical_hash_rejects_non_json_values[value0]",
@@ -40693,14 +40433,6 @@
       "executable": "tests/test_computer_task_ownership_r19.py::test_stop_drains_cancelled_watchdog_before_return"
     },
     {
-      "original": "tests/test_computer_task_ownership_r19.py::test_firing_watchdog_does_not_join_its_own_stop",
-      "executable": "tests/test_computer_task_ownership_r19.py::test_firing_watchdog_does_not_join_its_own_stop"
-    },
-    {
-      "original": "tests/test_computer_task_ownership_r19.py::test_stop_without_live_adapter_still_drains_watchdog",
-      "executable": "tests/test_computer_task_ownership_r19.py::test_stop_without_live_adapter_still_drains_watchdog"
-    },
-    {
       "original": "tests/test_computer_task_ownership_r19.py::test_resistant_watchdog_does_not_block_stop",
       "executable": "tests/test_computer_task_ownership_r19.py::test_resistant_watchdog_does_not_block_stop"
     },
@@ -40711,10 +40443,6 @@
     {
       "original": "tests/test_computer_task_ownership_r19.py::test_cancelled_stop_caller_returns_bounded_but_cleanup_remains_owned[True]",
       "executable": "tests/test_computer_task_ownership_r19.py::test_cancelled_stop_caller_returns_bounded_but_cleanup_remains_owned[True]"
-    },
-    {
-      "original": "tests/test_computer_tool_schema_r5.py::test_computer_schema_uses_closed_strict_wrapper_without_changing_canonical_contract",
-      "executable": "tests/test_computer_tool_schema_r5.py::test_computer_schema_uses_closed_strict_wrapper_without_changing_canonical_contract"
     },
     {
       "original": "tests/test_computer_tool_schema_r5.py::test_external_tool_open_schema_uses_envelope_without_claiming_strict_resolution",
@@ -42221,30 +41949,6 @@
       "executable": "tests/test_computer_x11_coverage_r11.py::test_dispatch_lease_recheck_fences_motion_and_key_after_preparation"
     },
     {
-      "original": "tests/test_computer_x11_coverage_r11.py::test_raw_event_loss_permanently_invalidates_endpoint[cookie-physical_event_data_unavailable]",
-      "executable": "tests/test_computer_x11_coverage_r11.py::test_raw_event_loss_permanently_invalidates_endpoint[cookie-physical_event_data_unavailable]"
-    },
-    {
-      "original": "tests/test_computer_x11_coverage_r11.py::test_raw_event_loss_permanently_invalidates_endpoint[null-physical_event_data_unavailable]",
-      "executable": "tests/test_computer_x11_coverage_r11.py::test_raw_event_loss_permanently_invalidates_endpoint[null-physical_event_data_unavailable]"
-    },
-    {
-      "original": "tests/test_computer_x11_coverage_r11.py::test_raw_event_loss_permanently_invalidates_endpoint[code-physical_event_code_invalid]",
-      "executable": "tests/test_computer_x11_coverage_r11.py::test_raw_event_loss_permanently_invalidates_endpoint[code-physical_event_code_invalid]"
-    },
-    {
-      "original": "tests/test_computer_x11_coverage_r11.py::test_raw_event_loss_permanently_invalidates_endpoint[hierarchy-device_topology_changed]",
-      "executable": "tests/test_computer_x11_coverage_r11.py::test_raw_event_loss_permanently_invalidates_endpoint[hierarchy-device_topology_changed]"
-    },
-    {
-      "original": "tests/test_computer_x11_coverage_r11.py::test_raw_event_loss_permanently_invalidates_endpoint[overflow-physical_event_queue_overflow]",
-      "executable": "tests/test_computer_x11_coverage_r11.py::test_raw_event_loss_permanently_invalidates_endpoint[overflow-physical_event_queue_overflow]"
-    },
-    {
-      "original": "tests/test_computer_x11_coverage_r11.py::test_raw_event_filter_mapping_and_text_state",
-      "executable": "tests/test_computer_x11_coverage_r11.py::test_raw_event_filter_mapping_and_text_state"
-    },
-    {
       "original": "tests/test_computer_x11_coverage_r11.py::test_device_state_storage_is_validated_and_freed[null-device_state_unavailable]",
       "executable": "tests/test_computer_x11_coverage_r11.py::test_device_state_storage_is_validated_and_freed[null-device_state_unavailable]"
     },
@@ -42709,10 +42413,6 @@
       "executable": "tests/test_computer_x11_lifecycle_coverage_r11.py::test_serve_retains_attachment_and_rejects_redirect_without_recapturing"
     },
     {
-      "original": "tests/test_computer_x11_lifecycle_coverage_r11.py::test_watch_topology_emits_only_state_changes_then_closes",
-      "executable": "tests/test_computer_x11_lifecycle_coverage_r11.py::test_watch_topology_emits_only_state_changes_then_closes"
-    },
-    {
       "original": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_latin1_legacy_title_remains_eligible[True]",
       "executable": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_latin1_legacy_title_remains_eligible[True]"
     },
@@ -42751,22 +42451,6 @@
     {
       "original": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_resume_requires_current_watcher_shutdown_census[True]",
       "executable": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_resume_requires_current_watcher_shutdown_census[True]"
-    },
-    {
-      "original": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_native_focus_settles_only_outside_sequences_and_modals[False-False]",
-      "executable": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_native_focus_settles_only_outside_sequences_and_modals[False-False]"
-    },
-    {
-      "original": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_native_focus_settles_only_outside_sequences_and_modals[True-False]",
-      "executable": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_native_focus_settles_only_outside_sequences_and_modals[True-False]"
-    },
-    {
-      "original": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_native_focus_settles_only_outside_sequences_and_modals[False-True]",
-      "executable": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_native_focus_settles_only_outside_sequences_and_modals[False-True]"
-    },
-    {
-      "original": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_native_focus_settling_has_a_bounded_capture_budget",
-      "executable": "tests/test_computer_x11_lifecycle_fixes_r21.py::test_native_focus_settling_has_a_bounded_capture_budget"
     },
     {
       "original": "tests/test_computer_x11_native_safety_r11.py::test_invalid_retained_devices_never_fallback[core_xtest_topology_invalid]",
@@ -52517,10 +52201,6 @@
       "executable": "tests/test_desktop_shared_recovery.py::Test_test_computer_orchestration_coverage_r10::test_missing_live_adapter_quarantines_instead_of_claiming_cleanup"
     },
     {
-      "original": "tests/test_computer_orchestration_coverage_r10.py::test_deadline_revokes_owned_session",
-      "executable": "tests/test_desktop_shared_recovery.py::Test_test_computer_orchestration_coverage_r10::test_deadline_revokes_owned_session"
-    },
-    {
       "original": "tests/test_hyprland_recovery_controller.py::test_automatic_handoff_persists_command_and_successor_without_replay",
       "executable": "tests/test_desktop_shared_recovery.py::Test_test_hyprland_recovery_controller::test_automatic_handoff_persists_command_and_successor_without_replay"
     },
@@ -52611,10 +52291,6 @@
     {
       "original": "tests/test_hyprland_recovery_controller.py::test_explicit_fresh_target_preserves_task_not_native_authority",
       "executable": "tests/test_desktop_shared_recovery.py::Test_test_hyprland_recovery_controller::test_explicit_fresh_target_preserves_task_not_native_authority"
-    },
-    {
-      "original": "tests/test_hyprland_recovery_controller.py::test_public_start_fresh_target_restores_only_descriptive_task",
-      "executable": "tests/test_desktop_shared_recovery.py::Test_test_hyprland_recovery_controller::test_public_start_fresh_target_restores_only_descriptive_task"
     },
     {
       "original": "tests/test_hyprland_recovery_controller.py::test_failures_do_not_grant_input[prepare]",
@@ -53146,7 +52822,7 @@
     },
     {
       "original": "tests/test_agent_tool_policy_branch_coverage.py::test_agent_allowlist_entries_returns_legacy_defaults_as_a_list",
-      "executable": "tests/test_desktop_odin_4250_cases.py::test_agent_allowlist_entries_returns_legacy_defaults_as_a_list"
+      "executable": "tests/test_desktop_odin_4300_agent_tool_policy_branch_coverage.py::test_agent_allowlist_entries_returns_legacy_defaults_as_a_list"
     },
     {
       "original": "tests/test_agent_tool_policy_branch_coverage.py::test_agent_allowlist_entries_preserves_configured_object_entries",
@@ -62521,10 +62197,6 @@
       "executable": "tests/test_computer_orchestration_coverage_r10.py::test_bounded_cancellation_reaps_child"
     },
     {
-      "original": "tests/test_computer_orchestration_coverage_r10.py::test_deadline_revokes_owned_session",
-      "executable": "tests/test_computer_orchestration_coverage_r10.py::test_deadline_revokes_owned_session"
-    },
-    {
       "original": "tests/test_computer_orchestration_coverage_r10.py::test_failed_resume_cannot_restore_input[changed]",
       "executable": "tests/test_computer_orchestration_coverage_r10.py::test_failed_resume_cannot_restore_input[changed]"
     },
@@ -63127,10 +62799,6 @@
     {
       "original": "tests/test_hyprland_recovery_controller.py::test_prepare_persistence_failure_never_calls_native_recovery",
       "executable": "tests/test_hyprland_recovery_controller.py::test_prepare_persistence_failure_never_calls_native_recovery"
-    },
-    {
-      "original": "tests/test_hyprland_recovery_controller.py::test_public_start_fresh_target_restores_only_descriptive_task",
-      "executable": "tests/test_hyprland_recovery_controller.py::test_public_start_fresh_target_restores_only_descriptive_task"
     },
     {
       "original": "tests/test_hyprland_recovery_controller.py::test_replacement_same_process_never_inherits_authority[changed0]",
@@ -64799,14 +64467,6 @@
     {
       "original": "tests/test_state_handlers.py::TestMemoryManage::test_unknown_action",
       "executable": "tests/test_state_handlers.py::TestMemoryManage::test_unknown_action"
-    },
-    {
-      "original": "tests/test_strict_tool_adapter.py::test_catalog_strict_and_request_local",
-      "executable": "tests/test_strict_tool_adapter.py::test_catalog_strict_and_request_local"
-    },
-    {
-      "original": "tests/test_strict_tool_adapter.py::test_computer_branch_normalization_and_pre_effect_tripwire",
-      "executable": "tests/test_strict_tool_adapter.py::test_computer_branch_normalization_and_pre_effect_tripwire"
     },
     {
       "original": "tests/test_strict_tool_adapter.py::test_computer_task_context_min_properties",

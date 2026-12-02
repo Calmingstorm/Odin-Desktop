@@ -202,6 +202,18 @@ repeatedly start copies. Forced termination is not a clean shutdown receipt.
    Unknown, refused, incomplete, still-quarantined or release-unverified results
    require operator help, not another input attempt. The current real-core control
    is Reconcile, not a general-purpose Release button.
+4. Since **1.10.0** (Odin 4.27.0), Reconcile can also close a quarantined X11 session
+   whose controller is still running, without restarting the app. It closes only
+   after Odin proves that its own recorded virtual input devices have every key and
+   button up and its workers have stopped; the session's details then show
+   **Cleanup proof**. That proof never covers your physical keyboard and mouse or
+   what the interrupted action did, and anything less keeps the session quarantined.
+
+Also since 1.10.0, an X11 session **pauses at the end of each reply** instead of
+closing: Odin releases the mouse and keyboard and keeps the task, and the next
+request in the same conversation that needs the screen resumes it with a fresh
+view. It never repeats an action from the earlier reply. A stopped or failed reply
+closes the session, as before.
 
 This screen is not a complete native recovery wizard. It does not provide a
 fresh-target/renewed-consent input workflow or permission to replay partial work.

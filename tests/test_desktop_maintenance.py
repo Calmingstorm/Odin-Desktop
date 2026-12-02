@@ -88,6 +88,35 @@ def test_exact_approved_wording_protects_surroundings(frozen, path, tmp_path):
     )
     assert any("surrounding" in e for e in errors)
 
+def test_upstream_carry_is_exact_and_required(frozen, tmp_path):
+    """Odin's own later guard bytes carry; a file without them, or with more, is refused."""
+    path = "src/discord/response_guards.py"
+    before = frozen[path]
+    approved = inventory.approved_wording(path, before)
+    assert b"_WAIT_MP_OUTPUT_BYTES = re.compile(" in approved
+    assert b"(?: uptime=\\d+s)?(?: output_bytes=" not in approved
+    assert inventory.upstream_carried("src/llm/system_prompt.py", b"unchanged") == b"unchanged"
+    evidence = tmp_path / "tests/test_evidence.py"
+    evidence.parent.mkdir()
+    evidence.write_bytes(b"assert True\n")
+    # The two approved swaps alone, without the carried hunks, no longer match.
+    swaps_only = before
+    for old, new in (
+        (b"before Discord delivery.", b"before conversation delivery."),
+        (b"before sending to Discord.", b"before sending to the conversation."),
+    ):
+        swaps_only = swaps_only.replace(old, new, 1)
+    errors = []
+    inventory.validate_delta(tmp_path, delta(path, before, swaps_only), before, swaps_only,
+                             errors, [], [])
+    assert any("surrounding" in e for e in errors)
+    # An anchor that is not exactly once refuses rather than guessing.
+    doubled = before.replace(b"_WAIT_MP_STATUS = re.compile(", b"_WAIT_MP_STATUS = re.compile(", 1)
+    doubled += inventory.UPSTREAM_CARRIES[path][1][0]
+    with pytest.raises(ValueError, match="once"):
+        inventory.approved_wording(path, doubled)
+
+
 def delta(path, before, after):
     return {
         "path": path,

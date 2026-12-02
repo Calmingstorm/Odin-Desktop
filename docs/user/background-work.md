@@ -160,7 +160,9 @@ harness follow-ups for 1.1.
 The merged foreground binding ties computer authority to an admitted live chat
 request, not an agent, workflow, schedule or Work row. Background work cannot
 acquire it. A resumed request has a new input lineage; it cannot reuse old consent
-or observations.
+or observations. Since 1.10.0 an X11 task pauses when a reply ends; only the next
+foreground request in the same conversation that needs the screen resumes it, with
+fresh pixels, never background work.
 
 For **1.0.0**, the app supports Cinnamon/X11, GNOME/Wayland, KDE/Wayland and
 Hyprland. **Computer use is supported on X11 only, at parity with Odin**.

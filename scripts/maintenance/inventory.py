@@ -307,6 +307,47 @@ def manifests(root, blobs):
     }
     return manifest, safety
 
+# Exact upstream hunks carried into a wording-gated file. They apply to the frozen
+# bytes before the approved D7 swaps, each old block exactly once: Odin's own later
+# bytes, never a Desktop edit, so the gate still refuses every other drift.
+UPSTREAM_CARRIES = {
+    "src/discord/response_guards.py": (
+        # Odin 4.30.0 (PR #776, a74c3f2f): the frozen-wait fingerprint reads
+        # output_bytes past optional header fields (carried in Desktop 1.10.0).
+        (b'_WAIT_MP_STATUS = re.compile(\n'
+         b'    r"\\[PID (\\d+)\\] status=(\\w+)(?: exit_code=(-?\\d+))?"\n'
+         b'    r"(?: uptime=\\d+s)?(?: output_bytes=(\\d+))?"\n)\n',
+         b'_WAIT_MP_STATUS = re.compile('
+         b'r"\\[PID (\\d+)\\] status=(\\w+)(?: exit_code=(-?\\d+))?")\n'
+         b'# output_bytes is read on its own, from the rest of the header line only. The\n'
+         b'# process manager puts optional fields (signal=, termination_reason=,\n'
+         b'# effective_shell=, outcome_unknown=) between the status and it, and a fixed\n'
+         b'# field order lost the byte count once effective_shell= was added: every\n'
+         b'# running poll then fingerprinted alike, so output growth looked frozen.\n'
+         b'_WAIT_MP_OUTPUT_BYTES = re.compile(r" output_bytes=(\\d+)")\n'),
+        (b'            pid, status, exit_code, out_bytes = m.groups()\n',
+         b'            pid, status, exit_code = m.groups()\n'
+         b'            line_end = text.find("\\n", m.end())\n'
+         b'            b = _WAIT_MP_OUTPUT_BYTES.search(\n'
+         b'                text, m.end(), line_end if line_end >= 0 else len(text)\n'
+         b'            )\n'
+         b'            out_bytes = b.group(1) if b else ""\n'),
+        (b'                f"{exit_code or \'\'}:{out_bytes or \'\'}"\n',
+         b'                f"{exit_code or \'\'}:{out_bytes}"\n'),
+    ),
+}
+
+
+def upstream_carried(path, original):
+    """The frozen bytes with this path's carried upstream hunks, or the bytes unchanged."""
+    result = original
+    for old, new in UPSTREAM_CARRIES.get(path, ()):
+        if result.count(old) != 1:
+            raise ValueError(f"Upstream carry anchor must occur once: {path}")
+        result = result.replace(old, new, 1)
+    return result
+
+
 def approved_wording(path, original, root=ROOT):
     changes = {}
     if path == "src/discord/response_guards.py":
@@ -334,7 +375,7 @@ def approved_wording(path, original, root=ROOT):
             raise ValueError("Expected exactly nine D7 substitutions")
     if not changes:
         return None
-    result = original
+    result = upstream_carried(path, original)
     for old, new in changes.items():
         if result.count(old) != 1:
             raise ValueError(f"Approved wording anchor must occur once: {path}: {old!r}")

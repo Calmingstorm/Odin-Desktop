@@ -171,10 +171,16 @@ async def test_model_catalog_and_admitted_receiver_action(graph, tmp_path, priva
         async def hook(_message, st):
             st._computer_serving = SimpleNamespace(provider="codex", client=adapter,
                                                   model=adapter.model)
-            with facade.foreground(st, call(operation="start")):
-                result = await facade._handle_computer_session({"operation": "start"})
-                assert result.ok, result
-                grant = json.loads(result.output)
+            start = call(operation="start")
+            with facade.foreground(st, start):
+                view = await facade._handle_computer_session({"operation": "start"})
+                # Odin 4.27.0: an attached start returns its initial view, through the
+                # same invocation-bound image gate as an observation.
+                assert isinstance(view, dict) and "__image_block__" in view, view
+                assert '"state":"active"' in view["__prompt__"]
+                await facade.validate_delivery(st, start, view)
+                session = facade.controller.store.find_session(facade._context(st))
+                grant = {"session_id": session.session_id, "generation": session.generation}
             block = call("computer_observe")
             with facade.foreground(st, block):
                 image = await facade._handle_computer_observe({"session_id": grant["session_id"],

@@ -389,6 +389,32 @@ ODIN_4220_CASE_REASONS = {
     },
 }
 
+# Desktop 1.10.0 carries Odin 4.27.0-4.27.4 (PRs #749-#754): Odin rewrote one case in each of
+# two restored computer suites for the new X11 recovery and frame rules. A separate authority
+# for exactly these cases; each suite's other retirements keep their own (see
+# _case_retirements). Their 4.30.0 versions run in tests/test_desktop_odin_4300_*.py.
+ODIN_4300_REVIEWER = "Claude, Odin Desktop 1.10.0 carry of Odin 4.27.0 (PR #749)"
+ODIN_4300_CASE_SOURCE_SHA256 = {
+    "tests/test_computer_identity_sequences_r21.py":
+        "3ce2e7d22070ce4c670b3ba58a8f17871b4fbfffd355273cd9a9dad62055ed7b",
+    "tests/test_computer_native_vision_r5.py":
+        "41fd36c3afe06c24f1221d9a809fba96efddd4f77d12878080f6a4984b6681c7",
+}
+ODIN_4300_CASE_REASONS = {
+    "tests/test_computer_identity_sequences_r21.py": {
+        "test_exact_source_lifecycle_gate_precedes_identity_dispatch": (
+            "Odin 4.27.0 recovers an exact X11 target before a sequence's identity dispatch, so t"
+            "his case's lifecycle gate order changed; Odin's 4.30.0 version runs in tests/test_de"
+            "sktop_odin_4300_computer_identity_sequences_r21.py"),
+    },
+    "tests/test_computer_native_vision_r5.py": {
+        "test_real_aiohttp_serialized_request_preserves_pixels_and_correlation": (
+            "Odin 4.27.1 keeps ten recent frames in view, so this case's two-frame trim no longer"
+            " happens unforced; Odin's 4.30.0 version (it sets the limit to two) runs in tests/te"
+            "st_desktop_odin_4300_computer_native_vision_r5.py"),
+    },
+}
+
 REVIEWED_DIRECT_EXCLUSIONS = {
     "direct-shared-stores-providers-tools": (
         "(TestSessionsConfigTokenBudget and test_zero_budget) or "
@@ -401,6 +427,60 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         # superseded exact-registry case's 4.25.0 version runs in
         # tests/test_desktop_odin_4250_cases.py.
         " or (test_context_budget and test_floors_match_probe_evidence)"
+    ),
+    # Odin 4.27.0-4.27.4 (PRs #749-#754), Desktop 1.10.0: the superseded frozen computer
+    # cases (their 4.30.0 versions run in tests/test_desktop_odin_4300_*.py), the three
+    # Odin deleted, and his new cases that build the WebUI operator or ComputerIntegration.
+    "direct-shared-computer": (
+        "(test_computer_action_boundaries_r19 and "
+        "test_hints_survive_but_never_authorize_even_after_delivery) or "
+        "(test_computer_actions_r4 and test_environment_counts_and_deadlines) or "
+        "(test_computer_audit_reason_codes and "
+        "(test_all_fixed_computer_boundary_codes_are_audited_or_documented_internal or "
+        "test_approved_audit_vocabulary_is_not_silently_shrunk)) or "
+        "(test_computer_keyboard_grounding_r6 and "
+        "(test_hyprland_predispatch_focus_recovery_registers_fresh_binding_never_dispatches "
+        "or test_hyprland_recovery_rechecks_pending_receipt_before_fresh_binding_or_input or "
+        "test_pause_cancels_inflight_hyprland_recovery_before_backend_pause_waits or "
+        "test_x11_predispatch_binding_failure_does_not_call_hyprland_recovery or "
+        "test_changed_native_scope_rejects_before_injection)) or "
+        "(test_computer_lifecycle_races_r21 and "
+        "test_resume_failure_after_native_resume_stops_backend) or "
+        "(test_computer_round14_grounding and "
+        "(test_changed_target_and_focus_are_not_authorized or "
+        "test_stroke_still_refuses_changed_start_or_native_target_before_press)) or "
+        "(test_computer_stop_store_failure_r23 and "
+        "test_failed_stop_cannot_resume_stored_paused_grant) or (test_computer_store_r19 and "
+        "(test_invalid_sequence_does_not_spend_budget_or_reserve_ids or "
+        "test_recovery_rollback_does_not_publish_partial_unknown_receipts or "
+        "test_reserved_step_and_envelope_conflicts_cannot_alias_input or "
+        "test_sequence_admission_is_atomic or "
+        "test_sequence_reservation_survives_reopen_without_replaying or "
+        "test_two_connections_reserve_shared_step_once)) or "
+        "(test_computer_task_ownership_r19 and "
+        "(test_firing_watchdog_does_not_join_its_own_stop or "
+        "test_stop_without_live_adapter_still_drains_watchdog)) or "
+        "(test_computer_tool_schema_r5 and "
+        "test_computer_schema_uses_closed_strict_wrapper_without_changing_canonical_contract) "
+        "or (test_computer_x11_coverage_r11 and "
+        "(test_raw_event_filter_mapping_and_text_state or "
+        "test_raw_event_loss_permanently_invalidates_endpoint)) or "
+        "(test_computer_x11_lifecycle_coverage_r11 and "
+        "test_watch_topology_emits_only_state_changes_then_closes) or "
+        "(test_computer_r19_effects and "
+        "test_repeated_short_path_not_eligible_for_continuation) or "
+        "(test_computer_x11_lifecycle_fixes_r21 and "
+        "(test_native_focus_settles_only_outside_sequences_and_modals or "
+        "test_native_focus_settling_has_a_bounded_capture_budget)) or "
+        "(test_computer_seamless_coverage and "
+        "(test_operator_authority_check_only_from_the_bound_operator_task or "
+        "test_operator_boundaries_refuse_before_any_cleanup or "
+        "test_reconcile_after_local_close_without_a_fence_refuses or "
+        "test_reconcile_refuses_a_cancelled_session)) or (test_computer_x11_turn_continuity "
+        "and (test_visual_tool_resumes_with_pixels_without_forwarding_old_plan or "
+        "(test_auto_resume_requires_exact_owner_channel_host_surface_and_new_turn and "
+        "change3))) or (test_computer_x11_key_overlap_release and "
+        "test_controller_keeps_session_and_integration_never_replays)"
     ),
     # Odin 4.20.0 (PR #671): the registry owns a start's lease from the start call on, so this
     # shared case's handler-release assertion is superseded; its 4.20.0 version runs in
@@ -630,6 +710,16 @@ def _round3_case_retirements(root: Path, path: str, inherited_hash: str, value) 
 
 def _case_retirements(root: Path, path: str, inherited_hash: str, value) -> bool:
     """Exact review dispositions, canonical source case identities, no globs/params."""
+    if path in ODIN_4300_CASE_SOURCE_SHA256 and isinstance(value, list):
+        # The Odin 4.27.0 carry (Desktop 1.10.0) is a separate authority for its cases, as
+        # the Odin 4.22.0 carry is below: each row is held to its own, none retired twice.
+        carried = [row for row in value
+                   if isinstance(row, dict) and row.get("reviewer") == ODIN_4300_REVIEWER]
+        earlier = [row for row in value if not any(row is mine for mine in carried)]
+        names = [row.get("case") for row in value if isinstance(row, dict)]
+        return (len(names) == len(value) == len(set(names))
+                and _odin_4300_case_retirements(root, path, inherited_hash, carried)
+                and _authority_case_retirements(root, path, inherited_hash, earlier))
     if path in ODIN_4220_CASE_SOURCE_SHA256 and isinstance(value, list):
         # The Odin 4.22.0 carry (Desktop 1.6.0) is a separate authority for its cases of a
         # suite whose other retirements keep the authority that made them: each row is held
@@ -789,6 +879,40 @@ def _odin_4220_case_retirements(root: Path, path: str, inherited_hash: str, valu
     return names == sorted(set(names))
 
 
+def _odin_4300_case_retirements(root: Path, path: str, inherited_hash: str, value) -> bool:
+    """The Odin 4.27.0 carry's exact dispositions against the immutable source."""
+    if not isinstance(value, list):
+        return False
+    if not value:
+        return True
+    if inherited_hash != ODIN_4300_CASE_SOURCE_SHA256.get(path):
+        return False
+    source = _regular(root, path).read_bytes()
+    if _digest(source) != inherited_hash:
+        return False
+    cases = set()
+    for node in ast.parse(source, filename=path).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            cases.add(node.name)
+        elif isinstance(node, ast.ClassDef):
+            cases.update(f"{node.name}.{child.name}" for child in node.body
+                         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    names = []
+    for row in value:
+        if (not isinstance(row, dict) or set(row) != {
+                "case", "reviewer", "reason", "source_path", "source_sha256"}):
+            return False
+        case = row["case"]
+        expected_reason = ODIN_4300_CASE_REASONS.get(path, {}).get(case)
+        if (not isinstance(case, str) or case not in cases
+                or row["reviewer"] != ODIN_4300_REVIEWER
+                or row["source_path"] != path or row["source_sha256"] != inherited_hash
+                or expected_reason is None or row["reason"] != expected_reason):
+            return False
+        names.append(case)
+    return names == sorted(set(names))
+
+
 def _branch_retirements(root: Path, path: str, inherited_hash: str, value) -> bool:
     if value == []:
         return True
@@ -882,7 +1006,7 @@ def _full_adapter(root: Path, selector: str, path: str, inherited_hash: str,
             "tests/test_tool_parity.py":
                 "e734b9f088569c37109de900f8bbecf48d6d76885d29c23def4fadd8bf4b3849",
             "tests/desktop_adapters/tool_parity.py":
-                "c69eeb3cf8addb3a1b4b68fa93cd6054f717ec762a158ace33bfe34e53584916",
+                "7c2001e5c8ed18592361c8e9237bbac14d1b655dbb97b687e8ee61823b364730",
             "tests/test_desktop_tool_parity_adaptation.py":
                 "6badcfd685df1540a152526f090b3dcaa1f64db5b120a56c8566e56c7aa240ca",
         }

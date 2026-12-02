@@ -3391,7 +3391,15 @@
           "tests/test_desktop_step8_6a_computer_corpus.py"
         ],
         "reason": "{'mode': 'frozen-adapter', 'selectors': ['tests/test_desktop_step8_6a_computer_corpus.py'], 'inherited_sha256': '3ce2e7d22070ce4c670b3ba58a8f17871b4fbfffd355273cd9a9dad62055ed7b', 'reason': 'Entire immutable suite retained with exact setup-only owner/helper adaptation and reverse replay.', 'retired_cases': []}",
-        "retired_cases": []
+        "retired_cases": [
+          {
+            "case": "test_exact_source_lifecycle_gate_precedes_identity_dispatch",
+            "reviewer": "Claude, Odin Desktop 1.10.0 carry of Odin 4.27.0 (PR #749)",
+            "reason": "Odin 4.27.0 recovers an exact X11 target before a sequence's identity dispatch, so this case's lifecycle gate order changed; Odin's 4.30.0 version runs in tests/test_desktop_odin_4300_computer_identity_sequences_r21.py",
+            "source_path": "tests/test_computer_identity_sequences_r21.py",
+            "source_sha256": "3ce2e7d22070ce4c670b3ba58a8f17871b4fbfffd355273cd9a9dad62055ed7b"
+          }
+        ]
       }
     },
     {
@@ -3524,10 +3532,19 @@
       "qualification_group": "phase2-step4-restored-corpus",
       "reason": "Synthetic raster/native transport and loopback serialization cases also assert checkpoint pixel retirement and default-closed frame state on resume. Full-suite latest checkpoint/resume step wins; loopback is not provider acceptance.",
       "restoration": {
-        "mode": "direct-original",
-        "reason": "Whole unchanged inherited original, inspected and run in isolated PID namespace and throwaway HOME; no Desktop or live-state input.",
+        "mode": "frozen-adapter",
+        "reason": "Whole unchanged inherited original, inspected and run in isolated PID namespace and throwaway HOME; no Desktop or live-state input. Odin 4.27.1 (Desktop 1.10.0) superseded one case: the immutable suite now runs through tests/desktop_adapters/step8_controls.py (its complete frozen corpus), which retires only that one under its own reviewed authority.",
         "selectors": [
-          "tests/test_computer_native_vision_r5.py"
+          "tests/test_desktop_step8_controls_corpus.py"
+        ],
+        "case_retirements": [
+          {
+            "case": "test_real_aiohttp_serialized_request_preserves_pixels_and_correlation",
+            "reviewer": "Claude, Odin Desktop 1.10.0 carry of Odin 4.27.0 (PR #749)",
+            "reason": "Odin 4.27.1 keeps ten recent frames in view, so this case's two-frame trim no longer happens unforced; Odin's 4.30.0 version (it sets the limit to two) runs in tests/test_desktop_odin_4300_computer_native_vision_r5.py",
+            "source_path": "tests/test_computer_native_vision_r5.py",
+            "source_sha256": "41fd36c3afe06c24f1221d9a809fba96efddd4f77d12878080f6a4984b6681c7"
+          }
         ]
       },
       "status": "restored",
