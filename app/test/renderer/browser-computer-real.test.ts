@@ -176,6 +176,29 @@ describe('real computer management, never foreground admission', () => {
     expect(store.reconcileOutcome({ readiness, session: { ...session, recovery: undefined } } as never)).toContain('recorded no recovery')
   })
 
+  it("shows Odin's cleanup proof after a live reconcile closed the session (Odin 4.27.0)", async () => {
+    const proven = { ...session, state: 'closed', recovery: undefined,
+      cleanup: { released: true, release_proof_scope: 'recorded_synthetic_devices_only', physical_release_proven: false } }
+    bridge.computerStatus!.mockImplementation(async () => ok({ session: proven, readiness }))
+    for (const name of ['Records', 'Tools'] as const) {
+      const v = await view(name)
+      expect(v.root.textContent()).toContain("Cleanup proof: Odin's own virtual input devices had every key and button up")
+      expect(v.root.textContent()).toContain('what the interrupted action did, are not proven')
+    }
+    const store = await import('../../src/renderer/src/stores/records')
+    expect(store.reconcileOutcome({ readiness, session: proven } as never)).toBe(`Closed: ${store.CLEANUP_PROOF_TEXT}`)
+    // A claim of physical release, another scope, or a session still quarantined: no proof, no close.
+    expect(store.computerCleanupProof({ ...proven, cleanup: { ...proven.cleanup, physical_release_proven: true } } as never)).toBe(false)
+    expect(store.computerCleanupProof({ ...proven, cleanup: { ...proven.cleanup, release_proof_scope: 'everything' } } as never)).toBe(false)
+    expect(store.computerCleanupProof(null)).toBe(false)
+    expect(store.reconcileOutcome({ readiness, session: { ...proven, state: 'quarantined' } } as never)).not.toContain('Closed:')
+  })
+
+  it('a reconcile answer without the proof keeps the cleanup-proof line away', async () => {
+    const v = await view('Records')
+    expect(v.root.textContent()).not.toContain('Cleanup proof:')
+  })
+
   it('preserves uncertainty from actual cleanup receipts even when recovery records absence verified', async () => {
     const result = { readiness, session: { ...session, state: 'closed', cleanup: { unknown_release: true, receiver_release_verified: false }, recovery: { status: 'absence_verified', reason: 'runtime_absent', complete: true } } }
     bridge.computerStatus!.mockImplementation(async () => ok(result))

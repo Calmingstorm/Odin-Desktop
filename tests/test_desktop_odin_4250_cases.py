@@ -12,6 +12,11 @@ own names, and the frozen ones leave their selections: test_floors_match_probe_e
 (tests/test_context_budget.py), test_agent_allowlist_entries_returns_legacy_defaults_as_a_list
 (tests/test_agent_tool_policy_branch_coverage.py) and
 test_catalogue_integrity_preserves_authored_and_derived_hint_inventory (tests/test_model_hints.py).
+Odin 4.30.0 (PR #776, Desktop 1.10.0) puts gpt-6.2-astra and gpt-6.2-sol first, which
+supersedes those three and this file's one-order check; their 4.30.0 versions run in
+tests/test_desktop_odin_4300_context_budget.py, tests/test_desktop_odin_4300_model_hints.py,
+tests/test_desktop_odin_4300_agent_tool_policy_branch_coverage.py and
+tests/test_desktop_odin_4300_models.py.
 """
 from __future__ import annotations
 
@@ -25,9 +30,7 @@ import pytest
 import tests.test_native_agents_tasks as frozen_agents
 import tests.test_openai_codex_client as frozen_codex
 from src.config.schema import (
-    CODEX_MODEL_INPUT_BUDGETS,
     CODEX_REASONING_EFFORTS,
-    CODEX_UNKNOWN_MODEL_INPUT_BUDGET,
     Config,
     ReasoningEffort,
     allowed_efforts_for_model,
@@ -39,9 +42,9 @@ from src.desktop.openrouter_admin import _project_model_catalogue
 from src.discord.native_tools.agents_tasks import _parse_spawn_overrides, _spawn_pair_error
 from src.llm.context_budget import resolve_context_budget
 from src.llm.openai_codex import CodexChatClient
-from src.tools.agent_tool_policy import agent_allowlist_entries, apply_agent_axis_policy
+from src.tools.agent_tool_policy import apply_agent_axis_policy
 from src.tools.defs.agents import SPAWN_MODEL_DESCRIPTIONS
-from src.tools.model_hints import MODEL_HINT_CATALOGUE, seed_entry
+from src.tools.model_hints import seed_entry
 from src.tools.registry import get_documentation_tool_definitions
 from src.web.api import llm_admin
 from tests import test_desktop_model_settings as model_settings
@@ -49,10 +52,6 @@ from tests import test_desktop_model_settings as model_settings
 service = model_settings.service
 
 TERRA = "gpt-6.1-terra"
-ORDER = [
-    "gpt-6-astra", "gpt-6.1-sol", TERRA, "gpt-6-sol", "gpt-6-luna",
-    "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
-]
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -75,16 +74,6 @@ def _rendered_spawn(agents):
     return next(d for d in definitions if d["name"] == "spawn_agent")
 
 
-def test_every_codex_model_list_shares_one_order_with_terra_between_the_sols():
-    config = Config()
-    raw = _raw_catalogue(config)
-    assert [row["ref"] for row in raw["codex"]] == ORDER
-    assert [row["ref"] for row in _project_model_catalogue(config, raw)["codex"]] == ORDER
-    assert [model for model, _description in SPAWN_MODEL_DESCRIPTIONS] == ORDER
-    empty = SimpleNamespace(agents=SimpleNamespace(auto_model_allowlist=[]))
-    assert agent_allowlist_entries(empty) == ORDER
-
-
 def test_gpt_6_1_terra_accepts_every_effort():
     # Direct probe 2026-10-26: none..max all serve; no exception entry.
     for effort in CODEX_REASONING_EFFORTS:
@@ -100,29 +89,6 @@ def test_terra_none_pairs_load_on_every_axis():
     assert cfg.openai_codex.reasoning_effort == "none"
     assert cfg.openai_codex.agent_reasoning_effort == "none"
     assert (cfg.llm_provider.model, cfg.agents.model) == (TERRA, TERRA)
-
-
-def test_floors_match_probe_evidence():
-    # A floor never exceeds its own accepted observation: only sol got
-    # the fine-refinement acceptances (921,601); its window-mates proved
-    # 917,506 (plan of record R2).
-    assert CODEX_MODEL_INPUT_BUDGETS == {
-        # astra: probed 2026-09-04 (accepted 917,534 / rejected at 922,000)
-        "gpt-6-astra": 917_534,
-        # gpt-6.1-sol: Workspace usage echo 2026-09-29 accepted 921,849.
-        "gpt-6.1-sol": 921_849,
-        # gpt-6.1-terra: Secondary usage echo 2026-10-26 accepted 921,847.
-        "gpt-6.1-terra": 921_847,
-        # Sol/Luna: accepted usage-echo evidence from 2026-09-22.
-        "gpt-6-sol": 921_799,
-        "gpt-6-luna": 921_799,
-        "gpt-5.6-sol": 921_601,
-        "gpt-5.6-terra": 917_506,
-        "gpt-5.6-luna": 917_506,
-        "gpt-5.4": 917_506,
-        "gpt-5.4-mini": 262_146,
-    }
-    assert CODEX_UNKNOWN_MODEL_INPUT_BUDGET == 272_000
 
 
 def test_terra_resolves_to_its_probed_floor_not_the_unknown_default():
@@ -205,24 +171,6 @@ def test_gpt_6_1_terra_seed_matches_spawn_copy_between_the_two_sols():
     assert entry["clause_hint"] == description
     assert entry["property_hint"] == description
     assert (entry["as_of"], entry["structural_source"]) == ("2026-10-26", "shipped")
-
-
-def test_agent_allowlist_entries_returns_legacy_defaults_as_a_list():
-    config = SimpleNamespace(agents=SimpleNamespace(auto_model_allowlist=[]))
-
-    entries = agent_allowlist_entries(config)
-
-    assert entries == ORDER
-    assert isinstance(entries, list)
-
-
-def test_catalogue_integrity_preserves_authored_and_derived_hint_inventory():
-    """The checked-in catalogue is deliberately a finite, auditable snapshot."""
-    assert len(MODEL_HINT_CATALOGUE) == 142
-    assert sum("hint" in entry for entry in MODEL_HINT_CATALOGUE.values()) == 134
-    assert sum("hint_derived" in entry for entry in MODEL_HINT_CATALOGUE.values()) == 118
-    # 16 authored provider hints plus the eight shipped Codex tier entries.
-    assert sum("hint_derived" not in entry for entry in MODEL_HINT_CATALOGUE.values()) == 24
 
 
 def test_seed_generator_dates_new_codex_entries_without_a_previous_seed():

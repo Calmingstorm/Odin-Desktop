@@ -35,7 +35,7 @@ from ..discord.turn_recorder import TurnRecorder
 from ..llm.cache_session import bind_session, channel_session_id, in_new_session
 from ..llm.system_prompt import register_user_presets
 from ..odin_log import get_logger
-from ..sessions.manager import CHAT_RESPONSE_MAX_CHARS, summarize_tool_response
+from ..sessions.manager import CHAT_RESPONSE_MAX_CHARS
 from ..tools.builtin_policy import BUILTIN_TOOL_NAMES, BuiltinToolPolicy, unavailable_rejection
 from ..tools.registry import PHASE1_EXECUTOR_TOOL_NAMES
 from .platform.variants import windows_variant
@@ -432,7 +432,9 @@ class EngineServices:
         response = scrub_response_secrets(response)
         d, cid = self.deps, message.conversation_id
         if not error:
-            saved = summarize_tool_response(response, tools) if tools else response[:CHAT_RESPONSE_MAX_CHARS]
+            # A tool-using turn's reply is stored as written, as in Odin 4.29.0
+            # (#768): cut to its last paragraph, a follow-up lost what it said.
+            saved = response if tools else response[:CHAT_RESPONSE_MAX_CHARS]
         elif (d.turn_store is not None
               and d.turn_store.turn_status_sync(message.turn_key) == "SUSPENDED"):
             note = f" after using tools ({', '.join(tools[:5])})" if tools else ""

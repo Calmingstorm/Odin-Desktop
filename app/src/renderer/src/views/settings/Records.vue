@@ -9,7 +9,7 @@ import { settingsUnavailableText as unavailableText } from '../../capability'
 import { basis, count, percent } from '../../format'
 import { state } from '../../store'
 import { management } from '../../stores/management'
-import { auditVerificationNote, computerGeneration, computerReadiness, computerReleaseUncertain, computerSession, legacyComputer, loadAudit, loadComputer, loadHealth, loadRecords, loadTurns, loadUsage, logLevel, logMessage, reasonText, records, searchLogs, verifyAudit } from '../../stores/records'
+import { auditVerificationNote, CLEANUP_PROOF_TEXT, computerCleanupProof, computerGeneration, computerReadiness, computerReleaseUncertain, computerSession, legacyComputer, loadAudit, loadComputer, loadHealth, loadRecords, loadTurns, loadUsage, logLevel, logMessage, reasonText, records, searchLogs, verifyAudit } from '../../stores/records'
 
 onMounted(loadRecords)
 
@@ -217,6 +217,7 @@ const fullyVerified = computed(() => {
           Recovery: {{ session.recovery.status.replace(/_/g, ' ') }}, because {{ reasonText(session.recovery.reason) }}.
           {{ session.recovery.complete ? 'Recovery is recorded as complete; this does not confirm input is safe to resume.' : 'Recovery is incomplete. Do not resume desktop input.' }}
         </p>
+        <p v-if="computerCleanupProof(session)" class="manage-desc">Cleanup proof: {{ CLEANUP_PROOF_TEXT }}</p>
         <p v-if="computerReleaseUncertain(session)" class="warn">Input release remains unverified.</p>
         <p v-if="management.notes[computerKey]" class="manage-note" role="status">{{ management.notes[computerKey] }}</p>
       </template>

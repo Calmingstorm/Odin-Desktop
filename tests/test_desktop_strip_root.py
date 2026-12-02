@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.maintenance.inventory import baseline_blobs
+from scripts.maintenance.inventory import baseline_blobs, upstream_carried
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,7 +34,9 @@ def test_containment_finalizers_are_source_identical():
 
 
 def test_response_guard_only_approved_wording_changes():
-    old = baseline("src/discord/response_guards.py")
+    # Odin's own later hunks (the 4.30.0 frozen-wait fix), then the two approved swaps.
+    path = "src/discord/response_guards.py"
+    old = upstream_carried(path, baseline(path).encode()).decode()
     expected = old.replace(
         "# Additional patterns for scrubbing LLM responses before Discord delivery.",
         "# Additional patterns for scrubbing LLM responses before conversation delivery.",
@@ -101,6 +103,25 @@ def test_retained_neutral_modules_byte_identical(path):
                 '                "(pip install \'.[pdf]\')."\n'
                 '            )\n',
                 '        # PDF is always offered: its optional dependency resolves on first use.\n',
+            ),
+            # Odin 4.27.0's own edit (#749): the definitions narrow themselves for the
+            # configured backend, so the inline inventory-target removal moved there.
+            (
+                '            computer_defs = computer_definitions()\n'
+                '            # Target inventory is a Hyprland capability, not a generic\n'
+                '            # operation merely because another backend can explain refusal.\n'
+                '            if not (\n'
+                '                computer_cfg.platform == "wayland"\n'
+                '                and computer_cfg.environment == "existing_session"\n'
+                '                and computer_cfg.wayland_backend == "hyprland"\n'
+                '            ):\n'
+                '                session_schema = computer_defs[0]["input_schema"]\n'
+                '                operations = session_schema["properties"]["operation"]["enum"]\n'
+                '                operations.remove("inventory_targets")\n'
+                '                session_schema["properties"].pop("target_id", None)\n'
+                '                session_schema["properties"].pop("output_id", None)\n'
+                '                session_schema["properties"].pop("candidate_epoch", None)\n',
+                '            computer_defs = computer_definitions(computer_cfg)\n',
             ),
         )
         for before, after in substitutions:

@@ -3,7 +3,8 @@
 All retained assertions execute through real strict compilation, SSE and replay.
 Five removed-by-design builtin rows retire at case level; read_conversation joins.
 Desktop 1.1.1 mirrors Odin v4.16.0's two edits: the manage_process row supplies
-its per-action payload union, selected by its "action" const.
+its per-action payload union, selected by its "action" const. Desktop 1.10.0 mirrors
+Odin v4.27.0's two: point double and middle clicks, and per-operation session payloads.
 """
 from __future__ import annotations
 
@@ -157,5 +158,34 @@ def test_changed_odin_4_16_hunk_is_rejected(name):
         function.body.insert(0, ast.Pass())
     else:
         function.body[0].value = ast.List(elts=[], ctx=ast.Load())
+    with pytest.raises(ValueError, match="adapted setup hunk hash mismatch"):
+        candidate.verify(ORIGINAL, tree)
+
+
+def test_session_cases_supply_their_per_operation_payload_contracts():
+    """Odin v4.27.0: computer_session calls are per-operation payload contracts."""
+    sessions = {c.label: c for c in FROZEN.CASES if c.label.startswith("session-")}
+    assert len(sessions) == 10
+    for label, case in sessions.items():
+        assert case.supplied == {"payload": case.expected}, label
+    assert sessions["session-start"].expected == {"operation": "start"}
+    assert sessions["session-export"].expected == {
+        "operation": "export", "session_id": "s", "generation": 1, "name": "result"}
+    assert FROZEN.OPERATIONS["double_click"] == {"x": 0, "y": 0, "expect": FROZEN.EXPECT}
+    assert FROZEN.OPERATIONS["middle_click"] == {"x": 1, "y": 0, "expect": FROZEN.EXPECT}
+
+
+@pytest.mark.parametrize("name", ["OPERATIONS", "_cases"])
+def test_changed_odin_4_27_hunk_is_rejected(name):
+    tree = copy.deepcopy(ADAPTED)
+    if name == "OPERATIONS":
+        node = next(n for n in tree.body if isinstance(n, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == "OPERATIONS" for t in n.targets))
+        node.value.values[0] = ast.Dict(keys=[], values=[])
+    else:
+        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+        loop = next(n for n in function.body if isinstance(n, ast.For)
+                    and isinstance(n.iter, ast.Tuple) and len(n.iter.elts) == 10)
+        loop.body.insert(0, ast.Pass())
     with pytest.raises(ValueError, match="adapted setup hunk hash mismatch"):
         candidate.verify(ORIGINAL, tree)

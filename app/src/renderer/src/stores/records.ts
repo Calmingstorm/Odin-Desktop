@@ -185,6 +185,19 @@ export function computerReleaseUncertain(session: ComputerSession | LegacyComput
 }
 
 /**
+ * Odin's live reconcile closed the session on proof about its own virtual input devices
+ * and workers only (Odin 4.27.0). Physical input and the interrupted action stay unproven.
+ */
+export function computerCleanupProof(session: ComputerSession | LegacyComputerStatus | null): boolean {
+  const cleanup = session && 'cleanup' in session ? session.cleanup : null
+  return cleanup?.release_proof_scope === 'recorded_synthetic_devices_only' && cleanup.physical_release_proven === false
+}
+
+export const CLEANUP_PROOF_TEXT =
+  "Odin's own virtual input devices had every key and button up and its workers had stopped. " +
+  'Your physical keyboard and mouse, and what the interrupted action did, are not proven.'
+
+/**
  * What reconciling did, from Odin's own record. Odin answers success for an acknowledgment, a cleanup still unknown
  * and a verified one alike, so only the recovery it records says which.
  */
@@ -192,6 +205,7 @@ export function reconcileOutcome(status: ComputerStatus): string {
   if (isDesktopComputer(status)) {
     const session = status.session
     if (!session) return 'No session reported. Mouse and keyboard release has not been confirmed.'
+    if (session.state === 'closed' && computerCleanupProof(session)) return `Closed: ${CLEANUP_PROOF_TEXT}`
     const recovery = session.recovery
     const uncertain = computerReleaseUncertain(session)
     if (!uncertain && recovery?.status === 'absence_verified' && recovery.complete === true) {

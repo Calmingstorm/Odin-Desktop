@@ -938,7 +938,8 @@ export interface ComputerSession {
   generation: number
   state: string
   recovery?: ComputerRecovery | null
-  cleanup?: { released?: boolean; unknown_release?: boolean; receiver_release_verified?: boolean; [key: string]: unknown } | null
+  /** Odin 4.27.0's live reconcile records release_proof_scope: its own synthetic devices, never physical input. */
+  cleanup?: { released?: boolean; unknown_release?: boolean; receiver_release_verified?: boolean; release_proof_scope?: string; physical_release_proven?: boolean; [key: string]: unknown } | null
   input_supported?: boolean
   input_readiness?: string
   last_action?: string

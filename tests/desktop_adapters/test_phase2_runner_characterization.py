@@ -40,7 +40,6 @@ from src.discord.response_guards import (
 from src.discord.tool_loop import ToolLoopRunner
 from src.llm.types import LLMResponse, ToolCall
 from src.permissions.manager import PermissionManager
-from src.sessions.manager import summarize_tool_response
 from src.tools.result_validator import ToolResult
 
 pytestmark = pytest.mark.asyncio
@@ -368,8 +367,8 @@ async def test_success_persists_tagged_user_and_assistant_turns_and_summarizes_t
     history = graph.engine.deps.sessions.get_history(graph.cid)
     assert history[0]["role"] == "user" and "Convert in 1 hour" in history[0]["content"]
     assert history[0]["content"].startswith("[")
-    assert history[-1] == {
-        "role": "assistant", "content": summarize_tool_response(detailed, ["parse_time"])}
+    # Odin 4.29.0 (#768): a tool-using turn's reply is stored as written.
+    assert history[-1] == {"role": "assistant", "content": detailed}
     assert answer(graph) == detailed  # transcript has full delivery, not session summary
 
 

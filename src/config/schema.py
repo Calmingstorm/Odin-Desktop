@@ -582,6 +582,11 @@ CODEX_REASONING_EFFORTS: frozenset[str] = frozenset(get_args(ReasoningEffort))
 CODEX_MODEL_UNSUPPORTED_EFFORTS: dict[str, frozenset[str]] = {
     "gpt-5.4": frozenset({"max"}),
     "gpt-5.4-mini": frozenset({"max"}),
+    # Probed 2026-11-17 on the Pro account (the only one serving GPT-6.2 that
+    # day): low..max serve; none returns 400 "Unsupported value: 'none' is not
+    # supported with the '<model>' model".
+    "gpt-6.2-astra": frozenset({"none"}),
+    "gpt-6.2-sol": frozenset({"none"}),
     # gpt-6-astra (served-but-unlisted; Personal/Pro rollout observed 2026-09-04)
     # accepts low..max but rejects "none" per-request: 400 "Unsupported value:
     # 'none' is not supported with the 'gpt-6-astra' model. Supported values
@@ -655,6 +660,11 @@ def effort_incompatibility_error(model: str | None, effort: str | None) -> str |
 # it. Serving moves silently in both directions; these floors are refreshed
 # by manual probes, bounded downward at runtime only by observed clamps.
 CODEX_MODEL_INPUT_BUDGETS: dict[str, int] = {
+    # GPT-6.2: Pro usage-echo bracketing 2026-11-17 (descending free-reject
+    # ladders from 2,300,000): astra accepted 921,597, nearest rejection
+    # 921,627; sol accepted 921,597, nearest rejection 921,697.
+    "gpt-6.2-astra": 921_597,
+    "gpt-6.2-sol": 921_597,
     # gpt-6-astra: probed 2026-09-04 on the Personal/Pro account (descending
     # free-reject ladder, usage-echo bracketing): accepted 917,534 / rejected
     # at the 922,000 rung — the 922K class, lockstep with sol/terra/luna.
@@ -1828,6 +1838,9 @@ class Config(BaseModel):
         return self
 
 
+_ENV_PLACEHOLDER = re.compile(r"\$\{(\w+)(?::-([^}]*))?\}")
+
+
 def _substitute_env_vars(text: str) -> str:
     """Replace ${VAR} and ${VAR:-default} patterns with environment variable values.
 
@@ -1845,7 +1858,76 @@ def _substitute_env_vars(text: str) -> str:
             raise ValueError(f"Environment variable {var_name} is not set")
         return value
 
-    return re.sub(r"\$\{(\w+)(?::-([^}]*))?\}", replacer, text)
+    return _ENV_PLACEHOLDER.sub(replacer, text)
+
+
+def _substitute_config_env_vars(text: str) -> str:
+    """Substitute placeholders across a whole YAML configuration document.
+
+    The rules are ``_substitute_env_vars``'s, except that an unset required
+    placeholder appearing only in a YAML comment is left as written. Comments
+    never reach the parsed configuration, so they must not stop Odin starting:
+    the shipped template's commented MCP examples (``${MCP_API_KEY}``)
+    crash-looped every fresh package install from v3.78.0 to v4.27.5.
+    """
+    unset: dict[str, re.Match] = {}
+
+    def replacer(match: re.Match) -> str:
+        value = os.environ.get(match.group(1))
+        if value is not None:
+            return value
+        if match.group(2) is not None:
+            return match.group(2)
+        marker = f"odin-unset-env-{uuid.uuid4().hex}"
+        unset[marker] = match
+        return marker
+
+    substituted = _ENV_PLACEHOLDER.sub(replacer, text)
+    if not unset:
+        return substituted
+    # A marker outside every live span sat in a comment. Nothing is constructed:
+    # no tag decoding (!!binary), merge override or alias expansion can hide or
+    # multiply a placeholder (Odin's PR #757 review). Text that does not scan
+    # keeps the strict answer.
+    try:
+        spans = [
+            _live_span(token, substituted)
+            for token in yaml.scan(substituted, Loader=yaml.SafeLoader)
+        ]
+    except yaml.YAMLError:
+        spans = None
+    for marker, match in unset.items():
+        at = substituted.index(marker)
+        if spans is None or any(start <= at < end for start, end in spans):
+            raise ValueError(f"Environment variable {match.group(1)} is not set")
+    for marker, match in unset.items():
+        substituted = substituted.replace(marker, match.group(0))
+    return substituted
+
+
+_LINE_BREAK = re.compile(r"\r\n|[\r\n\x85  ]")
+_COMMENT_START = re.compile(r"[ \t]#")
+
+
+def _live_span(token: Any, text: str) -> tuple[int, int]:
+    """The non-comment source a scanner token covers.
+
+    The scanner emits no token for a comment, with two exceptions that trim or
+    extend the token's own span (Odin's PR #757 round-2 review): a block
+    scalar's span starts at its header, whose line holds only indicators and a
+    comment; and an unknown directive's span stops at its name, before the
+    arguments YAML ignores but that are still not a comment.
+    """
+    start, end = token.start_mark.index, token.end_mark.index
+    if isinstance(token, yaml.ScalarToken) and token.style in ("|", ">"):
+        line_break = _LINE_BREAK.search(text, start, end)
+        start = line_break.end() if line_break else end
+    elif isinstance(token, yaml.DirectiveToken) and token.name not in ("YAML", "TAG"):
+        line_break = _LINE_BREAK.search(text, end)
+        line_end = line_break.start() if line_break else len(text)
+        comment = _COMMENT_START.search(text, end, line_end)
+        end = comment.start() if comment else line_end
+    return start, end
 
 
 # The absolute path the live config was loaded from. LLM-config persistence
@@ -1888,7 +1970,7 @@ def load_config(path: str | Path | None = None) -> Config:
     path = Path(path)
     original_raw = path.read_text()
     try:
-        raw = _substitute_env_vars(original_raw)
+        raw = _substitute_config_env_vars(original_raw)
     except ValueError as exc:
         raise SystemExit(
             f"Configuration error: {exc}\n"

@@ -86,6 +86,8 @@ def safe_reason(reason):
         "application_identity_changed",
         "application_scope_unavailable",
         "application_scope_changed",
+        "pointer_scope_changed",
+        "keyboard_modifiers_busy",
         "source_scope_unavailable",
         "application_uid_mismatch",
         "application_process_unreadable",
@@ -108,17 +110,33 @@ def diagnostics(phase, planned, completed, released, reason) -> ActionDiagnostic
     }
 
 
-def dispatch_budget(steps, *, step_seconds=DISPATCH_STEP_SECONDS):
-    """Reserve a whole plan before any down, including the wait-loop granularity."""
-    return sum(
-        step_seconds
-        + (
-            math.ceil(step[1] / WAIT_QUANTUM_SECONDS) * WAIT_QUANTUM_SECONDS
-            if step[0] == "wait"
-            else 0
-        )
-        for step in steps
-    )
+def dispatch_budget(steps, *, step_seconds=DISPATCH_STEP_SECONDS, paced=False,
+                    wait_overhead=0.0, tail_overshoot=0.0):
+    """Reserve a whole plan before any down, including the wait-loop granularity.
+
+    Paced stroke waits form an absolute timeline that absorbs sleeps, never
+    native calls. Each wait iteration guards and validates before it sleeps,
+    and guards again after (wait_overhead). Its move then guards, validates,
+    dispatches and guards (step_seconds). A wait+move pair therefore costs the
+    larger of the wait and that sequential work, plus one pair of work and the
+    last wait's overshoot (tail_overshoot) for the timeline's tail. Relative
+    waits still add up.
+    """
+    total, wait, paired = 0.0, None, False
+    work = wait_overhead + step_seconds
+    for step in steps:
+        if step[0] == "wait":
+            quantum = math.ceil(step[1] / WAIT_QUANTUM_SECONDS) * WAIT_QUANTUM_SECONDS
+            if paced:
+                wait = (wait or 0.0) + quantum
+            else:
+                total += step_seconds + quantum
+        elif wait is not None:
+            total += max(wait, work)
+            wait, paired = None, True
+        else:
+            total += step_seconds
+    return total + (wait or 0.0) + (work + tail_overshoot if paired else 0.0)
 
 
 InputStep: TypeAlias = (
@@ -298,6 +316,19 @@ class Guardian:
         self.reason = "complete"
         self.phase = "preflight"
         self.steps_completed = 0
+        self.key_overlap_seen = False
+        self.key_only_overlap = True
+
+    def record_overlap(self, events, physical=None):
+        # Key/button-transition evidence only: physical_events' default omits
+        # motion. Pointer movement can change the effect, never this proof of
+        # synthetic release. Unknown/mapping edges and buttons exclude the case.
+        # "Physical" means non-XTEST seat sources, not verified human identity.
+        self.key_only_overlap &= all(event[0] == "keys" for event in events)
+        self.key_overlap_seen |= any(event[0] == "keys" for event in events)
+        if physical is not None:
+            self.key_only_overlap &= not bool(physical["buttons"])
+            self.key_overlap_seen |= bool(physical["keys"])
 
     def guard(self, *, check_helper=True):
         from src.computer.runtime import x11_worker_lifecycle
@@ -322,6 +353,7 @@ class Guardian:
             raise GuardianFailure("other_synthetic_input_held")
         physical = self.native.physical_held()
         events = self.native.physical_events()
+        self.record_overlap(events, physical)
         if events or physical["keys"] or physical["buttons"]:
             self.ledger.uncertain |= self.injected
             raise GuardianFailure("human_input_overlap")
@@ -331,9 +363,32 @@ class Guardian:
         if self.clock() >= self.dispatch_deadline:
             raise GuardianFailure("input_dispatch_expired")
 
-    def run(self, steps, *, semantic=None, paced=False):
+    def run(self, steps, *, semantic=None, paced=False, text_chords=()):
+        """text_chords: event counts of the plan's trailing typed characters.
+
+        Text needs only its start to fit the lease. Before each later
+        character, a character that no longer fits ends the lease cleanly,
+        every key released; text_chords_completed says where to resume.
+        """
         released = False
+        overlap_release_proof = None
+        text_ends: list[int] = []
+        for size in text_chords:
+            text_ends.append((text_ends[-1] if text_ends else len(steps) - sum(text_chords))
+                             + size)
+        chord_end = {end - size: end for end, size in zip(text_ends, text_chords, strict=True)}
+        text_end_set = set(text_ends)
+        first_end = text_ends[0] if text_ends else len(steps)
+        self.text_chords_completed = 0
+        self.text_yielded = False
+        # Set BEFORE any key, button or semantic step is handed to the injector,
+        # ACK or not: only pointer moves were possibly dispatched while False.
+        self.non_motion_handed = False
         sampled_step_seconds = DISPATCH_STEP_SECONDS
+        # Measured guard+validation before a dispatch, and one trailing guard:
+        # a paced wait pays both, and a move pays the trailing guard too.
+        sampled_validation_seconds = 0.0
+        sampled_guard_seconds = 0.0
         first_down = True
         wait_target = None
         try:
@@ -341,9 +396,17 @@ class Guardian:
             if ready is not None:
                 ready(self.dispatch_guard)
                 self.dispatch_guard()
-            if dispatch_budget(steps) >= self.dispatch_deadline - self.clock():
+            if dispatch_budget(steps[:first_end]) >= self.dispatch_deadline - self.clock():
                 raise GuardianFailure("input_dispatch_expired")
             for index, step in enumerate(steps):
+                end = chord_end.get(index)
+                if (end is not None and end > first_end and dispatch_budget(
+                        steps[index:end], step_seconds=sampled_step_seconds,
+                ) >= self.dispatch_deadline - self.clock()):
+                    if self.ledger.keys or self.ledger.buttons:
+                        raise GuardianFailure("input_dispatch_expired")
+                    self.text_yielded = True
+                    break
                 started = self.clock()
                 self.guard()
                 kind = step[0]
@@ -359,9 +422,18 @@ class Guardian:
                     self.dispatch_guard()
                     self.validate(step)
                     self.dispatch_guard()
+                    if kind != "wait":
+                        sampled_validation_seconds = max(sampled_validation_seconds,
+                                                         self.clock() - started)
                 if kind in {"key", "button"} and step[2] and first_down:
                     # Include measured native move/guard latency before pressing.
-                    if dispatch_budget(steps[index:], step_seconds=sampled_step_seconds) >= (
+                    # Only this measured check is paced; the pre-input checks stay
+                    # additive so an oversized stroke is refused before any move.
+                    if dispatch_budget(
+                        steps[index:first_end], step_seconds=sampled_step_seconds, paced=paced,
+                        wait_overhead=sampled_validation_seconds + sampled_guard_seconds,
+                        tail_overshoot=sampled_guard_seconds + WAIT_QUANTUM_SECONDS,
+                    ) >= (
                         self.dispatch_deadline - self.clock()
                     ):
                         raise GuardianFailure("input_dispatch_expired")
@@ -393,6 +465,7 @@ class Guardian:
                         self.validate(step)
                         self.dispatch_guard()
                         self.phase = "dispatch"
+                        self.non_motion_handed = True
                         self.injected = True
 
                     semantic(before_effect)
@@ -402,6 +475,8 @@ class Guardian:
                 if kind in {"key", "button"}:
                     self.ledger.prepare(kind, step[1], step[2])
                 self.phase = "dispatch"
+                if kind != "move":
+                    self.non_motion_handed = True
                 self.injected = True  # Dispatch may have effects even without ACK.
                 self.helper.exchange(
                     {"op": kind, "args": list(step[1:])},
@@ -410,8 +485,12 @@ class Guardian:
                 if kind in {"key", "button"}:
                     self.ledger.acknowledged(kind, step[1], step[2])
                 self.steps_completed += 1  # ACK, never merely dispatch intent.
-                sampled_step_seconds = max(sampled_step_seconds, self.clock() - started)
+                if index + 1 in text_end_set:
+                    self.text_chords_completed += 1
+                guard_started = self.clock()
                 self.guard()
+                sampled_guard_seconds = max(sampled_guard_seconds, self.clock() - guard_started)
+                sampled_step_seconds = max(sampled_step_seconds, self.clock() - started)
         except Exception as exc:
             self.reason = safe_reason(
                 str(exc)
@@ -426,18 +505,53 @@ class Guardian:
                 if fenced:
                     # Drain overlap evidence again before and after release.
                     try:
+                        events = self.native.physical_events()
+                        self.record_overlap(events)
                         self.ledger.uncertain |= (
-                            bool(self.native.physical_events()) and self.injected
+                            bool(events) and self.injected
                         )
                     except Exception:
+                        self.key_only_overlap = False
                         self.ledger.uncertain = self.injected
                     released = self.ledger.release()
                     try:
+                        events = self.native.physical_events()
+                        self.record_overlap(events)
                         self.ledger.uncertain |= (
-                            bool(self.native.physical_events()) and self.injected
+                            bool(events) and self.injected
                         )
                     except Exception:
+                        self.key_only_overlap = False
                         self.ledger.uncertain = self.injected
+                    # A key tap may alter a drawing without leaving synthetic
+                    # input down. Do not clear effect uncertainty. Never allow
+                    # this case for synthetic keys or physical button overlap.
+                    prove_all_up = getattr(self.native, "shared_release_all_up", None)
+                    if (
+                        released and self.ledger.uncertain and self.injected
+                        and self.reason == "human_input_overlap"
+                        and self.key_only_overlap and self.key_overlap_seen
+                        and not getattr(self.native, "independent_pointer", False)
+                        and all(step[0] in {"move", "button", "wait"} for step in steps)
+                        and not self.ledger.keys and not self.ledger.buttons
+                        and callable(prove_all_up) and prove_all_up() is True
+                    ):
+                        # All-up native queries synchronize before the raw-edge
+                        # drain. Subscription precedes injection; button taps
+                        # cannot hide behind an all-up physical sample. Lost
+                        # cookies/overflow/topology errors keep unknown release.
+                        # Later human activity needs normal fresh admission.
+                        self.record_overlap(self.native.physical_events(),
+                                            self.native.physical_held())
+                        self.record_overlap(self.native.physical_events())
+                        if self.key_only_overlap:
+                            overlap_release_proof = {
+                                "kind": "shared_xtest_all_up_after_key_overlap",
+                                "helper_fenced": True,
+                                "ledger_empty": True,
+                                "synthetic_endpoints_all_up": True,
+                                "key_only_overlap": True,
+                            }
             except Exception:
                 released = False
             latency = (self.clock() - triggered) * 1000
@@ -457,19 +571,25 @@ class Guardian:
         status = "executed" if success else ("unknown" if self.injected else "unavailable")
         independent = getattr(self.native, "independent_pointer", False)
         devices = "persistent_idle" if persistent_idle else "persistent_release_unverified"
-        return {
+        release_confirmed = released and (
+            not self.ledger.uncertain or overlap_release_proof is not None
+        )
+        receipt = {
             "status": status,
             "injected": self.injected,
-            "released": released and not self.ledger.uncertain,
+            "released": release_confirmed,
             "reason": self.reason,
             "diagnostics": diagnostics(
                 self.phase,
                 len(steps),
                 self.steps_completed,
-                released and not self.ledger.uncertain,
+                release_confirmed,
                 self.reason,
             ),
             "overlap_uncertain": self.ledger.uncertain,
+            # Only pointer moves were ever handed to the injector: no button,
+            # key or semantic effect can have reached the application.
+            "motion_only": bool(self.injected and not self.non_motion_handed),
             "release_ms": round(latency, 3),
             "shared_pointer": not independent,
             "shared_keyboard": not independent,
@@ -481,6 +601,35 @@ class Guardian:
             "owned_devices": devices if independent else "not_created",
             "applications_preserved": True,
         }
+        if overlap_release_proof is not None:
+            receipt["overlap_release_proof"] = overlap_release_proof
+        if text_chords:
+            receipt["text_chords_completed"] = self.text_chords_completed
+            receipt["text_lease_yielded"] = self.text_yielded
+        return receipt
+
+
+def trailing_chord_sizes(steps, count):
+    """Event counts of a plan's last count key chords, in plan order.
+
+    Typed text ends a type or pixel-field plan, one chord per character: its
+    presses, then its releases in reverse. Read back from the plan itself, so
+    a resumed lease starts exactly after the last whole character.
+    """
+    sizes, end = [], len(steps)
+    for _ in range(count):
+        ups = 0
+        while ups < end and steps[end - ups - 1][0] == "key" and steps[end - ups - 1][2] is False:
+            ups += 1
+        start = end - 2 * ups
+        presses, releases = steps[start:end - ups] if start >= 0 else [], steps[end - ups:end]
+        if not ups or start < 0 or any(
+            step[0] != "key" or step[2] is not True for step in presses
+        ) or [step[1] for step in presses] != [step[1] for step in reversed(releases)]:
+            raise GuardianFailure("invalid_text")
+        sizes.append(2 * ups)
+        end = start
+    return sizes[::-1]
 
 
 def input_steps(action, native):
@@ -651,7 +800,12 @@ def _execute(request, *, controller_fd=0, authorize=None):
                 if request["action"]["type"] == "replace_field"
                 else input_steps(request["action"], native)
             )
-            if dispatch_budget(steps) >= DISPATCH_SECONDS:
+            text = (request["action"].get("text")
+                    if request["action"]["type"] in {"type", "replace_field_pixels"} else None)
+            text_chords = trailing_chord_sizes(steps, len(text)) if text else []
+            # Only the text's start must fit one lease; the backend resumes the rest.
+            first = len(steps) - sum(text_chords[1:])
+            if dispatch_budget(steps[:first]) >= DISPATCH_SECONDS:
                 raise GuardianFailure("input_dispatch_expired")
             if request["action"]["type"] == "replace_field_pixels":
                 from src.computer.runtime.pixel_fields import pixel_field_bounds
@@ -808,7 +962,8 @@ def _execute(request, *, controller_fd=0, authorize=None):
                 with contextlib.suppress(Exception):
                     accessibility.close()
         else:
-            receipt = guardian.run(steps, paced=request["action"]["type"] == "polyline")
+            receipt = guardian.run(steps, paced=request["action"]["type"] == "polyline",
+                                   **({"text_chords": text_chords} if text_chords else {}))
         if (
             request.get("verify_pointer") is True
             and receipt.get("status") == "executed"

@@ -53,14 +53,17 @@ class Engine:
             _ch_id=message.conversation_id, _req_id=message.request_id,
             _cancel=asyncio.Event(), _trajectory=SimpleNamespace(source="conversation",
                 channel_id=message.conversation_id, message_id=message.request_id))
+        completed = False
         try:
             await self.hook(message, turn)
+            completed = True
             return ("committed answer", False, False, [], False)
         except BaseException as error:
             self.errors.append(error)
             raise
         finally:
-            await self.computer.leave_request(ticket)
+            # As the request service does: the backstop gets the final outcome.
+            await self.computer.leave_request(ticket, completed=completed)
 
     async def record_result(self, *_args):
         pass
@@ -780,10 +783,18 @@ async def test_foreign_session_recovery_never_reads_pixels_or_adopts_task(manage
     grant = stranded(g, owner="foreign-owner" if field == "owner" else None,
                      host="different-host" if field == "host" else "localhost")
     await g.service.start()
-    with pytest.raises(MethodError) as caught:
-        await g.service.handle("computer.reconcile", {"session_id": grant.session_id,
-                                                      "generation": grant.generation})
-    assert caught.value.code == "not_found"
+    params = {"session_id": grant.session_id, "generation": grant.generation}
+    if field == "host":
+        with pytest.raises(MethodError) as caught:
+            await g.service.handle("computer.reconcile", params)
+        assert caught.value.code == "not_found"
+    else:
+        # Odin 4.27.4 (#755): any admin reconciles every session on its host, and the owner
+        # is Desktop's admin (D17). Recovery only inspects the record it holds.
+        result = await g.service.handle("computer.reconcile", params)
+        assert result["session"]["session_id"] == grant.session_id
+        assert result["session"]["state"] == "quarantined"
+        assert result["session"]["recovery"]["status"] == "operator_cleanup_required"
     assert g.store.get_session(grant.session_id).state == "quarantined"
     g.backend.assert_not_called()
 

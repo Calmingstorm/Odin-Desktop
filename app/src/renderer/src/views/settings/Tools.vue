@@ -13,7 +13,7 @@ import SettingsSwitch from '../../components/settings/SettingsSwitch.vue'
 import { settingsFields } from '../../settings-presentation'
 import { settings } from '../../stores/settings'
 import { ask } from '../../dialog'
-import { computerReadiness, computerReleaseUncertain, computerSession, isDesktopComputer, legacyComputer, loadComputer, reasonText, reconcileComputer, records } from '../../stores/records'
+import { CLEANUP_PROOF_TEXT, computerCleanupProof, computerReadiness, computerReleaseUncertain, computerSession, isDesktopComputer, legacyComputer, loadComputer, reasonText, reconcileComputer, records } from '../../stores/records'
 
 const filter = ref('')
 const browserSetup = ref(false)
@@ -165,6 +165,7 @@ onMounted(async () => {
       <template #note>
         <details class="computer-session-details"><summary>Session details</summary><p class="manage-desc">Session: {{ session.session_id }} · State: {{ session.state }}</p></details>
         <p v-if="session.recovery" :class="session.recovery.complete ? 'manage-desc' : 'warn'">Recovery: {{ session.recovery.status.replace(/_/g, ' ') }}, because {{ reasonText(session.recovery.reason) }}. {{ session.recovery.complete ? 'Recovery is recorded as complete; this does not grant desktop input.' : 'Recovery is incomplete. Do not resume desktop input.' }}</p>
+        <p v-if="computerCleanupProof(session)" class="manage-desc">Cleanup proof: {{ CLEANUP_PROOF_TEXT }}</p>
         <p v-if="computerReleaseUncertain(session)" class="warn">Input release remains unverified.</p>
         <p v-if="management.notes[computerKey]" class="manage-note" role="status">{{ management.notes[computerKey] }}</p>
       </template>

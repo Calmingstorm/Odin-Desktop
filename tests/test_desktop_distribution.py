@@ -64,8 +64,11 @@ def test_prompt_is_exactly_the_nine_approved_d7_substitutions():
 
 
 def test_response_guard_only_changes_the_two_approved_lines():
+    from scripts.maintenance.inventory import upstream_carried
+
     path = "src/discord/response_guards.py"
-    expected = baseline(path)
+    # Odin's own later hunks (the 4.30.0 frozen-wait fix) carry first; nothing else differs.
+    expected = upstream_carried(path, baseline(path).encode()).decode()
     for old, new in (
         ("# Additional patterns for scrubbing LLM responses before Discord delivery.",
          "# Additional patterns for scrubbing LLM responses before conversation delivery."),

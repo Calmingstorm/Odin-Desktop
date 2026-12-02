@@ -3,7 +3,10 @@
 Only the documentation import and five retired/one added builtin rows change,
 plus (Desktop 1.1.1) Odin v4.16.0's own two edits to this file: _populate_wire
 selects a payload-union branch by an "action" const as well as "operation", and
-the manage_process row supplies {"payload": ...}, its per-action strict wire.
+the manage_process row supplies {"payload": ...}, its per-action strict wire; and
+(Desktop 1.10.0) Odin v4.27.0's own two edits: double_click and middle_click take a
+point instead of a region, and each computer_session row supplies its per-operation
+payload contract.
 The catalog equality assertion and every other assertion remain unchanged.
 No tool handler, live endpoint, desktop input or owner admission is involved.
 """
@@ -33,20 +36,31 @@ POPULATE_WIRE_SOURCE = 'def _populate_wire(schema, supplied):\n    """Populate w
 CASES_BEFORE_SHA256 = "b22ea6fcd27874e3bd5e451a8011a1592ff75c51590aa356174d6ccfba3e197d"
 CASES_AFTER_SHA256 = "e151540d2c8add211332ae8dd78388c92d29ae1fed70091974959884fe7a6762"
 CASES_SOURCE = 'cases = [\n    _case("builtin-" + name, name, expected,\n          supplied={"payload": expected} if name == "manage_process" else None)\n    for name, expected in BUILTIN_INPUTS.items()\n]'
+OPERATIONS_BEFORE_SHA256 = "6107e5538c298d83fea37824482e1a72bfbd1b1a3c4194eb97e9b71621a93f35"
+OPERATIONS_AFTER_SHA256 = "f76e35bf04ac13d09537e184f3fa3ad63f8d0bf3adeacb2f425f64146255e80f"
+OPERATIONS_SOURCE = 'OPERATIONS = {\n    "focus": {"x": 0, "y": 0, "expect": EXPECT},\n    "click": {"x": 0, "y": 0, "count": 1, "modifiers": [], "expect": EXPECT},\n    "double_click": {"x": 0, "y": 0, "expect": EXPECT},\n    "right_click": {"x": 0, "y": 1, "expect": EXPECT},\n    "middle_click": {"x": 1, "y": 0, "expect": EXPECT},\n    "scroll": {\n        "x": 0, "y": 0, "direction": "down", "count": 1, "modifiers": ["shift"], "expect": EXPECT,\n    },\n    "type": {"text": "quoted \\"雪\\"\\nline", "expect": EXPECT},\n    "key": {"key": "ctrl+shift+s", "expect": EXPECT},\n    "drag": {\n        "points": [[0, 0], [10, 10]], "duration": 0, "modifiers": ["shift"], "expect": EXPECT,\n    },\n    "polyline": {"points": [[0, 0], [10, 10], [20, 0]], "duration": 0.5, "expect": EXPECT},\n    "replace_field": {\n        "text": "", "target": "field",\n        "expect": {"type": "field_text_equals", "target": "field", "text": ""},\n    },\n    "replace_field_pixels": {"text": "", "region": REGION, "expect": EXPECT},\n    "sequence": {"steps": [\n        {"action_id": "step", "operation": "click", "x": 0, "y": 0, "expect": EXPECT},\n    ]},\n    "strokes": {"strokes": [\n        {"action_id": "one", "points": [[0, 0], [10, 10]], "duration": 0, "modifiers": []},\n        {"action_id": "two", "points": [[20, 0], [30, 10]], "duration": 0.5,\n         "modifiers": ["shift"]},\n    ]},\n}'
+SESSION_CASES_BEFORE_SHA256 = "b1f0197a27deae5d649c8ac88f07879d6dc9c0fc3aadcafffb3900a991e3da09"
+SESSION_CASES_AFTER_SHA256 = "5fda4c6f829feb77c11ae1557bbe3daa7a5589969c664107017a959d4f253eb5"
+SESSION_CASES_SOURCE = 'for operation in ("start", "inventory_targets", "status", "stop", "pause", "resume",\n                  "reconcile", "cancel", "close", "export"):\n    # Session calls are per-operation payload contracts, like computer_act.\n    expected = {"operation": operation}\n    if operation not in {"start", "inventory_targets"}:\n        expected |= {"session_id": "s", "generation": 1}\n    if operation == "export":\n        expected["name"] = "result"\n    cases.append(_case("session-" + operation, "computer_session", expected,\n                       supplied={"payload": expected}))'
 SETUP_HUNKS = (
     (22, 0, BEFORE_SHA256, AFTER_SHA256, AFTER_SOURCE),
     (145, 0, POPULATE_WIRE_BEFORE_SHA256, POPULATE_WIRE_AFTER_SHA256, POPULATE_WIRE_SOURCE),
+    (216, 0, OPERATIONS_BEFORE_SHA256, OPERATIONS_AFTER_SHA256, OPERATIONS_SOURCE),
     (248, 4, CASES_BEFORE_SHA256, CASES_AFTER_SHA256, CASES_SOURCE),
+    (253, 4, SESSION_CASES_BEFORE_SHA256, SESSION_CASES_AFTER_SHA256, SESSION_CASES_SOURCE),
 )
 # (symbol, operation, kind) per hunk, for evidence only.
 HUNK_EVIDENCE = (
     ("<module>", "documentation_catalog_import", "statement"),
     ("_populate_wire", "odin_4_16_payload_union_branch_by_action_const", "function"),
+    ("OPERATIONS", "odin_4_27_point_clicks", "statement"),
     ("_cases", "odin_4_16_manage_process_payload_case", "statement"),
+    ("_cases", "odin_4_27_session_payload_contracts", "statement"),
 )
 REVIEW_AUTHORITY = "Claude, review of #35, round 2"
 # The two Odin v4.16.0 hunks above: Claude, Desktop 1.1.1, reviewed with the PR by Odin.
-HUNK_AUTHORITY = "Odin v4.16.0 test edits mirrored for Desktop 1.1.1"
+# The two Odin v4.27.0 hunks (OPERATIONS, the session cases): Claude, Desktop 1.10.0.
+HUNK_AUTHORITY = "Odin v4.16.0 and v4.27.0 test edits mirrored for Desktop 1.1.1 and 1.10.0"
 REMOVED = frozenset({"purge_messages", "set_permission", "read_channel", "add_reaction", "create_poll"})
 NEW_INPUT = {"limit": 10}
 MATRIX_BEFORE_SHA256 = "96af24f8e2b4f7d499fa0c8c7f0b8fa77600552871bc1109b85169e8ae736c43"

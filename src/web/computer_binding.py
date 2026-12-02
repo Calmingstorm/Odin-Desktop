@@ -17,3 +17,7 @@ def operator_scope(*args, **kwargs):
 
 def operator_context_authorized(context):
     return False
+
+
+def operator_authority_check(context):
+    return None
