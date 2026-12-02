@@ -4,7 +4,8 @@ The runner reports a clean end and pauses an X11 task before Desktop's handoff
 finishes. A handoff that then fails (or is stopped) makes the request fail, so its
 backstop must stop the task: nothing may resume it on the next visual request.
 Failing to publish an already committed reply is not an execution failure and
-keeps the pause; a request that fails before any reply is published stops it.
+keeps the pause; a request that fails before any reply is published stops it, and so
+does one whose terminal "completed" write fails.
 Real request admission, runner, opt-in handoff skill, controller and store; an
 offline provider and Odin's fake X11 adapter (no display, no network).
 Built from Odin's review probe (`tests/test_review_pr164_paths.py`, PR #164).
@@ -54,6 +55,9 @@ EXPECTED = {
     # The runner paused, then the handoff failed: the backstop stops the task.
     "handoff_error": ("failed", "cancelled", 1),
     "handoff_stop": ("failed", "cancelled", 1),
+    # The terminal "completed" write itself failed: the request is recorded failed with
+    # no reply, so its task stops (Odin's round-2 probe).
+    "failed_terminal_commit": ("failed", "cancelled", 1),
 }
 
 
@@ -180,6 +184,11 @@ async def test_the_request_outcome_decides_the_turn_end_pause(graph, tmp_path, m
 
         monkeypatch.setattr(requests.delivery, "set_status", set_status)
 
+    if case == "failed_terminal_commit":
+        requests.store.connection.execute("""CREATE TEMP TRIGGER fail_completion
+            BEFORE UPDATE OF state ON desktop_requests WHEN NEW.state = 'completed'
+            BEGIN SELECT RAISE(ABORT, 'synthetic terminal write failure'); END""")
+
     async def submit(label):
         result = requests.submit({"client_submission_id": label, "conversation_id": cid,
                                   "text": label})
@@ -224,7 +233,12 @@ async def test_the_request_outcome_decides_the_turn_end_pause(graph, tmp_path, m
         if case.startswith("handoff_"):
             assert transcript.read_conversation(cid)[-1]["text"] == (
                 "Partial handoff\n\n[Provider marked this response incomplete.]")
-        if case in {"clean", "stop_during_pause", "handoff_error", "handoff_stop"}:
+        if case == "failed_terminal_commit":
+            assert not any(m["role"] == "assistant"
+                           for m in transcript.read_conversation(cid))
+            requests.store.connection.execute("DROP TRIGGER fail_completion")
+        if case in {"clean", "stop_during_pause", "handoff_error", "handoff_stop",
+                    "failed_terminal_commit"}:
             rid2, worker2 = await submit("Inspect the same synthetic receiver again")
             await asyncio.wait_for(worker2, 5)
             assert requests.get_request(rid2)["state"] == "completed"

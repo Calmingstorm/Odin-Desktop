@@ -925,10 +925,12 @@ class RequestService:
             outcome = ("suspended" if status == TurnStatus.SUSPENDED else
                        "cancelled" if status == TurnStatus.TERMINAL_CANCELLED else
                        "failed" if result[2] else "completed")
-            execution_outcome = outcome
             # Publication and session-cache failure cannot erase a completed
             # effect or reopen its execution identity.
             self._finish(message, outcome)
+            # Latched only once the terminal outcome is committed, and before any
+            # publication: a failed terminal write leaves the request failed.
+            execution_outcome = outcome
             text, _sent, is_error, _tools, _handoff = result
             text = scrub_response_secrets(text)
             from .delivery import RequestContext
