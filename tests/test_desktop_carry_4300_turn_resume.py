@@ -55,18 +55,29 @@ async def start_then_end(g, x, *, completed):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("bad_image", [False, True])
 @pytest.mark.parametrize("name,values", [
     ("computer_observe", {}),
+    ("computer_session", {"operation": "start"}),
     ("computer_act", {"operation": "click", "action_id": "old-plan", "x": 1, "y": 1}),
 ])
-async def test_a_clean_turn_end_pauses_and_the_next_visual_request_resumes(graph, x11, name,
-                                                                         values):
+async def test_a_clean_turn_end_pauses_and_the_next_visual_request_resumes(
+        graph, x11, monkeypatch, name, values, bad_image):
+    """Odin's visual-resume matrix through Desktop's binding: a bare start resumes the
+    existing task too, and an image that cannot be encoded after the resume still proves
+    the resume without dispatching or replaying anything."""
+    import json
+
     g, x = graph, x11
     try:
         session = await start_then_end(g, x, completed=True)
         sid = session["session_id"]
         assert x.store.get_session(sid).state == "paused"
         assert x.backend.pauses == 1 and x.backend.resumes == 0
+        if bad_image:
+            def broken(_):
+                raise ValueError("invalid image")
+            monkeypatch.setattr(g.computer, "output_image", broken)
         results = {}
 
         async def second(_message, st):
@@ -74,16 +85,29 @@ async def test_a_clean_turn_end_pauses_and_the_next_visual_request_resumes(graph
             call = block(name, values)
             with g.computer.foreground(st, call):
                 result = await g.computer._tool(name, values)
+                results["result"] = result
+                if bad_image:
+                    return
+                assert sid not in x.controller._delivered_observations
                 await g.computer.validate_delivery(st, call, result)
-            results["result"] = result
+                assert sid in x.controller._delivered_observations
 
         await execute(g, second, sid="second")
         result = results["result"]
-        assert "__image_block__" in result
-        assert '"turn_resumed":true' in result["__prompt__"]
         # Fresh pixels only: the earlier plan (the old click) is never sent.
         assert x.backend.resumes == 1 and not x.backend.actions
-        assert x.backend.captures == 2
+        if bad_image:
+            assert result.ok
+            public = json.loads(result.output)
+            assert public["turn_resumed"] is True
+            assert public["requested_action_dispatched"] is False
+            assert public["replay_permitted"] is False
+            assert public["next_action"] == "observe_fresh"
+            assert sid not in x.controller._delivered_observations
+        else:
+            assert "__image_block__" in result
+            assert '"turn_resumed":true' in result["__prompt__"]
+            assert x.backend.captures == 2
         # The second request ended without a report, so its backstop stopped the task.
         assert x.store.get_session(sid).state != "active"
     finally:

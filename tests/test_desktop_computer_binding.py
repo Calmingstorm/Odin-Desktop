@@ -53,14 +53,17 @@ class Engine:
             _ch_id=message.conversation_id, _req_id=message.request_id,
             _cancel=asyncio.Event(), _trajectory=SimpleNamespace(source="conversation",
                 channel_id=message.conversation_id, message_id=message.request_id))
+        completed = False
         try:
             await self.hook(message, turn)
+            completed = True
             return ("committed answer", False, False, [], False)
         except BaseException as error:
             self.errors.append(error)
             raise
         finally:
-            await self.computer.leave_request(ticket)
+            # As the request service does: the backstop gets the final outcome.
+            await self.computer.leave_request(ticket, completed=completed)
 
     async def record_result(self, *_args):
         pass

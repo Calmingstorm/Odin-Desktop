@@ -842,6 +842,9 @@ class RequestService:
         token = _execution.set((self, asyncio.current_task(), message))
         failure_notice = False
         computer_ticket = None
+        # The engine's own outcome, fixed before publication: only a completed
+        # execution keeps a turn-end computer pause (see leave_request below).
+        execution_outcome = None
         computer = getattr(self, "computer_foreground", None)
         # The request's saved attachments stay until its turn ends: a cleanup
         # pass (another reply, the housekeeping timer) with a short retention
@@ -922,6 +925,7 @@ class RequestService:
             outcome = ("suspended" if status == TurnStatus.SUSPENDED else
                        "cancelled" if status == TurnStatus.TERMINAL_CANCELLED else
                        "failed" if result[2] else "completed")
+            execution_outcome = outcome
             # Publication and session-cache failure cannot erase a completed
             # effect or reopen its execution identity.
             self._finish(message, outcome)
@@ -964,7 +968,10 @@ class RequestService:
         finally:
             try:
                 if computer_ticket is not None:
-                    await computer.leave_request(computer_ticket)
+                    # A failed or cancelled handoff after the runner's clean end
+                    # stops the task; failing to publish a committed reply does not.
+                    await computer.leave_request(
+                        computer_ticket, completed=execution_outcome == "completed")
             finally:
                 try:
                     self._fence_settled_context(message)

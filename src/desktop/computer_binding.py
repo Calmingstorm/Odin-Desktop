@@ -180,7 +180,8 @@ class ComputerForegroundBinding(ComputerIntegration):
             return await self.controller.finish_turn(context)
         return await self.controller.finish_turn(context, completed=False)
 
-    async def leave_request(self, token):
+    async def leave_request(self, token, *, completed=False):
+        """Retire the admitted request; ``completed`` is its final execution outcome."""
         binding = self._requests.get()
         if binding is None or binding.task is not asyncio.current_task():
             raise PermissionError("Only the admitted root may retire its computer request")
@@ -190,9 +191,10 @@ class ComputerForegroundBinding(ComputerIntegration):
         try:
             # Cleanup uses the already-recorded exact lineage, even after owner
             # revocation, cancellation or terminal persistence. Never a replay.
-            # Only a turn that reported a clean end keeps its paused X11 task;
-            # any other request stops whatever it still holds.
-            if binding.completed is True:
+            # Only a request whose turn reported a clean end AND whose execution
+            # completed keeps its paused X11 task: a handoff can still fail after
+            # the runner's clean end. Any other request stops whatever it holds.
+            if completed is True and binding.completed is True:
                 return await self.controller.finish_turn(binding.context)
             return await self.controller.finish_turn(binding.context, completed=False)
         finally:
