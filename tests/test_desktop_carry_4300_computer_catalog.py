@@ -57,3 +57,35 @@ async def test_the_engine_catalog_describes_the_attached_session(graph, tmp_path
     finally:
         await controller.close()
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_a_warm_cache_never_advertises_unpublished_computer_tools(graph, tmp_path):
+    """Odin's PR #165 review: the engine catalog rechecks its cached merge against the live
+    backend filter, so tools whose binding is unpublished right now (mid re-enable) vanish
+    without a cache refresh."""
+    requests, engine, _provider, _transcript, _cid = graph
+    deps = engine.deps
+    config = deps.get_config()
+    config.computer.enabled = True
+    store = ComputerStore(tmp_path / "computer.sqlite3", tmp_path / "evidence")
+    controller = ComputerController(store, lambda _: None, lambda _: False, enabled=True)
+    facade = ComputerForegroundBinding(requests, config=config, controller=controller)
+    facade._readiness = lambda: {"foreground_available": True}
+    requests.computer_foreground = deps.native_owners["computer"] = facade
+    names = ("computer_session", "computer_observe", "computer_act")
+    try:
+        deps.tool_catalog.invalidate()
+        warm = {row["name"] for row in deps.tool_catalog.merged_definitions()}
+        assert set(names) <= warm and deps.tool_catalog.cached is not None
+        # Unpublished now; the cache is NOT invalidated (an in-flight turn's next call).
+        facade._readiness = lambda: {"foreground_available": False}
+        served = {row["name"] for row in deps.tool_catalog.merged_definitions()}
+        assert not set(names) & served
+        assert deps.tool_catalog.cached is not None  # the cache itself was kept
+        # Published again: the same cached merge serves them once more.
+        facade._readiness = lambda: {"foreground_available": True}
+        assert set(names) <= {row["name"] for row in deps.tool_catalog.merged_definitions()}
+    finally:
+        await controller.close()
+        store.close()

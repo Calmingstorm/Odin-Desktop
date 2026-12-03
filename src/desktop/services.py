@@ -82,7 +82,11 @@ class _ReadyCatalog(ToolCatalog):
         from ..tools.builtin_policy import BUILTIN_TOOL_NAMES
 
         taken = {tool["name"] for tool in builtins}
+        # The retained merge may come from the cache: recheck it against the live
+        # backend filter too, so a binding that is unpublished now (for example
+        # mid re-enable) never leaves its tools advertised (Odin, PR #165 review).
         return builtins + [tool for tool in existing if tool["name"] not in taken
+                           and tool["name"] not in hidden
                            and (tool["name"] not in BUILTIN_TOOL_NAMES
                                 or self.policy.is_available(tool["name"]))]
 
