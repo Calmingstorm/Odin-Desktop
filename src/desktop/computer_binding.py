@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import uuid
+from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
@@ -56,8 +57,23 @@ class ComputerForegroundBinding(ComputerIntegration):
         self._management_authorize = management_authorize
         self._requests = ContextVar("desktop_computer_request", default=None)
         self._active_requests = {}
+        # The exact grants whose foreground scope is open right now. The controller's
+        # own bounded work inherits its call's grant and acts for it only while that
+        # call's scope is open (a lingering task of call A never acts during call B).
+        self._live_grants = {}
         self._readiness = None
         self.controller.authorize = self._authorize
+
+    @contextmanager
+    def foreground(self, st, block):
+        with super().foreground(st, block):
+            grant = _grant.get()
+            self._live_grants[id(grant)] = grant
+            try:
+                yield
+            finally:
+                if self._live_grants.get(id(grant)) is grant:
+                    del self._live_grants[id(grant)]
 
     @property
     def enabled(self):
@@ -171,12 +187,13 @@ class ComputerForegroundBinding(ComputerIntegration):
             self.enabled and context is binding.context and grant is not None
             and grant.context is context and not grant.task.done()
             # The call task itself, a controller recovery, or the controller's own
-            # deadline-bounded work for this live call (Odin's sequence runner
-            # authorizes each step through _bounded, a child task that inherits
-            # this call's grant). An arbitrary child task stays refused.
+            # deadline-bounded work for this call while its scope is open (Odin's
+            # sequence runner authorizes each step through _bounded, a child task that
+            # inherits this call's grant). An arbitrary child task stays refused, and
+            # nothing delegated by a call acts once that call's scope has exited.
             and (grant.task is current
                  or current in getattr(self.controller, "_recoveries", {}).values()
-                 or current in _OWNED_TASKS)
+                 or (current in _OWNED_TASKS and self._live_grants.get(id(grant)) is grant))
             and tool_scope_allows(grant.tool_name)
         )
 
