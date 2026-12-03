@@ -477,6 +477,30 @@ async def test_unreachable_saved_not_connected_and_refresh_failure_revokes(harne
     assert not service.get_tool_definitions()
 
 
+async def test_a_cancelled_refresh_propagates_and_keeps_the_published_snapshot(harness):
+    # A refresh cancelled while its listing is in flight is not a failed listing: the
+    # cancellation reaches the caller and the published tools stay. Deterministic: the
+    # cancel lands only once the listing is known to be waiting.
+    service, _, _, _ = harness
+    await save(service)
+    assert service.has_tool("mcp_stub_echo")
+    listing = asyncio.Event()
+
+    class HeldListing:
+        async def wait(self):
+            listing.set()
+            await asyncio.Event().wait()
+
+    StubConnection.gate = HeldListing()
+    refresh = asyncio.create_task(service.handle("mcp.refresh_tools", {"name": "stub"}))
+    await asyncio.wait_for(listing.wait(), timeout=2)
+    refresh.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await refresh
+    StubConnection.gate = None
+    assert service.has_tool("mcp_stub_echo")
+
+
 async def test_publication_limits_block_whole_server_without_truncation(harness):
     service, _, _, _ = harness
     await service.handle("mcp.set_limits", {"max_published_tools_per_server": 1})

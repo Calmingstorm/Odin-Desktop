@@ -69,6 +69,11 @@ class ComputerForegroundBinding(ComputerIntegration):
         return bool(not self._closed and self.enabled and self._readiness
                     and self._readiness()["foreground_available"])
 
+    @property
+    def published_settings(self):
+        """This integration's runtime settings while its tools are published, else None."""
+        return self.settings if self.published_available else None
+
     def _backend(self, app=None):
         if not self.published_available:
             raise ComputerError("desktop_x11_backend_unavailable")
@@ -267,6 +272,19 @@ class ComputerBindingService:
     @property
     def published_available(self):
         return self.readiness()["foreground_available"]
+
+    @property
+    def published_settings(self):
+        """The runtime settings the published computer tools describe, else None.
+
+        Desktop attaches to the user's running X11 session (_prepare_x11), so the
+        model's call shapes follow those settings, never the profile's saved
+        environment (an isolated start would be refused by this backend).
+        """
+        integration = self._integration
+        if integration is None or not self.published_available:
+            return None
+        return getattr(integration, "settings", None)
 
     def readiness(self):
         running = self._started and not self._closed

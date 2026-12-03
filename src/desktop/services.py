@@ -82,7 +82,11 @@ class _ReadyCatalog(ToolCatalog):
         from ..tools.builtin_policy import BUILTIN_TOOL_NAMES
 
         taken = {tool["name"] for tool in builtins}
+        # The retained merge may come from the cache: recheck it against the live
+        # backend filter too, so a binding that is unpublished now (for example
+        # mid re-enable) never leaves its tools advertised (Odin, PR #165 review).
         return builtins + [tool for tool in existing if tool["name"] not in taken
+                           and tool["name"] not in hidden
                            and (tool["name"] not in BUILTIN_TOOL_NAMES
                                 or self.policy.is_available(tool["name"]))]
 
@@ -830,6 +834,7 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         get_mcp_definitions=mcp.get_tool_definitions if mcp else None,
         computer_available=lambda: bool(getattr(owners.get("computer"),
                                                 "published_available", False)),
+        computer_settings=lambda: getattr(owners.get("computer"), "published_settings", None),
         get_email_config=lambda: executor._email_config, get_usage_rollup=lambda: usage)
     if settings is not None:
         gateway.tool_catalog, gateway.prompt_builder = catalog, prompt

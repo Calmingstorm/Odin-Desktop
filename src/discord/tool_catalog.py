@@ -28,12 +28,16 @@ class ToolCatalog:
         skill_manager,
         get_mcp_definitions: Callable | None = None,
         computer_available: Callable | None = None,
+        computer_settings: Callable | None = None,
         get_usage_rollup: Callable | None = None,
         get_email_config: Callable | None = None,
         get_builtin_definitions: Callable | None = None,
     ) -> None:
         self.get_config = get_config
         self.computer_available = computer_available
+        # Desktop: the settings of the session computer use actually runs in (its
+        # binding's runtime settings); None falls back to the saved configuration.
+        self.computer_settings = computer_settings
         self.skill_manager = skill_manager
         self.get_usage_rollup = get_usage_rollup
         self.get_email_config = get_email_config
@@ -75,7 +79,10 @@ class ToolCatalog:
                 self.skill_manager.get_tool_definitions(),
                 self.get_mcp_definitions() if self.get_mcp_definitions else [],
             )
-            computer_defs = computer_definitions(computer_cfg)
+            # The tools describe the session they drive: Desktop attaches to the
+            # user's running X11 session whatever the saved environment says.
+            runtime = self.computer_settings() if self.computer_settings is not None else None
+            computer_defs = computer_definitions(runtime if runtime is not None else computer_cfg)
             for tool in computer_defs:
                 tool["description"] = decorate_description(tool["name"], tool["description"])
             builtin = [*builtin, *computer_defs]
