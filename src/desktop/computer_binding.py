@@ -165,11 +165,18 @@ class ComputerForegroundBinding(ComputerIntegration):
             return False
         grant = _grant.get()
         current = asyncio.current_task()
+        from ..computer.controller import _OWNED_TASKS
+
         return bool(
             self.enabled and context is binding.context and grant is not None
             and grant.context is context and not grant.task.done()
-            and (grant.task is current or current in
-                 getattr(self.controller, "_recoveries", {}).values())
+            # The call task itself, a controller recovery, or the controller's own
+            # deadline-bounded work for this live call (Odin's sequence runner
+            # authorizes each step through _bounded, a child task that inherits
+            # this call's grant). An arbitrary child task stays refused.
+            and (grant.task is current
+                 or current in getattr(self.controller, "_recoveries", {}).values()
+                 or current in _OWNED_TASKS)
             and tool_scope_allows(grant.tool_name)
         )
 

@@ -12,7 +12,9 @@ through 4.30.0).
   - When you move the mouse or another window takes focus, Odin brings back the exact window it was using without
     clicking, including a dialog of the same app.
   - If you press a key just as Odin is about to act, it waits and tries once more.
-  - Batches are larger: up to 16 actions, 512 stroke points and 1,024 typed characters.
+  - Batches are larger: up to 16 actions, 512 stroke points and 1,024 typed characters. Batches also run on
+    Desktop now: before 1.10.0 every batch was refused before its first action, so Odin fell back to one action
+    at a time.
   - Painting over earlier strokes no longer stops a batch, long text goes into a field in one action, and a webcam or
     keyboard that reconnects no longer ends a stroke.
   - A window that another app opens and closes somewhere on the desktop no longer voids Odin's next action.

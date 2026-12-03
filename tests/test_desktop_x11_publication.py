@@ -226,6 +226,34 @@ async def test_model_catalog_and_admitted_receiver_action(graph, tmp_path, priva
             while private_x11.pending_events():
                 events.append(private_x11.next_event().type)
             assert events.count(X.ButtonPress) == events.count(X.ButtonRelease) == 1
+            # Odin 4.27.0's stroke batches through Desktop's binding. The sequence runner
+            # authorizes each step from its own deadline-bounded task, which Desktop must
+            # accept for this live call (before 1.10.0 every batch was refused not_found).
+            block = call("computer_observe")
+            with facade.foreground(st, block):
+                image = await facade._handle_computer_observe({"session_id": grant["session_id"],
+                                                              "generation": grant["generation"]})
+                await facade.validate_delivery(st, block, image)
+            observation = next(reversed(live.observations.values()))
+            batch = {"session_id": grant["session_id"], "generation": grant["generation"],
+                "consent_generation": observation.scope.consent_generation,
+                "source_id": observation.source.source_id,
+                "source_revision": observation.source.source_revision,
+                "observation_id": observation.observation_id, "action_id": "receiver-batch",
+                "operation": "strokes",
+                "strokes": [{"action_id": "receiver-stroke", "points": [[100, 100], [140, 120]],
+                             "duration": 0.2, "modifiers": []}]}
+            with facade.foreground(st, call("computer_act")):
+                action = await facade._handle_computer_act(batch)
+                receipt = (action.get("__computer_action_receipt__") if isinstance(action, dict)
+                           else json.loads(action.output))
+                assert receipt.get("reason") != "not_found", receipt
+                assert receipt["execution"]["injected"] is True, receipt
+            private_x11.sync()
+            events = []
+            while private_x11.pending_events():
+                events.append(private_x11.next_event().type)
+            assert events.count(X.ButtonPress) == events.count(X.ButtonRelease) == 1
 
         await execute(graph, hook)
     finally:
