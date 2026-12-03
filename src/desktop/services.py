@@ -830,6 +830,7 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         get_mcp_definitions=mcp.get_tool_definitions if mcp else None,
         computer_available=lambda: bool(getattr(owners.get("computer"),
                                                 "published_available", False)),
+        computer_settings=lambda: getattr(owners.get("computer"), "published_settings", None),
         get_email_config=lambda: executor._email_config, get_usage_rollup=lambda: usage)
     if settings is not None:
         gateway.tool_catalog, gateway.prompt_builder = catalog, prompt

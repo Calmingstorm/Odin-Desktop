@@ -262,6 +262,7 @@ class ManagementService:
                 builtin_policy=executor._builtin_policy, get_config=lambda: settings.config,
                 skill_manager=skills, get_mcp_definitions=mcp.get_tool_definitions,
                 computer_available=lambda: computer.published_available,
+                computer_settings=lambda: computer.published_settings,
                 get_email_config=lambda: settings.config.email,
             )
         else:

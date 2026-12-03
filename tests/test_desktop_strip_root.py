@@ -123,6 +123,32 @@ def test_retained_neutral_modules_byte_identical(path):
                 '                session_schema["properties"].pop("candidate_epoch", None)\n',
                 '            computer_defs = computer_definitions(computer_cfg)\n',
             ),
+            # Desktop 1.10.0: the definitions describe the session computer use runs in
+            # (the binding's runtime settings: Desktop always attaches to the user's X11
+            # session), so a saved "isolated" environment never asks the model for an app.
+            (
+                '        computer_available: Callable | None = None,\n',
+                '        computer_available: Callable | None = None,\n'
+                '        computer_settings: Callable | None = None,\n',
+            ),
+            (
+                '        self.computer_available = computer_available\n',
+                '        self.computer_available = computer_available\n'
+                "        # Desktop: the settings of the session computer use actually runs "
+                "in (its\n"
+                "        # binding's runtime settings); None falls back to the saved "
+                "configuration.\n"
+                '        self.computer_settings = computer_settings\n',
+            ),
+            (
+                '            computer_defs = computer_definitions(computer_cfg)\n',
+                '            # The tools describe the session they drive: Desktop attaches to the\n'
+                "            # user's running X11 session whatever the saved environment says.\n"
+                '            runtime = self.computer_settings() '
+                'if self.computer_settings is not None else None\n'
+                '            computer_defs = computer_definitions('
+                'runtime if runtime is not None else computer_cfg)\n',
+            ),
         )
         for before, after in substitutions:
             assert expected.count(before) == 1

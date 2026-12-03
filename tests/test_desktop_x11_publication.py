@@ -37,7 +37,8 @@ def catalog_for(service, config):
     return _ReadyCatalog(policy=policy,
         get_config=lambda: config,
         skill_manager=SimpleNamespace(get_tool_definitions=lambda: []),
-        computer_available=lambda: service.published_available)
+        computer_available=lambda: service.published_available,
+        computer_settings=lambda: service.published_settings)
 
 
 @pytest.mark.asyncio
@@ -164,8 +165,27 @@ async def test_model_catalog_and_admitted_receiver_action(graph, tmp_path, priva
         assert service.published_available is enabled, service.readiness()
         if not enabled:
             assert not {"computer_session", "computer_observe", "computer_act"} & names
+            assert service.published_settings is None and facade.published_settings is None
             return
         assert {"computer_session", "computer_observe", "computer_act"} <= names
+        # The served call shapes describe the attached session, whatever the saved
+        # environment says (Config's default is "isolated"): a bare start is the call,
+        # and an isolated app request is not offered (the backend would refuse it).
+        assert config.computer.environment == "isolated"
+        for published in (service.published_settings, facade.published_settings):
+            assert (published.platform, published.environment) == ("x11", "existing_session")
+        from src.llm.strict_tool_adapter import compile_catalog
+        from tests.test_computer_slice4_contract import complete, wire_schema
+
+        session_tool = next(row for row in catalog.merged_definitions()
+                            if row["name"] == "computer_session")
+        start_shape = session_tool["input_schema"]["oneOf"][0]
+        assert start_shape["properties"]["app"] is False
+        assert "app" not in start_shape.get("required", [])
+        wire_adapter = compile_catalog([session_tool])
+        wire = complete({"payload": {"operation": "start"}},
+                        wire_schema(wire_adapter, "computer_session"))
+        assert wire_adapter.accept("computer_session", wire) == {"operation": "start"}
         adapter = CodexChatClient(auth=object(), model="synthetic-transport")
 
         async def hook(_message, st):
