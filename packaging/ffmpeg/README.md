@@ -16,6 +16,16 @@ expiry is disabled. The build runs as the caller's UID/GID with the recipe
 mounted read-only and only the output and source cache writable on the host.
 An absent cross `pkg-config` is expected: no external codecs are used.
 
+On Windows only, `build.py::windows_argv` runs between configure and make.
+It requires exactly one enabled `HAVE_COMMANDLINETOARGVW` definition in each
+of `config.h` and `ffbuild/config.mak`, disables both, and removes `-lshell32`
+from the make flags. The manifest records these edits under `post_configure`.
+The worker uses ASCII options and inherited media handles, so the CRT's argv
+is sufficient. FFmpeg's Unicode argv conversion would import SHELL32 and
+pull in USER32, which fails to initialize without desktop access in the
+worker's AppContainer. The build rejects any direct DLL outside KERNEL32,
+msvcrt and bcrypt, and rejects nonempty delay-import tables.
+
 On success `manifest.json` records the target, compiler and tools, source pin,
 configure command, executable SHA-256s, direct dependencies and notices.
 Consume only successful builds and verify the hashes. Ship the two executables
@@ -80,12 +90,12 @@ WebM without duration, and extraction from MP4, MOV, Matroska and WebM. It is a
 CLI contract test, **not** a sandbox, launch-budget or signing test.
 
 Reference cross-build (unsigned, before packaging): two clean source builds
-produced the same x64 PE hashes. Both import only KERNEL32, SHELL32, bcrypt and
-msvcrt. These are observations, not a substitute for checking the release manifest.
+produced the same x64 PE hashes. Both import only KERNEL32, bcrypt and msvcrt.
+Check the release manifest and test startup in the actual Windows AppContainer.
 
 ```text
-1e51080f0b698fd2cb23a1eaed40f8c1bd0a1b04e0103d192644a53c46acd993  ffmpeg.exe
-7dbc23b73f5c1538a11320a4194185f69c54af50a316b19602a01d90e3dc64f1  ffprobe.exe
+b6a01839ea088420056b86b05410a9172fa47368a33f0d2e06aa13550b68179c  ffmpeg.exe
+c357f612621bf078d37768e463f4ce772f155280e761a4f3c4fd4665af23529e  ffprobe.exe
 ```
 
 ## Distribution checklist
@@ -102,6 +112,7 @@ msvcrt. These are observations, not a substitute for checking the release manife
    No Desktop objects are needed to relink them. To rebuild, put the archive in
    `source/` and use the matching entry point. For a modified build, unpack the
    verified tarball separately, edit it, run the manifest's configure command in
-   that tree with the recorded toolchain, then `make ffmpeg ffprobe` (add `.exe`
-   to each Windows target). If future releases patch FFmpeg, distribute those
+   that tree with the recorded toolchain, apply the manifest's `post_configure`
+   edits if present, then `make ffmpeg ffprobe` (add `.exe` to each Windows
+   target). If future releases patch FFmpeg, distribute those
    changes and the corresponding build instructions too.

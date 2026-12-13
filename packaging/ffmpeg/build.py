@@ -137,6 +137,30 @@ def target_config(target):
     return tools, ["./configure", *COMMON, *flags]
 
 
+def windows_argv(src):
+    """Use CRT argv for the worker's ASCII options and inherited media handles."""
+    # CommandLineToArgvW imports SHELL32, which needs desktop access at startup.
+    # Keep the generated make feature flag in sync with the C header.
+    changes = {}
+    for name, before, after in (
+        ("config.h", "#define HAVE_COMMANDLINETOARGVW 1", "#define HAVE_COMMANDLINETOARGVW 0"),
+        ("ffbuild/config.mak", "HAVE_COMMANDLINETOARGVW=yes", "!HAVE_COMMANDLINETOARGVW=yes"),
+    ):
+        path = src / name
+        text = path.read_text()
+        if [line for line in text.splitlines() if "HAVE_COMMANDLINETOARGVW" in line] != [before]:
+            raise SystemExit(f"Expected exactly one {before!r} in {name}")
+        text = text.replace(before, after)
+        changes[name] = {"from": before, "to": after}
+        if name == "ffbuild/config.mak":
+            text, count = re.subn(r"(?<=[=\s])-lshell32(?=\s|$)", "", text)
+            if "-lshell32" in text.lower():
+                raise SystemExit(f"Unexpected -lshell32 reference in {name}")
+            changes[name]["removed"] = {"-lshell32": count}
+        path.write_text(text)
+    return changes
+
+
 def check_config(src):
     # configure can just warn and succeed when an --enable-* switch has no effect.
     pattern = re.compile(r"^#define CONFIG_(\w+) 1$", re.M)
@@ -160,9 +184,11 @@ def dependencies(target, path):
     if target == "windows-x64":
         report = output("x86_64-w64-mingw32-objdump", "-p", path)
         imports = re.findall(r"DLL Name: (\S+)", report)
-        system = {"kernel32.dll", "msvcrt.dll", "user32.dll", "advapi32.dll", "shell32.dll",
-                  "ole32.dll", "psapi.dll", "bcrypt.dll", "secur32.dll"}
+        # Permit only the worker's known non-GUI imports. objdump's DLL list
+        # covers normal imports, so require an empty delay-import directory too.
+        system = {"kernel32.dll", "msvcrt.dll", "bcrypt.dll"}
         if ("file format pei-x86-64" not in report or not imports
+                or not re.search(r"^Entry d\s+0+\s+0+\s+Delay Import Directory$", report, re.M)
                 or set(map(str.lower, imports)) - system):
             raise SystemExit(f"Unexpected Windows target or dependencies: {path}: {imports}")
         return sorted(imports)
@@ -205,6 +231,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="odin-ffmpeg-") as tmp:
         src = verified_source(Path(tmp))
         subprocess.run(configure, cwd=src, check=True)
+        post_configure = windows_argv(src) if target == "windows-x64" else None
         check_config(src)
         subprocess.run(["make", f"-j{jobs}", *programs], cwd=src, check=True)
         imports = {name: dependencies(target, src / name) for name in programs}
@@ -217,6 +244,8 @@ def main():
             "sha256": {name: digest(dest / name) for name in programs},
             "licenses": notices(target, dest),
         }
+        if post_configure is not None:
+            data["post_configure"] = post_configure
         manifest.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
         print(manifest.read_text())
 
