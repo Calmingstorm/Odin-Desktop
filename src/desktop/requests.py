@@ -851,6 +851,9 @@ class RequestService:
         # must never remove a file the turn is reading.
         workspace = pin_workspaces(message.conversation_id, [message.request_id])
         workspace.__enter__()
+        # Each audio attachment's receipt; delivery marks it in place during the turn, so it
+        # is published once the request has settled, whatever the outcome.
+        audio_receipts = []
         try:
             self.assert_request(message)
             if computer is not None:
@@ -858,14 +861,18 @@ class RequestService:
             failure_notice = True
             if st is None:
                 self._seed_session_context(message)
-            images = []
+            images = []  # the request's media blocks, images and audio, in attachment order
             content = message.content
             if st is None and self.attachments is not None and message.attachments:
+                from ..audio import enabled_async
                 from ..discord.attachments import (
                     AttachmentIntent,
                     AttachmentProcessor,
+                    ChatAudioIntake,
                     infer_attachment_intent,
                 )
+                from ..discord.intake_pipeline import _voice_only_failure
+                from ..tools.output_authorization import request_scope_id
                 streams = self.attachments.streams_for_request(
                     message.conversation_id, message.request_id)
                 cfg = self.engine.deps.get_config().attachments
@@ -883,21 +890,49 @@ class RequestService:
                 inferred_intent = infer_attachment_intent(content, None)
                 text_parts = []
                 retained_content = []
-                for stream, add in streams:
+                # Odin 4.33.0: the serving provider gates listening; provenance is pinned to
+                # the durable question id, as Odin's chat pins it.
+                audio_on = await enabled_async(self.engine.deps.llm_gateway.active_client)
+                caption = message.content
+                voice_failures = []
+                described = list(message.attachments or ())
+                for index, (stream, add) in enumerate(streams):
+                    # The explicit recording intent stored at submission, in adoption order;
+                    # anything that does not line up is ordinary evidence, never a voice note.
+                    entry = described[index] if index < len(described) else {}
+                    voice = (isinstance(entry, dict) and entry.get("voice_note") is True
+                             and entry.get("name") == stream.filename)
                     # The checkbox is the same explicit request as Odin's text
                     # inference, scoped to this attachment. The processor owns
                     # the existing model note; ingestion remains a model tool.
                     intent = AttachmentIntent.INGEST_KNOWLEDGE if add else inferred_intent
                     processed = await processor.process(
                         [stream], conversation_id=message.conversation_id,
-                        request_id=message.request_id, intent=intent)
+                        request_id=message.request_id, intent=intent,
+                        audio=ChatAudioIntake(
+                            enabled=audio_on, user_id=message.owner_id,
+                            credential=request_scope_id.get(), source_message_id=message.message_id,
+                            caption=caption, voice=voice))
                     if processed.inline_text:
                         text_parts.append(processed.inline_text)
-                    images.extend(processed.image_blocks)
+                    images.extend(processed.media_blocks)
+                    # One stream per call: its receipts carry this attachment's position.
+                    audio_receipts.extend(replace(receipt, index=index)
+                                          for receipt in processed.audio_receipts)
+                    if voice:
+                        voice_failures.extend(processed.audio_failures.values())
                     for attachment in processed.retained_content:
                         retained_content.append(replace(
                             attachment, content_index=len(retained_content)))
                 content += "\n\n".join(text_parts)
+                # Odin's voice-message rule: when every attachment was a voice note and none
+                # could be heard, there is nothing to act on; say so instead of running a turn.
+                audio_error = _voice_only_failure(caption, len(streams), voice_failures)
+                if audio_error:
+                    self._finish(message, "failed")
+                    failure_notice = False  # this error is the request's one notice
+                    await self.delivery.send(message, audio_error)
+                    return
                 if retained_content:
                     # As Odin's intake: contents too large to retain (the per-result
                     # quota) never fail the turn; the model keeps the inline preview.
@@ -969,6 +1004,12 @@ class RequestService:
                         type(publication_error).__name__)
         finally:
             try:
+                self._publish_audio_receipts(message, audio_receipts)
+            except Exception:
+                from ..odin_log import get_logger
+
+                get_logger("desktop.requests").exception("Audio receipts could not be published")
+            try:
                 if computer_ticket is not None:
                     # A failed or cancelled handoff after the runner's clean end
                     # stops the task; failing to publish a committed reply does not.
@@ -982,6 +1023,16 @@ class RequestService:
                         _execution.reset(token)
                     finally:
                         workspace.__exit__(None, None, None)
+
+    def _publish_audio_receipts(self, message, receipts) -> None:
+        """Final status of each audio attachment (sent, deferred or unavailable), metadata
+        only: the app shows it on the attachment. Listener text never leaves the engine."""
+        if not receipts:
+            return
+        self.events.append("request.audio_receipts", {"kind": "request", "id": message.request_id},
+                           {"conversation_id": message.conversation_id,
+                            "request_id": message.request_id, "message_id": message.message_id,
+                            "receipts": [receipt.public() for receipt in receipts]})
 
     def _finish(self, message, outcome):
         with self.store.transaction() as db:

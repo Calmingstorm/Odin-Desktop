@@ -314,6 +314,8 @@ class AttachmentService:
         for item in attachments:
             if type(item) is not dict or type(item.get("add_to_knowledge", False)) is not bool:
                 raise AttachmentError("bad_request", "Invalid attachment knowledge choice")
+            if type(item.get("voice_note", False)) is not bool:
+                raise AttachmentError("bad_request", "Invalid voice note flag")
             ref = self._string(item, "ref")
             if ref in seen:
                 raise AttachmentError("bad_request", "Duplicate attachment reference")
@@ -324,17 +326,24 @@ class AttachmentService:
             self._active(connection, row, allow_committed=True)
             if row["state"] != "committed" or self._digest(connection, row) != row["sha256"]:
                 raise AttachmentError("bad_request", "Attachment could not be verified")
+            voice = item.get("voice_note", False)
+            if voice and not str(row["mime"]).lower().startswith("audio/"):
+                raise AttachmentError("bad_request", "A voice note must be audio")
             previous = connection.execute("""SELECT message_id,add_to_knowledge
                 FROM desktop_attachment_adoptions WHERE ref=? AND request_id=?""",
                 (ref, request_id)).fetchone()
             knowledge = item.get("add_to_knowledge", False)
             if previous and tuple(previous) != (message_id, int(knowledge)):
                 raise AttachmentError("id_conflict", "Attachment adoption has different parameters")
-            selected.append((row, knowledge))
-        for row, knowledge in selected:
+            selected.append((row, knowledge, voice))
+        for row, knowledge, _voice in selected:
             connection.execute("""INSERT OR IGNORE INTO desktop_attachment_adoptions
                 VALUES (?,?,?,?)""", (row["ref"], request_id, message_id, int(knowledge)))
-        return [self._metadata(row) for row, _ in selected]
+        # 1.11.0: a recording made with the composer's record button is a voice note (its
+        # speech is the request, Odin's voice-message rule). The intent travels in the request's
+        # stored attachment metadata, so retries and queue recovery keep it, with no new column.
+        return [{**self._metadata(row), **({"voice_note": True} if voice else {})}
+                for row, _, voice in selected]
 
     def streams_for_request(self, conversation_id: str, request_id: str
                             ) -> list[tuple[VerifiedAttachment, bool]]:

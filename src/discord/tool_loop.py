@@ -40,8 +40,15 @@ from ..agents.wait_deadlines import (
     WAIT_FOR_AGENTS_NATIVE_GRACE_SECONDS,
     wait_for_agents_wrapper_timeout,
 )
+from ..audio import audio_budget, audio_turn, checkpoint_hook
+from ..audio.delivery import audio_tokens, for_model
 from ..audit.tool_context import get_agent_tool_context, observe_terminal, start_observer
-from ..error_presentation import format_user_facing_error
+from ..error_presentation import (
+    INCOMPLETE_RESPONSE_NOTE,
+    LLM_SETUP_TEXT,
+    format_user_facing_error,
+    user_facing_llm_failure,
+)
 from ..llm import CircuitOpenError
 from ..llm.cache_session import bind_session, turn_session_id
 from ..llm.context_budget import (
@@ -50,7 +57,12 @@ from ..llm.context_budget import (
     snapshot_for_codex_config,
 )
 from ..llm.context_compressor import SurfaceBoundary
-from ..llm.errors import LLMCapacityError, LLMRequestError
+from ..llm.errors import (
+    LLMCapacityError,
+    LLMNotConfiguredError,
+    LLMRequestError,
+    is_content_refusal,
+)
 from ..llm.recovery import generate_with_recovery, preflight_incompatible_effort
 from ..llm.secret_scrubber import scrub_output_secrets
 from ..llm.timing import timed_generation, timed_tool_batch
@@ -58,6 +70,7 @@ from ..llm.tool_replay import replay_mapping
 from ..observability.correlation import get_turn, set_turn
 from ..odin_log import get_logger
 from ..tools import ToolResult
+from ..tools.autonomous_loop import LOOP_STOP_SENTINEL
 from ..tools.effect_classifier import ToolEffectClass, classify_tool_effect
 from ..tools.output_streamer import current_call_id as _current_call_id
 from ..tools.output_streamer import current_stream_attribution as _current_stream_attribution
@@ -560,6 +573,77 @@ class ToolLoopDeps:
     record_tool_detail: Callable | None = None
 
 
+_DEFAULT_RESUME_SETTINGS = (True, 24.0)
+_DEFAULT_RETENTION_HOURS = 24.0
+
+
+def _suspension_notice(
+    minutes: int,
+    n_tools: int,
+    auto_resume: bool,
+    retention_hours: float,
+    waiter_hours: float,
+) -> str:
+    """What the requester is told when a capacity outage preserves the turn.
+
+    *auto_resume* and *waiter_hours* are what the resume manager runs with
+    (its waiter gives up *waiter_hours* after the suspension); *retention_hours*
+    is the window the expiry sweep enforces, read live and counted from the
+    turn's last progress. With auto-resume on and both at 24h the long-standing
+    text is kept exactly. Otherwise nothing is promised that the settings do
+    not deliver: automatic resume is stated as an attempt for the shorter of
+    the two windows, and the stored retention is stated separately.
+    """
+    head = (
+        f"I'm temporarily unavailable — I retried for ~{minutes} minute(s) "
+        f"without success. I've preserved everything done so far "
+        f"({n_tools} tool call(s))"
+    )
+    if auto_resume and retention_hours == waiter_hours == _DEFAULT_RETENTION_HOURS:
+        return (
+            f"{head} and will pick this up automatically when I'm available again, as long "
+            "as nothing else happens in this channel. You can also reply `resume` within "
+            "24h to continue manually."
+        )
+    retention = f"The configured retention is {retention_hours:g}h from the last progress."
+    if auto_resume:
+        attempt_hours = min(waiter_hours, retention_hours)
+        return (
+            f"{head}. I'll try to pick this up automatically when I'm available again, for "
+            f"up to {attempt_hours:g}h and as long as nothing else happens in this channel. "
+            f"You can also reply `resume` to try to continue manually. {retention}"
+        )
+    return (
+        f"{head}. Automatic resume is off here, so it will not continue on its own. "
+        f"Reply `resume` to try to continue. {retention}"
+    )
+
+
+def _request_envelope_text(st) -> str:
+    """The text of the turn's own request: the user message after the preamble.
+
+    ``_boundary_request_start`` marks the request envelope (preamble, then the
+    request); compaction keeps the envelope whole and moves the index with it,
+    and both are checkpointed. A chat turn has no SurfaceBoundary (that is a
+    loop turn's), so this index is the one compaction updates.
+    """
+    index = getattr(st, "_boundary_request_start", 0) + 1
+    if not 0 < index < len(st.messages):
+        return ""
+    message = st.messages[index]
+    if not isinstance(message, dict) or message.get("role") != "user":
+        return ""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            block.get("text", "") for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+    return ""
+
+
 class ToolLoopRunner:
     def _refresh_learned_prompt(self, prompt: str, user_id: str | None) -> str:
         """Apply the live learned overlay to one physical request."""
@@ -595,7 +679,25 @@ class ToolLoopRunner:
         self._turn_store = deps.turn_store
         self._window_observer = deps.window_observer
         self._on_turn_suspended = deps.on_turn_suspended
+        # The resume manager's (auto_resume, ttl_hours); see attach_turn_resume.
+        self._resume_settings: Callable[[], tuple[bool, float]] | None = None
         self._get_computer = deps.get_computer
+
+    def _resume_retention_hours(self) -> float:
+        """The resume window the expiry sweep enforces: the live setting, read
+        the way housekeeping reads it, so a saved edit counts before a restart."""
+        ts = getattr(self._get_config(), "turn_state", None)
+        hours = getattr(ts, "resume_ttl_hours", _DEFAULT_RETENTION_HOURS)
+        if isinstance(hours, bool) or not isinstance(hours, (int, float)):
+            return _DEFAULT_RETENTION_HOURS
+        return float(hours)
+
+    def attach_turn_resume(self, manager) -> None:
+        """Late wiring: the resume manager is built after this runner (it needs
+        the runner), so its suspension callback and the resume settings it
+        runs with are attached here rather than through the frozen deps."""
+        self._on_turn_suspended = manager.on_turn_suspended
+        self._resume_settings = manager.resume_settings
 
     def _computer_service(self):
         return getattr(self, "_get_computer", lambda: None)()
@@ -846,6 +948,7 @@ class ToolLoopRunner:
             raise
         return await self._run_with_guards(st, cache_session_id=cache_session_id)
 
+    @audio_turn()
     async def _run_with_guards(
         self, st: _ChatTurn, cache_session_id: str | None = None
     ) -> tuple[str, bool, bool, list[str], bool]:
@@ -1451,6 +1554,7 @@ class ToolLoopRunner:
             chars = estimate_message_chars(messages)
             images = estimate_message_images(messages)
             estimated = estimate_request_tokens(chars, images, density_milli=density)
+            estimated += audio_tokens(messages)
             return RejectedAttemptFacts(
                 chars=chars,
                 images=images,
@@ -1495,7 +1599,7 @@ class ToolLoopRunner:
                 estimate_message_images(messages),
                 density_milli=getattr(snapshot, "density_milli", 2500),
             )
-            return estimated <= effective
+            return estimated + audio_tokens(messages) <= effective
         except Exception:
             log.exception("belief estimation failed; recording belief as unknown")
             return None
@@ -1829,7 +1933,7 @@ class ToolLoopRunner:
                     "done",
                     await self._llm_error_done(
                         st,
-                        LLMRequestError(
+                        LLMNotConfiguredError(
                             "resumed generation's provider "
                             f"'{_fact_provider or 'unknown'}' is no longer configured"
                         ),
@@ -1846,6 +1950,15 @@ class ToolLoopRunner:
                 self._llm_gateway, fallback_client=request_client
             )
         request_client = serving_identity.client
+        if request_client is None:
+            # Removed after the turn started: a setup failure, decided before any
+            # breaker admits (or waits on) a request.
+            return (
+                "done",
+                await self._llm_error_done(
+                    st, LLMNotConfiguredError("No LLM provider configured")
+                ),
+            )
         st._computer_serving = serving_identity
         # Pre-admission and breaker identity are frozen beside the client that
         # every physical attempt will invoke.
@@ -1899,20 +2012,27 @@ class ToolLoopRunner:
                     require_vision(serving_identity)
                 except PermissionError:
                     self._retire_computer_frames(st)
-            return await self._llm_gateway.call_with_tools(
-                messages=st.messages,
-                system=st.system_prompt,
-                system_provider=lambda: self._refresh_learned_prompt(
-                    st.system_prompt,
-                    st.user_id,
-                ),
-                tools=st.tools or [],
-                **pin_kwargs,
-                user_id=st.user_id,
-                channel_id=_channel_id,
-                tools_used=st.tools_used_in_loop,
-                serving_identity=serving_identity,
-            )
+            # Use the same fenced, non-progress checkpoint as a context rescue.
+            # A listener may settle *before* a main request needs recovery.
+            binding = checkpoint_hook.set(lambda: st.durability.on_context_recovery(st))
+            try:
+                with audio_budget(_snapshot):
+                    return await self._llm_gateway.call_with_tools(
+                        messages=st.messages,
+                        system=st.system_prompt,
+                        system_provider=lambda: self._refresh_learned_prompt(
+                            st.system_prompt,
+                            st.user_id,
+                        ),
+                        tools=st.tools or [],
+                        **pin_kwargs,
+                        user_id=st.user_id,
+                        channel_id=_channel_id,
+                        tools_used=st.tools_used_in_loop,
+                        serving_identity=serving_identity,
+                    )
+            finally:
+                checkpoint_hook.reset(binding)
 
         # A resumed generation carries only its REMAINING budget (persisted
         # UTC deadline): the generation that already spent its five minutes
@@ -1983,6 +2103,7 @@ class ToolLoopRunner:
                     # recomputed after every compaction, so a rescued retry
                     # never inherits the rejected attempt's belief.
                     _attempt_chars, _attempt_images = self._measure_payload(st.messages)
+                    has_audio = bool(audio_tokens(st.messages))
                     _attempt_facts = self._attempt_facts(
                         st.messages, _snapshot, serving_identity, self._workload_scope(st)
                     )
@@ -2008,9 +2129,10 @@ class ToolLoopRunner:
                             images_sent=_attempt_images,
                             snapshot=_snapshot,
                         )
-                        self._record_density(
-                            st, llm_resp, _attempt_chars, _attempt_images, serving_identity
-                        )
+                        if not has_audio:
+                            self._record_density(
+                                st, llm_resp, _attempt_chars, _attempt_images, serving_identity
+                            )
                         if _pending_latch is not None:
                             # Server-accepted evidence (the settled latch
                             # rule); the generation is settled, so its frozen
@@ -2146,7 +2268,9 @@ class ToolLoopRunner:
             st._trajectory, error=err_msg, trace=st.trace
         )
         self._clear_active(st)
-        return (f"LLM API error: {err_msg}", False, True, st.tools_used_in_loop, False)
+        # The user sees a neutral, model-agnostic sentence; the detail above
+        # stays in the journal and the operator's trace.
+        return (user_facing_llm_failure(api_err), False, True, st.tools_used_in_loop, False)
 
     async def _suspend_turn(self, st: _ChatTurn, cap_err: LLMCapacityError):
         """Suspend with preserved work; falls back to the plain error when
@@ -2159,14 +2283,13 @@ class ToolLoopRunner:
             return await self._llm_error_done(st, cap_err)
 
         minutes = max(1, round(self._llm_gateway.recovery_policy().deadline_seconds / 60.0))
-        model = cap_err.model or "The model"
         n_tools = len(st.tools_used_in_loop)
-        text = (
-            f"{model} is out of capacity — I retried for ~{minutes} minute(s) "
-            f"without getting through. I've preserved everything done so far "
-            f"({n_tools} tool call(s)) and will pick this up automatically when "
-            "capacity returns, as long as nothing else happens in this channel. "
-            "You can also reply `resume` within 24h to continue manually."
+        settings = self._resume_settings
+        auto_resume, waiter_hours = (
+            settings() if settings is not None else _DEFAULT_RESUME_SETTINGS
+        )
+        text = _suspension_notice(
+            minutes, n_tools, auto_resume, self._resume_retention_hours(), waiter_hours
         )
         await self._turn_recorder._save_turn_trajectory(
             st._trajectory,
@@ -2501,7 +2624,7 @@ class ToolLoopRunner:
         if getattr(llm_resp, "stop_reason", None) == "incomplete":
             # Preserve every byte of the accepted output. No automatic retry,
             # guard budget, or successful trajectory can erase its settlement.
-            final = (llm_resp.text or "") + "\n\n[Provider marked this response incomplete.]"
+            final = (llm_resp.text or "") + "\n\n" + INCOMPLETE_RESPONSE_NOTE
             self._channel_state.close_steer_inbox(st._ch_id, st._req_id)
             await self._turn_recorder._save_turn_trajectory(
                 st._trajectory, error=final,
@@ -2853,6 +2976,9 @@ class ToolLoopRunner:
         elapsed_ms = int((time.monotonic() - t0) * 1000)
 
         # MCP media uses the ordinary evidence path, never the computer gate.
+        if tool_result is not None and (tool_result.audio_sources or tool_result.audio_blocks):
+            tool_result = await for_model(tool_result, self._llm_gateway.active_client, st.user_id)
+            result = tool_result.output
         if tool_result is not None and (tool_result.attachments or tool_result.image_blocks):
             from ..tools.runtime_delivery import deliver_runtime_result
 
@@ -3008,6 +3134,8 @@ class ToolLoopRunner:
             "type": "tool_result",
             "tool_use_id": block.id,
             "content": tool_content,
+            **({"audio_blocks": tool_result.audio_blocks}
+               if tool_result is not None and tool_result.audio_blocks else {}),
         }
 
     async def _audit_tool_outcome(
@@ -3406,6 +3534,7 @@ class ToolLoopRunner:
     # Autonomous pipeline (old _run_loop_iteration) — orchestrator + phases
     # ------------------------------------------------------------------
 
+    @audio_turn()
     async def run_autonomous(
         self,
         prompt: str,
@@ -3434,7 +3563,7 @@ class ToolLoopRunner:
         if not self._llm_gateway.active_client:
             from ..tools.autonomous_loop import LoopIterationResult
 
-            return LoopIterationResult("LLM provider not available.", is_error=True,
+            return LoopIterationResult(LLM_SETUP_TEXT, is_error=True,
                                        failure_class="provider")
 
         st = self._prepare_loop_turn(prompt, message.channel, prev_context, user_id, policy,
@@ -3750,12 +3879,13 @@ class ToolLoopRunner:
                 st.system_prompt,
                 getattr(st, "user_id", None),
             )
-            return await serving_identity.client.chat_with_tools(
-                messages=st.messages,
-                system=st.system_prompt,
-                tools=st.tools or [],
-                **pin_kwargs,
-            )
+            with audio_budget(_snapshot):
+                return await serving_identity.client.chat_with_tools(
+                    messages=st.messages,
+                    system=st.system_prompt,
+                    tools=st.tools or [],
+                    **pin_kwargs,
+                )
 
         _snapshot = (
             budget_snapshot
@@ -3783,10 +3913,15 @@ class ToolLoopRunner:
             # run_autonomous(). Frozen: the captured client, not live state.
             while True:
                 attempt_chars, attempt_images = self._measure_payload(st.messages)
+                has_audio = bool(audio_tokens(st.messages))
                 attempt_facts = self._attempt_facts(
                     st.messages, _snapshot, serving_identity, self._workload_scope(st)
                 )
                 try:
+                    if serving_identity.client is None:
+                        # Removed between generations: a setup failure, decided
+                        # before any breaker admits (or waits on) a request.
+                        raise LLMNotConfiguredError("No LLM provider configured")
                     preflight_incompatible_effort(
                         serving_identity.client,
                         model=serving_identity.model,
@@ -3812,9 +3947,10 @@ class ToolLoopRunner:
                         images_sent=attempt_images,
                         snapshot=_snapshot,
                     )
-                    self._record_density(
-                        st, response, attempt_chars, attempt_images, serving_identity
-                    )
+                    if not has_audio:
+                        self._record_density(
+                            st, response, attempt_chars, attempt_images, serving_identity
+                        )
                     if pending_latch is not None:
                         # Server-accepted evidence, per the settled latch rule.
                         st._char_latch = pending_latch
@@ -3893,9 +4029,11 @@ class ToolLoopRunner:
                 "done",
                 await self._finish_loop(
                     st,
-                    f"LLM call failed: {err_msg}",
+                    user_facing_llm_failure(e),
                     is_error=True,
-                    failure_class="provider",
+                    # A refusal is terminal for the loop: resubmitting the same
+                    # goal only collects more refusals (#800).
+                    failure_class="refused" if is_content_refusal(e) else "provider",
                     error_text=err_msg,
                 ),
             )
@@ -4086,6 +4224,7 @@ class ToolLoopRunner:
         # Make structured failure visible (see ensure_failure_visible)
         # and propagate it into the audit error field.
         _audit_meta = None
+        audio = raw.audio_blocks if isinstance(raw, ToolResult) else ()
         if isinstance(raw, ToolResult):
             _audit_meta = raw.audit_metadata
             if not raw.ok and not error:
@@ -4134,6 +4273,7 @@ class ToolLoopRunner:
             "type": "tool_result",
             "tool_use_id": block.id,
             "content": result,
+            **({"audio_blocks": audio} if audio else {}),
         }
 
     @timed_tool_batch
@@ -4195,9 +4335,9 @@ class ToolLoopRunner:
         Scrub final text; posting is handled by _post_response in LoopManager."""
         if getattr(st, "provider_incomplete", False):
             return await self._finish_loop(
-                st, st.final_text + "\n\n[Provider marked this response incomplete.]",
+                st, st.final_text + "\n\n" + INCOMPLETE_RESPONSE_NOTE,
                 is_error=True, failure_class="llm_incomplete",
-                error_text=st.final_text + "\n\n[Provider marked this response incomplete.]",
+                error_text=st.final_text + "\n\n" + INCOMPLETE_RESPONSE_NOTE,
             )
         # Only treat final_text as a clean success when the loop ended NATURALLY
         # (a tool-free response). If we fell out by exhausting the cap, any
@@ -4208,7 +4348,16 @@ class ToolLoopRunner:
         if st.completed_naturally:
             final_text = scrub_output_secrets(st.final_text)
             if len(final_text) > CONVERSATION_MAX_LEN:
+                # The loop manager decides to stop from LOOP_STOP in this
+                # text, so the display cut must neither remove the request nor
+                # post a fragment of it: take the marker out, cut the display
+                # text, then append one intact marker.
+                stop_requested = LOOP_STOP_SENTINEL in final_text
+                if stop_requested:
+                    final_text = final_text.replace(LOOP_STOP_SENTINEL, "")
                 final_text = final_text[: CONVERSATION_MAX_LEN - 50] + "\n... (truncated)"
+                if stop_requested:
+                    final_text += "\n" + LOOP_STOP_SENTINEL
             _had_tool_errors = any(d.get("error") for d in st._loop_details)
             _first_err = next((d for d in st._loop_details if d.get("error")), None)
             # Iteration succeeded after a mid-flight tool error: the turn is
@@ -4469,6 +4618,8 @@ class ToolLoopRunner:
             raw = await ToolLoopRunner._dispatch_loop_tool_captured(
                 self, tool_name, tool_input, msg_proxy, user_id
             )
+            if isinstance(raw, ToolResult) and (raw.audio_sources or raw.audio_blocks):
+                raw = await for_model(raw, self._llm_gateway.active_client, user_id)
             return deliver_runtime_result(
                 self._tool_executor,
                 raw,

@@ -44,7 +44,7 @@ PHASE1_EXECUTOR_TOOL_NAMES: frozenset[str] = frozenset({
     "get_tool_output", "run_command", "run_script", "run_command_multi",
     "read_file", "apply_patch", "memory_manage", "manage_list", "manage_process",
     "browser_read_page", "browser_read_table", "browser_click", "browser_fill",
-    "browser_evaluate", "web_search", "fetch_url", "http_probe", "analyze_pdf",
+    "browser_evaluate", "web_search", "fetch_url", "http_probe", "analyze_pdf", "analyze_audio",
     "validate_action", "email_send", "email_search", "email_read", "email_list_recent",
 })
 

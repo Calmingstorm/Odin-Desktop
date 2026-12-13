@@ -135,6 +135,9 @@ _CATEGORY_DEFAULTS: list[tuple[str, Affordance]] = [
     ("fetch_url", Affordance(Cost.MEDIUM, Risk.NONE, Latency.SECONDS, ())),
     ("analyze_pdf", Affordance(Cost.HIGH, Risk.NONE, Latency.SECONDS, ())),
     ("analyze_image", Affordance(Cost.HIGH, Risk.NONE, Latency.SECONDS, ())),
+    ("analyze_audio", Affordance(Cost.HIGH, Risk.LOW, Latency.SECONDS, (
+        "choose one source; video needs extract_audio=true",
+    ))),
     # Conversation output
     ("post_file", Affordance(Cost.HIGH, Risk.LOW, Latency.SECONDS, ())),
     ("generate_file", Affordance(Cost.MEDIUM, Risk.LOW, Latency.SECONDS, ())),

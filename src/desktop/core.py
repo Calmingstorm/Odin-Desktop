@@ -416,7 +416,9 @@ class CoreService:
                 resume_ttl_hours=self.config.turn_state.resume_ttl_hours,
                 launch_auto_resume=self.requests.launch_auto_resume,
                 release_workload=release_resumed_workload)
-            self.engine.runner._on_turn_suspended = self.resume_manager.on_turn_suspended
+            # Odin 4.31.0 (#786): the suspension callback AND the resume settings, so a
+            # suspension notice states what will really happen to the turn.
+            self.engine.runner.attach_turn_resume(self.resume_manager)
         self.controls = ControlService(
             self.store, self.events, self.requests, deps.channel_state,
             authority=self.authority, permissions=self.permissions,

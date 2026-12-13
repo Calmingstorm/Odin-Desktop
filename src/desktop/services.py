@@ -441,9 +441,14 @@ class EngineServices:
             saved = response if tools else response[:CHAT_RESPONSE_MAX_CHARS]
         elif (d.turn_store is not None
               and d.turn_store.turn_status_sync(message.turn_key) == "SUSPENDED"):
-            note = f" after using tools ({', '.join(tools[:5])})" if tools else ""
-            saved = ("[Previous request was interrupted by a model-capacity "
-                     f"outage{note}. Its work is PRESERVED and resumable.]")
+            # Odin 4.32.0 (#786): the note names the resume paths that exist under the
+            # resume settings the runner was attached with.
+            from types import SimpleNamespace
+
+            from ..discord.intake_pipeline import preserved_turn_marker
+
+            saved = preserved_turn_marker(list(tools), SimpleNamespace(
+                resume_settings=getattr(self.runner, "_resume_settings", None)))
         elif tools:
             saved = (f"[Previous request used tools ({', '.join(tools[:5])}) "
                      "but encountered an error. The user may ask to retry.]")
@@ -638,6 +643,17 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         lambda agent_ids: executor._ensure_process_registry().reap_agent_jobs(agent_ids)
     )
     loops = getattr(runtime, "loop_manager", None) or LoopManager(agents_enabled=True)
+    from ..audio.store import configure_audio_store
+
+    try:
+        # Odin 4.33.0: upload clips kept for re-listening (attachments.retention_hours, read
+        # live), private to the profile, under its data directory.
+        configure_audio_store(
+            paths.data_dir, retention_seconds=cfg.attachments.retention_hours * 3600,
+            live_retention=lambda: get_config().attachments.retention_hours * 3600,
+        )
+    except (ValueError, OSError):
+        log.warning("Audio retention unavailable; uploads will be usable for one turn only")
     trajectories = getattr(runtime, "trajectory_saver", None) or TrajectorySaver(str(paths.data_dir / "trajectories"))
     agent_trajectories = getattr(runtime, "agent_trajectory_saver", None) or AgentTrajectorySaver(
         str(paths.data_dir / "agent_trajectories"))
@@ -830,7 +846,14 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
     prompt = PromptBuilder(get_config=get_config, context_loader=context, reflector=reflector,
         skill_manager=skills, tool_executor=executor, channel_state=state,
         get_codex_client=lambda: gateway.codex_client, host_registry=hosts, host_access_manager=access)
+    def audio_provider() -> str | None:
+        # Odin 4.33.0: the serving provider gates listening (Codex only), read per call.
+        serving = gateway.capture_serving_identity()
+        return serving.provider if serving.client is not None else None
+
+    executor.audio_provider = audio_provider
     catalog = _ReadyCatalog(policy=policy, get_config=get_config, skill_manager=skills,
+        get_audio_provider=audio_provider,
         get_mcp_definitions=mcp.get_tool_definitions if mcp else None,
         computer_available=lambda: bool(getattr(owners.get("computer"),
                                                 "published_available", False)),

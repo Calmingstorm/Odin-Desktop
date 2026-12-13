@@ -31,7 +31,12 @@ from ..config.persistence import config_transaction
 from ..llm import CodexChatClient, OllamaClient, OpenAICompatibleClient
 from ..llm.circuit_breaker import CircuitOpenError
 from ..llm.codex_auth import CodexAuthPool
-from ..llm.errors import LLMCapacityError, LLMRequestError
+from ..llm.errors import (
+    LLMCapacityError,
+    LLMNotConfiguredError,
+    LLMRequestError,
+    LLMUnavailableError,
+)
 from ..llm.model_breaker import ModelBreakerRegistry, ModelCapacityBreaker
 from ..llm.model_ref import ModelRefProvider, parse_model_ref
 from ..llm.recovery import RecoveryPolicy
@@ -295,6 +300,13 @@ class LLMGateway:
 
     def wire_callbacks(self) -> None:
         """Attach LLM-backed compaction and reflection callbacks using the active provider."""
+        codex = self.codex_client
+        if codex is not None and hasattr(codex, "audio_enabled"):
+            # A pinned generation can outlive a provider switch or pool swap.
+            codex.audio_enabled = lambda: self.active_client is codex
+            # The listener records a separate request under audio_listener,
+            # not a second charge attributed to the primary model.
+            codex.listener_usage = self.cost_tracker
         if self.auxiliary_llm_client is not None:
             primary = self.capture_serving_identity()
             self.auxiliary_llm_client.primary_client = primary.client
@@ -1049,7 +1061,7 @@ class LLMGateway:
         """Direct-text lane with the same canonical selection as tool dispatch."""
         serving = self.capture_serving_identity()
         if serving.client is None:
-            raise RuntimeError("No LLM provider configured")
+            raise LLMNotConfiguredError("No LLM provider configured")
         kwargs = {"max_tokens": max_tokens}
         if serving.model:
             kwargs["model"] = serving.model
@@ -1076,7 +1088,7 @@ class LLMGateway:
         """
         async with self.provider_lock:
             if self.switching:
-                raise RuntimeError("LLM provider switch in progress — retry shortly")
+                raise LLMUnavailableError("LLM provider switch in progress — retry shortly")
             # A supplied serving identity is authoritative even when its
             # client is None; truthiness-based fallback would silently switch
             # providers after capture.
@@ -1087,7 +1099,7 @@ class LLMGateway:
             )
             client = serving.client
             if client is None:
-                raise RuntimeError("No LLM provider configured")
+                raise LLMNotConfiguredError("No LLM provider configured")
             self.inflight_requests += 1
 
         guard_key = f"llm_{serving.provider}"
@@ -1095,7 +1107,7 @@ class LLMGateway:
             err = self.subsystem_guard.check(guard_key)
             if err:
                 self.inflight_requests -= 1
-                raise RuntimeError(f"LLM subsystem unavailable: {err}")
+                raise LLMUnavailableError(f"LLM subsystem unavailable: {err}")
 
         try:
             try:
