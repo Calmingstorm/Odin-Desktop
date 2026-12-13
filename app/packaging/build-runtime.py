@@ -181,14 +181,17 @@ def stage_build(stage: Path, cache: Path, platform: str, source: dict,
     inputs = []
     lanes = ['runtime', 'chromium', 'models', 'pdf']
     # The Mac's own lane is the guardian that runs the engine; it has no Linux helpers or
-    # Windows tools.
+    # Windows tools. Its media lane builds the audio worker's supervisor and FFmpeg.
     lanes.append({'win32': 'tools', 'darwin': 'guardian'}.get(platform, 'helpers'))
+    if platform == 'darwin':
+        lanes.append('media')
     for lane in lanes:
         metadata = stage / f'{lane}-metadata.json'
         if not inventory_only:
             module_name = {('runtime', 'win32'): 'windows_runtime',
                            ('runtime', 'darwin'): 'macos_runtime',
-                           ('guardian', 'darwin'): 'macos_guardian'}.get((lane, platform), lane)
+                           ('guardian', 'darwin'): 'macos_guardian',
+                           ('media', 'darwin'): 'macos_media'}.get((lane, platform), lane)
             module = importlib.import_module(module_name)
             if lane == 'runtime' and platform == 'win32':
                 result = module.stage_windows_runtime(REPO, runtime, cache)

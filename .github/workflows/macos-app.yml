@@ -34,6 +34,10 @@ jobs:
           node --version
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/electron/install.js
+      - name: GnuPG, for the FFmpeg recipe's check of the release signature
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install gnupg
       - name: Build the Mac candidate with packaging/build-macos.mjs (unsigned)
         working-directory: app
         run: node packaging/build-macos.mjs

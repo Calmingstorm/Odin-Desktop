@@ -434,8 +434,35 @@ def test_windows_job_uses_exact_pinned_python_and_uv():
     workflow = yaml.safe_load((ROOT / ".github/workflows/phase1-engine.yml").read_text())
     assert workflow["jobs"]["windows-engine"]["uses"] == "./.github/workflows/windows-engine.yml"
     windows = yaml.safe_load((ROOT / ".github/workflows/windows-engine.yml").read_text())
-    assert set(windows["jobs"]) == {"windows-engine", "windows-runtime", "windows-installer"}
-    for job in windows["jobs"].values():
+    assert set(windows["jobs"]) == {"ffmpeg-windows", "windows-engine", "windows-runtime",
+                                    "windows-installer"}
+    # The audio worker's FFmpeg is cross-built from the verified release on Linux (Docker), and
+    # every job that stages the tools lane downloads that build; the lane accepts only the pins.
+    ffmpeg = windows["jobs"]["ffmpeg-windows"]
+    assert ffmpeg["runs-on"] == "ubuntu-24.04"
+    runs = [step.get("run", "") for step in ffmpeg["steps"]]
+    assert "app/packaging/ffmpeg/build-windows.sh" in runs
+    for step in ffmpeg["steps"]:
+        if "uses" in step:
+            assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+    upload = next(step for step in ffmpeg["steps"] if "upload-artifact@" in step.get("uses", ""))
+    assert upload["with"]["name"] == "ffmpeg-windows-x64"
+    assert upload["with"]["if-no-files-found"] == "error"
+    for name in ("windows-runtime", "windows-installer"):
+        job = windows["jobs"][name]
+        assert job["needs"] == "ffmpeg-windows"
+        download = next(i for i, step in enumerate(job["steps"])
+                        if "download-artifact@" in step.get("uses", ""))
+        assert job["steps"][download]["with"]["name"] == "ffmpeg-windows-x64"
+        staged = next(i for i, step in enumerate(job["steps"])
+                      if "build-runtime.py" in step.get("run", "")
+                      or "build-windows.mjs" in step.get("run", ""))
+        assert download < staged
+        assert job["steps"][staged]["env"]["ODIN_FFMPEG_WINDOWS_BUILD"] == (
+            "${{ runner.temp }}/ffmpeg-windows-x64")
+    for name, job in windows["jobs"].items():
+        if name == "ffmpeg-windows":
+            continue
         assert job["runs-on"] == "windows-2025"
         setup = next(step for step in job["steps"]
                      if step.get("uses", "").startswith("actions/setup-python@"))

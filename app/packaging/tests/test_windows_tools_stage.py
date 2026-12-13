@@ -108,3 +108,87 @@ def test_stage_tools_refuses_prior_destination(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="must be absent"):
         tools.stage_tools(root, tmp_path / "cache")
     assert sentinel.read_bytes() == b"preserved"
+
+
+def _ffmpeg_build(tmp_path, lock, **changes):
+    """A folder shaped like app/packaging/ffmpeg/out/windows-x64, matching the lock's pins."""
+    import hashlib
+
+    spec = lock["ffmpeg"]
+    build = tmp_path / "windows-x64"
+    build.mkdir()
+    payloads = {name: f"stand-in {name}".encode() for name in spec["files"] if name != "manifest.json"}
+    payloads.update(changes.pop("payloads", {}))
+    for name, data in payloads.items():
+        (build / name).write_bytes(data)
+    digest = {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}
+    for name in spec["executables"]:
+        spec["sha256"][name] = digest[name]
+    for name in spec["notice_sha256"]:
+        spec["notice_sha256"][name] = digest[name]
+    manifest = {"target": "windows-x64", "version": spec["version"],
+                "sha256": {name: digest[name] for name in spec["executables"]},
+                "licenses": {name: digest[name] for name in spec["notice_sha256"]}}
+    manifest.update(changes)
+    (build / "manifest.json").write_text(json.dumps(manifest))
+    return spec, build
+
+
+def test_the_ffmpeg_pin_names_its_own_build_and_a_complete_closure():
+    lock = json.loads(tools.LOCK_PATH.read_text())
+    spec = lock["ffmpeg"]
+    assert spec["source"] == "build" and spec["target"] == "windows-x64"
+    assert spec["build_env"] == "ODIN_FFMPEG_WINDOWS_BUILD"
+    assert set(spec["files"]) == {"ffmpeg.exe", "ffprobe.exe", "manifest.json", *spec["notice_sha256"]}
+    for broken in ({"source": "download"}, {"target": "linux-x64"}, {"executables": ["ffmpeg.exe"]},
+                   {"files": ["ffmpeg.exe", "ffprobe.exe"]}, {"sha256": {"ffmpeg.exe": "0" * 64}}):
+        changed = json.loads(tools.LOCK_PATH.read_text())
+        changed["ffmpeg"].update(broken)
+        with pytest.raises(ValueError):
+            tools._validate_lock(changed)
+    for field in ("provenance", "license", "closure_policy", "notice_sha256"):
+        changed = json.loads(tools.LOCK_PATH.read_text())
+        del changed["ffmpeg"][field]
+        with pytest.raises(ValueError, match="Missing ffmpeg"):
+            tools._validate_lock(changed)
+
+
+def test_the_ffmpeg_build_is_staged_only_when_it_matches_every_pin(tmp_path, monkeypatch):
+    lock = json.loads(tools.LOCK_PATH.read_text())
+    spec, build = _ffmpeg_build(tmp_path, lock)
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    monkeypatch.delenv("ODIN_FFMPEG_WINDOWS_BUILD", raising=False)
+    with pytest.raises(ValueError, match="required"):
+        tools._stage_ffmpeg(spec, lane)
+    monkeypatch.setenv("ODIN_FFMPEG_WINDOWS_BUILD", str(build))
+    records = tools._stage_ffmpeg(spec, lane)
+    assert sorted(path.name for path in lane.iterdir()) == sorted(spec["files"])
+    assert {record["path"] for record in records} == set(spec["files"])
+
+
+@pytest.mark.parametrize("change,message", [
+    ({"target": "macos-arm64"}, "not the pinned release"),
+    ({"version": "7.0"}, "not the pinned release"),
+    ({"sha256": {"ffmpeg.exe": "0" * 64, "ffprobe.exe": "0" * 64}}, "does not match its pin"),
+    ({"licenses": {}}, "notice"),
+])
+def test_an_ffmpeg_build_that_is_not_the_pinned_one_is_refused(tmp_path, monkeypatch, change, message):
+    lock = json.loads(tools.LOCK_PATH.read_text())
+    spec, build = _ffmpeg_build(tmp_path, lock, **change)
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    monkeypatch.setenv("ODIN_FFMPEG_WINDOWS_BUILD", str(build))
+    with pytest.raises(ValueError, match=message):
+        tools._stage_ffmpeg(spec, lane)
+
+
+def test_an_ffmpeg_executable_changed_after_its_manifest_is_refused(tmp_path, monkeypatch):
+    lock = json.loads(tools.LOCK_PATH.read_text())
+    spec, build = _ffmpeg_build(tmp_path, lock)
+    (build / "ffprobe.exe").write_bytes(b"changed")
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    monkeypatch.setenv("ODIN_FFMPEG_WINDOWS_BUILD", str(build))
+    with pytest.raises(ValueError, match="ffprobe.exe does not match"):
+        tools._stage_ffmpeg(spec, lane)

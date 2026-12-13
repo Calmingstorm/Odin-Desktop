@@ -393,14 +393,19 @@ class SignedBuildTests(unittest.TestCase):
         # The app's notarization is after-sign-macos.cjs's, which keeps Apple's record.
         self.assertIs(config["mac"]["notarize"], False)
         self.assertEqual(config["afterSign"], "packaging/after-sign-macos.cjs")
+        # Electron and its helpers: V8's JIT and the record button's microphone (entitlements.app.plist).
         for key in ("entitlements", "entitlementsInherit"):
-            self.assertEqual(config["mac"][key], "packaging/macos/entitlements.jit.plist")
+            self.assertEqual(config["mac"][key], "packaging/macos/entitlements.app.plist")
 
-    def test_the_entitlements_are_the_two_exceptions_and_nothing_else(self):
+    def test_the_entitlements_are_the_exceptions_and_nothing_else(self):
         jit = plistlib.loads((PACKAGING / "macos/entitlements.jit.plist").read_bytes())
         python = plistlib.loads((PACKAGING / "macos/entitlements.python.plist").read_bytes())
+        app = plistlib.loads((PACKAGING / "macos/entitlements.app.plist").read_bytes())
         self.assertEqual(jit, {"com.apple.security.cs.allow-jit": True})
         self.assertEqual(python, {"com.apple.security.cs.disable-library-validation": True})
+        # The app and its helpers only: the bundled browser and Playwright's driver keep jit alone.
+        self.assertEqual(app, {"com.apple.security.cs.allow-jit": True,
+                               "com.apple.security.device.audio-input": True})
 
     def test_the_signed_workflow_settles_its_source_before_any_secret(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/macos-release.yml").read_text())

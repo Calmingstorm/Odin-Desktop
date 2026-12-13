@@ -327,3 +327,27 @@ def test_an_unsigned_receipt_never_hides_a_checked_signature(tmp_path):
 def test_the_command_line_reports_a_refusal_and_exits_1(capsys):
     assert CANDIDATE.main(["validate", "--tag", "v1.0"]) == 1
     assert "Windows candidate refused: not a release tag" in capsys.readouterr().err
+
+
+def test_the_candidate_takes_the_tags_ffmpeg_build_before_its_tools_and_build():
+    job = WORKFLOW["jobs"]["ffmpeg-windows"]
+    assert job["runs-on"] == "ubuntu-24.04"
+    assert job["permissions"] == {"contents": "read"}
+    assert "github.actor == 'Calmingstorm'" in job["if"]
+    checkout = next(step for step in job["steps"] if "actions/checkout@" in step.get("uses", ""))
+    assert checkout["with"] == {"ref": "refs/tags/${{ inputs.tag }}", "persist-credentials": False}
+    for step in job["steps"]:
+        if "uses" in step:
+            assert re.search(r"@[0-9a-f]{40}$", step["uses"]), step["uses"]
+        assert "${{" not in step.get("run", ""), step.get("name")
+    assert any(step.get("run") == "app/packaging/ffmpeg/build-windows.sh" for step in job["steps"])
+    upload = next(step for step in job["steps"] if "upload-artifact@" in step.get("uses", ""))
+    assert upload["with"]["name"] == "ffmpeg-windows-x64"
+    assert WORKFLOW["jobs"]["candidate"]["needs"] == "ffmpeg-windows"
+    validate = at(lambda step: "windows_candidate.py validate" in step.get("run", ""))
+    download = at(lambda step: "download-artifact@" in step.get("uses", ""))
+    tools = at(lambda step: "provision-signing.py" in step.get("run", ""))
+    build = at(lambda step: "build-windows.mjs" in step.get("run", ""))
+    assert validate < download < tools < build
+    assert STEPS[download]["with"]["name"] == "ffmpeg-windows-x64"
+    assert STEPS[build]["env"]["ODIN_FFMPEG_WINDOWS_BUILD"] == "${{ runner.temp }}/ffmpeg-windows-x64"
