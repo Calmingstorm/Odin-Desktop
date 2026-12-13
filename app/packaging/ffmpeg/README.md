@@ -1,6 +1,6 @@
 # Desktop FFmpeg audio tools
 
-Run these commands in `packaging/ffmpeg/`. These are standalone programs, not
+Run these commands in `app/packaging/ffmpeg/`. These are standalone programs, not
 libraries linked into Desktop. Linux Desktop still uses the system tools.
 
 | Command | Host and prerequisites | Output under `out/` |
@@ -105,7 +105,7 @@ c357f612621bf078d37768e463f4ce772f155280e761a4f3c4fd4665af23529e  ffprobe.exe
 2. **At the same download location as every installer**, attach the exact
    `source/ffmpeg-7.1.6.tar.xz` produced or verified by the build, its `.asc`,
    the per-target manifests and this recipe from the shipping tag (for example,
-   `git archive -o ffmpeg-recipe.zip HEAD packaging/ffmpeg` from the repo root).
+   `git archive -o ffmpeg-recipe.zip HEAD app/packaging/ffmpeg` from the repo root).
    Link these assets in the GitHub release notes. Keep source access equivalent
    to binary access, including mirrors. An upstream link alone is not the plan.
 3. The tarball contains the complete unmodified tools, libraries and build system.
