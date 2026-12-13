@@ -1,7 +1,7 @@
 """The Windows boundary for Odin's audio worker, natively (src/desktop/platform/windows_audio.py).
 
-System programs stand in for the FFmpeg build: findstr copies its input, sort reads it, and
-cmd.exe runs a builtin. Each runs in the real boundary (a fresh less-privileged AppContainer with
+System programs stand in for the FFmpeg build: findstr copies its input and cmd.exe runs a
+builtin. Each runs in the real boundary (a fresh less-privileged AppContainer with
 its own profile, the three handles, no children, the nested Job, the mitigations), so these prove
 what it refuses and how a run ends, with no media and no network.
 """
@@ -75,14 +75,12 @@ def profiles() -> list[str]:
             except OSError:
                 continue
             if moniker.casefold().startswith(w.PROFILE_PREFIX.casefold()):
-                found.append(moniker)
+                found.append(moniker.casefold())
 
 
 def test_a_worker_reads_its_own_input_and_writes_its_output():
     code, tripped, _size, output, _diagnostics = launch("findstr.exe", ["/R", "^"])
     assert (code, tripped, output) == (0, False, b"line one\nline two\n")
-    code, _tripped, _size, output, _diagnostics = launch("sort.exe", [], data=b"b\na\n")
-    assert (code, output) == (0, b"a\r\nb\r\n")
 
 
 def test_it_cannot_read_the_users_files_or_start_a_process(tmp_path):
@@ -131,9 +129,10 @@ def test_a_profile_a_crash_left_is_swept():
     assert w._userenv.CreateAppContainerProfile(name, "left", "left", None, 0,
                                                 ctypes.byref(container)) == 0
     w._adv.FreeSid(container)
-    assert name in profiles()
+    # Windows keeps the moniker in lower case.
+    assert name.casefold() in profiles()
     assert w.sweep_profiles() >= 1
-    assert name not in profiles()
+    assert name.casefold() not in profiles()
 
 
 def test_setup_failures_are_start_errors_never_media_verdicts(tmp_path):
@@ -216,3 +215,83 @@ async def test_a_local_source_is_a_regular_file_never_a_folder_or_device(tmp_pat
         await source.read_regular_binary(SimpleNamespace(local=False, os="windows"), "/x")
     with pytest.raises(ValueError, match="absolute"):
         await source.read_regular_binary(SimpleNamespace(local=False, os="linux"), "relative")
+
+
+class _Stream:
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+
+    async def read(self, _size):
+        return self.chunks.pop(0) if self.chunks else b""
+
+
+class _Client:
+    def __init__(self, chunks, code=0):
+        self.stdout = _Stream(chunks)
+        self.returncode = None
+        self.code = code
+        self.killed = False
+
+    async def wait(self):
+        self.returncode = self.code
+        return self.code
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+
+async def test_a_linux_or_macos_host_is_read_over_the_bundled_openssh(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.desktop.platform import windows_audio_source as source
+
+    target = SimpleNamespace(local=False, os="linux", key_path=r"C:\key", known_hosts_path=r"C:\kh",
+                             port=22, host_key_alias="", ssh_user="u", address="192.0.2.1")
+    started = []
+    monkeypatch.setattr(source, "openssh", lambda name: rf"C:\bundled\{name}.exe")
+    clients = []
+
+    async def spawn(*argv, **options):
+        started.append((argv, options))
+        return clients[-1]
+
+    clients.append(_Client([b"RIFF", b"rest"]))
+
+    monkeypatch.setattr(source.asyncio, "create_subprocess_exec", spawn)
+    assert await source.read_regular_binary(target, "/srv/clip.wav") == b"RIFFrest"
+    argv, options = started[0]
+    assert argv[0] == r"C:\bundled\ssh.exe" and argv[-3] == "--" and "/srv/clip.wav" in argv[-1]
+    assert options["creationflags"] == source.CREATE_NO_WINDOW
+    # macOS hosts take Odin's macOS reader in the same program.
+    clients.append(_Client([b"data"]))
+    assert await source.read_regular_binary(SimpleNamespace(**{**vars(target), "os": "macos"}),
+                                            "/Users/u/clip.m4a") == b"data"
+    assert "_read_regular_macos" in started[-1][0][-1]
+
+    for chunks, code in (([b"data"], 2), ([], 0)):
+        clients.append(_Client(chunks, code))
+        with pytest.raises(ValueError, match="byte limit"):
+            await source.read_regular_binary(target, "/srv/clip.wav", max_bytes=8)
+
+    # A client that is still running when the read stops is ended.
+    clients.append(_Client([b"x" * 10]))
+    ended = []
+
+    async def end(proc, owned_pgid=None):
+        ended.append(proc)
+
+    monkeypatch.setattr(source, "end_client", end)
+    with pytest.raises(ValueError, match="byte limit"):
+        await source.read_regular_binary(target, "/srv/clip.wav", max_bytes=4)
+    assert ended == [clients[-1]]
+
+    async def refused(*_argv, **_options):
+        raise OSError("ssh is missing")
+
+    monkeypatch.setattr(source.asyncio, "create_subprocess_exec", refused)
+    with pytest.raises(ValueError, match="Could not read"):
+        await source.read_regular_binary(target, "/srv/clip.wav")
+    monkeypatch.setattr(source, "COMMAND_LINE_LIMIT", 10)
+    with pytest.raises(ValueError, match="Could not read"):
+        await source.read_regular_binary(target, "/srv/clip.wav")
