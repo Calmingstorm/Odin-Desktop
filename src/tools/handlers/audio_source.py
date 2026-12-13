@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 import aiohttp
 
+from ...desktop.platform.variants import windows_variant
 from ..input_defaults import default_if_empty
 from ..output_authorization import (
     request_delivery_channel,
@@ -66,8 +67,7 @@ def validate_audio_args(inp: dict) -> str:
         if (not isinstance(value, str) or len(value) > 8192
                 or any(ord(c) < 32 or ord(c) == 127 for c in value)):
             raise ValueError(f"Invalid audio source argument: {key}.")
-    if source == "host" and (not PurePosixPath(inp["path"]).is_absolute()
-                              or not PurePosixPath(inp["path"]).name):
+    if source == "host" and not _host_path_ok(inp["path"]):
         raise ValueError("Use an absolute regular-file path on the managed host.")
     if source == "url":
         try:
@@ -178,6 +178,17 @@ async def read_audio_source(
     return snapshot.data, retained_filename(snapshot), str(snapshot.media_type or "")
 
 
+@windows_variant("src.desktop.platform.windows_audio_source:host_path_ok")
+def _host_path_ok(path: str) -> bool:
+    """Desktop: the path rule a host source follows (Windows adds this computer's paths)."""
+    return PurePosixPath(path).is_absolute() and bool(PurePosixPath(path).name)
+
+
+@windows_variant("src.desktop.platform.windows_audio_source:host_filename")
+def _host_filename(path: str) -> str:
+    return PurePosixPath(path).name
+
+
 async def prepare_audio(executor: ToolExecutor, inp: dict, source: str) -> AudioEvidence:
     if source != "host":
         return await _prepare_source(
@@ -193,7 +204,7 @@ async def prepare_audio(executor: ToolExecutor, inp: dict, source: str) -> Audio
     async def read_and_prepare() -> AudioEvidence:
         path = inp["path"]
         data = await read_regular_binary(lease.target, path)
-        filename = PurePosixPath(path).name
+        filename = _host_filename(path)
         return await _prepare_source(
             executor, inp, source, (data, filename, mimetypes.guess_type(filename)[0] or ""),
         )

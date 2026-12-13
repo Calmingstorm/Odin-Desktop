@@ -15,6 +15,7 @@ import stat
 import sys
 from typing import TYPE_CHECKING
 
+from ...desktop.platform.variants import windows_variant
 from ..ssh import terminate_process_tree
 from ..ssh_options import KEEPALIVE_OPTIONS, known_hosts_option
 
@@ -75,6 +76,7 @@ def _read_regular_macos(path: str, max_bytes: int) -> bytes:
         os.close(fd)
 
 
+@windows_variant("src.desktop.platform.windows_audio_source:read_regular_binary")
 async def read_regular_binary(
     target: HostTarget, path: str, *, max_bytes: int = HOST_AUDIO_MAX_BYTES,
 ) -> bytes:

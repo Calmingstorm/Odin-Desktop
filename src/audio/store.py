@@ -20,6 +20,8 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from ..desktop.platform.variants import windows_variant
+
 MAX_CLIP_BYTES = 50 * 1024 * 1024
 MAX_RETENTION_SECONDS = 24 * 60 * 60
 _UNAVAILABLE = "Audio upload storage is unavailable."
@@ -100,6 +102,7 @@ class _Store:
         return path
 
     @contextmanager
+    @windows_variant("src.desktop.platform.windows_audio_store:transaction")
     def transaction(
         self, *, write: bool = True, initialize: bool = False,
     ) -> Iterator[sqlite3.Connection]:

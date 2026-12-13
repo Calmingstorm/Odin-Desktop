@@ -63,9 +63,10 @@ PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY = 0x0002000E
 PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY = 0x0002000F
 PROCESS_CREATION_CHILD_PROCESS_RESTRICTED = 0x01
 PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT = 0x01
-# Process creation mitigations, all "always on": no extension points, no dynamic code, no images
-# from remote or low-integrity files, strict handle checks, no font loading, heap termination.
-MITIGATIONS = ((1 << 12) | (1 << 24) | (1 << 32) | (1 << 36) | (1 << 48) | (1 << 52)
+# Process creation mitigations, all "always on": no Win32k system calls (the FFmpeg build loads no
+# GUI library), no extension points, no dynamic code, no images from remote or low-integrity files,
+# strict handle checks, no font loading, heap termination.
+MITIGATIONS = ((1 << 12) | (1 << 24) | (1 << 28) | (1 << 32) | (1 << 36) | (1 << 48) | (1 << 52)
                | (1 << 56))
 GENERIC_READ, GENERIC_WRITE = 0x80000000, 0x40000000
 FILE_FLAG_WRITE_THROUGH = 0x80000000
