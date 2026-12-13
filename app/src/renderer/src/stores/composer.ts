@@ -17,6 +17,10 @@ export interface ComposerAttachment {
   ref?: string
   error?: string
   addToKnowledge: boolean
+  /** A recording from the record button: its speech is the message. */
+  voiceNote?: boolean
+  /** The voice note's length, in whole seconds. */
+  seconds?: number
 }
 
 /** How many attachments one message may carry, as the core announces it; null until known. */
@@ -170,11 +174,37 @@ async function addBatch(conversationId: string, batch: Result<StagedBatch>, file
   }
 }
 
-function start(conversationId: string, staged: StagedAttachment, previewUrl?: string): void {
+function start(conversationId: string, staged: StagedAttachment, previewUrl?: string,
+  voice?: { seconds: number }): void {
   // Push through the reactive object, so the composer sees the new attachment.
   if (!composer.attachments[conversationId]) composer.attachments[conversationId] = []
-  composer.attachments[conversationId]!.push({ ...staged, previewUrl, status: 'uploading', sent: 0, addToKnowledge: false })
+  composer.attachments[conversationId]!.push({
+    ...staged, previewUrl, status: 'uploading', sent: 0, addToKnowledge: false,
+    ...(voice ? { voiceNote: true, seconds: voice.seconds } : {})
+  })
   void upload(conversationId, staged.id)
+}
+
+function stamp(at: Date): string {
+  const two = (n: number): string => String(n).padStart(2, '0')
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}.${two(at.getMinutes())}.${two(at.getSeconds())}`
+}
+
+/** A finished recording, attached to its conversation as a voice note. It plays from the window's own copy. */
+export async function addVoiceNote(conversationId: string, take: Blob, seconds: number): Promise<void> {
+  listen()
+  const kept = await fitting(conversationId, [take])
+  if (!kept.length) return
+  const name = `Voice note ${stamp(new Date())}.webm`
+  try {
+    const staged = await odin.attachBytes({ name, mime: 'audio/webm', data: new Uint8Array(await take.arrayBuffer()) })
+    if (staged.ok) start(conversationId, staged.result, URL.createObjectURL(take), { seconds })
+    else composer.errors = [...composer.errors, staged.error.message]
+  } catch {
+    composer.errors = [...composer.errors, "Couldn't attach the voice note."]
+  } finally {
+    release(conversationId)
+  }
 }
 
 async function upload(conversationId: string, id: string): Promise<void> {
@@ -211,10 +241,12 @@ function remove(conversationId: string, id: string): void {
 }
 
 /** The attachments to send, or null while any is still uploading or has failed. */
-export function readyAttachments(conversationId: string): Array<{ ref: string; add_to_knowledge: boolean }> | null {
+export type OutgoingAttachment = { ref: string; add_to_knowledge: boolean; voice_note?: boolean }
+
+export function readyAttachments(conversationId: string): OutgoingAttachment[] | null {
   const list = attachmentsFor(conversationId)
   if (list.some((a) => a.status !== 'ready' || !a.ref)) return null
-  return list.map((a) => ({ ref: a.ref as string, add_to_knowledge: a.addToKnowledge }))
+  return list.map((a) => ({ ref: a.ref as string, add_to_knowledge: a.addToKnowledge, ...(a.voiceNote ? { voice_note: true } : {}) }))
 }
 
 /**
@@ -269,7 +301,7 @@ export async function runBoxCommand<T>(run: () => Promise<T>): Promise<T> {
  */
 export async function sendBox(
   openConversation: string | null,
-  deliver: (text: string, attachments: Array<{ ref: string; add_to_knowledge: boolean }>) => Promise<boolean>
+  deliver: (text: string, attachments: OutgoingAttachment[]) => Promise<boolean>
 ): Promise<boolean> {
   const conversationId = box.owner
   if (!conversationId || conversationId !== openConversation) return false

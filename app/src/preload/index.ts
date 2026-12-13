@@ -87,6 +87,14 @@ const api: OdinApi = {
       ipcRenderer.removeListener(IPC.attachmentProgress, handler)
     }
   },
+  armMicrophone: () => ipcRenderer.invoke(IPC.armMicrophone),
+  onRecordingStop: (listener) => {
+    const handler = (): void => listener()
+    ipcRenderer.on(IPC.recordingStop, handler)
+    return () => {
+      ipcRenderer.removeListener(IPC.recordingStop, handler)
+    }
+  },
   workList: (params) => ipcRenderer.invoke(IPC.workList, params ?? {}),
   workControl: (params) => ipcRenderer.invoke(IPC.workControl, params),
   resumeRequest: (params) => ipcRenderer.invoke(IPC.resumeRequest, params),

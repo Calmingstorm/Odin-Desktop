@@ -1,5 +1,6 @@
 // Electron wiring for the window hardening policy in security-policy.ts.
 // Reminder: this hardens the display page only. Odin's own capabilities are untouched.
+import { microphoneRequest } from './microphone'
 import { readFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 import { app, protocol, session, shell, type WebPreferences } from 'electron'
@@ -58,9 +59,13 @@ export function hardenedWebPreferences(preloadPath: string): WebPreferences {
   }
 }
 
-/** Applies to every web contents the app creates: no navigation away, no pop-ups, no webviews, no permissions. */
+/**
+ * Applies to every web contents the app creates: no navigation away, no pop-ups, no webviews, and no permissions but
+ * the microphone for a voice note the user starts (microphone.ts: armed, audio only, the app's own main frame, once).
+ */
 export function installGuards(): void {
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
+    callback(microphoneRequest(permission, details as { mediaTypes?: string[]; requestingUrl?: string; isMainFrame?: boolean }, isAppUrl)))
   session.defaultSession.setPermissionCheckHandler(() => false)
 
   app.on('web-contents-created', (_event, contents) => {

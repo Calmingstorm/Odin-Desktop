@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, screen, shell } from 'electron'
+import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, screen, shell, systemPreferences } from 'electron'
 import { IPC, type AppState, type Appearance, type CoreEvent, type LinkState, type NotificationSettings, type Settings } from '../shared/api'
 import { AppearanceController, loadAppearance } from './appearance'
 import { ArtifactStore, safeFileName } from './artifacts'
@@ -16,6 +16,7 @@ import { CoreSupervisor } from './core-supervisor'
 import { DisplayProfileStore } from './display-profile'
 import { DraftStore } from './drafts'
 import { registerIpc } from './ipc'
+import { armMicrophone, disarmMicrophone } from './microphone'
 import { DeviceLoginBoundary } from './device-login'
 import { decideSecondInstance, decideWindowClose, EarlyRequests, parseLaunchFlags, showWhenReady, StartVisibility, type LifecycleState } from './lifecycle'
 import { ConversationIndex, Notifier, loadSettings, mergeSettings, setMuted, type NotificationIntent } from './notifications'
@@ -491,6 +492,13 @@ function run(early: EarlyRequests): void {
       drafts,
       displayProfile,
       attachments,
+      armMicrophone: () => armMicrophone({
+        platform: process.platform,
+        now: Date.now,
+        mediaAccess: process.platform === 'darwin'
+          ? { status: () => systemPreferences.getMediaAccessStatus('microphone'), ask: () => systemPreferences.askForMediaAccess('microphone') }
+          : undefined
+      }),
       pickFiles: async () => {
         const chosen = win
           ? await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], title: 'Attach files' })
@@ -589,6 +597,11 @@ function run(early: EarlyRequests): void {
     }
     screen.on('display-removed', repairWindow)
     screen.on('display-metrics-changed', displayMetricsChanged)
+    // A hidden window never keeps the microphone: the recording stops (its take stays as a draft) and nothing is armed.
+    win.on('hide', () => {
+      disarmMicrophone()
+      win?.webContents.send(IPC.recordingStop)
+    })
     win.on('close', (event) => {
       windowState?.flush()
       const decision = decideWindowClose(lifecycle)

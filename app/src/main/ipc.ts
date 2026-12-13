@@ -109,6 +109,8 @@ export interface IpcDeps {
   attachments: AttachmentManager
   /** Opens the system file picker and returns the chosen paths. */
   pickFiles: () => Promise<string[]>
+  /** Arms the microphone for the record button (microphone.ts); absent where the platform has none to offer. */
+  armMicrophone?: () => Promise<Result<{ granted: boolean }>>
   artifacts: ArtifactStore
   /** Asks where to save a file; null when the user cancels. */
   chooseSavePath: (name: string) => Promise<string | null>
@@ -281,6 +283,8 @@ export function registerIpc(deps: IpcDeps): void {
   // Only the bridge calls this, with paths Electron derived from real dropped or pasted files.
   handle(IPC.attachPaths, attachPathsSchema, (v) => stageAll(v.paths))
   handle(IPC.attachBytes, attachBytesSchema, (v) => deps.attachments.stageBytes(v.name, v.mime, Buffer.from(v.data)))
+  handle(IPC.armMicrophone, null, async () =>
+    deps.armMicrophone ? deps.armMicrophone() : { ok: true, result: { granted: false } })
   handle(IPC.uploadAttachment, uploadAttachmentSchema, (v) => deps.attachments.upload(v.id, v.conversation_id))
   handle(IPC.cancelAttachment, cancelAttachmentSchema, (v) => {
     deps.attachments.cancel(v.id)

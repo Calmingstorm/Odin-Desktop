@@ -67,6 +67,8 @@ describe('named IPC behavior through the real validation boundary', () => {
     expect(await call(IPC.pickFiles)).toEqual(ok({ staged: [{ id, path: '/mock/good' }], errors: ['fixture failure'] }));
     expect(await call(IPC.attachPaths, { paths: ['/mock/second'] })).toEqual(ok({ staged: [{ id, path: '/mock/second' }], errors: [] }));
     expect(await call(IPC.attachBytes, { name: 'a.txt', mime: 'text/plain', data: new Uint8Array([65]) })).toEqual(ok({ id }));
+    // The record button's microphone: armed through the app's own provider, or plainly not granted without one.
+    expect(await call(IPC.armMicrophone)).toEqual(ok({ granted: false }));
     expect(deps.attachments.stageBytes).toHaveBeenCalledWith('a.txt', 'text/plain', Buffer.from('A'));
     expect(await call(IPC.uploadAttachment, { id, conversation_id: 'c1' })).toEqual(ok({ ref: 'uploaded' }));
     expect(deps.attachments.upload).toHaveBeenCalledWith(id, 'c1');
@@ -142,5 +144,15 @@ describe('named IPC behavior through the real validation boundary', () => {
       deps.broker.request.mockResolvedValueOnce(ok(result)); expect(await call(IPC.status)).toMatchObject({ ok: false, error: { code: 'internal' } });
     }
     deps.broker.request.mockResolvedValueOnce(failed); expect(await call(IPC.status)).toEqual(failed);
+  })
+})
+
+describe('the record button arms the microphone through the main process', () => {
+  it("uses the app's own provider when there is one", async () => {
+    handlers.clear()
+    deps.armMicrophone = vi.fn(async () => ok({ granted: true }))
+    registerIpc(deps as IpcDeps)
+    expect(await call(IPC.armMicrophone)).toEqual(ok({ granted: true }))
+    expect(deps.armMicrophone).toHaveBeenCalledTimes(1)
   })
 })

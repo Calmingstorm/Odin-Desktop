@@ -50,6 +50,11 @@ describe('Electron policy wiring without a desktop', () => {
       const callback = vi.fn()
       mocks.session.defaultSession.setPermissionRequestHandler.mock.calls[0]![0](null, 'camera', callback)
       expect(callback).toHaveBeenCalledWith(false)
+      // The microphone is the one exception, and only when the record button has armed it (microphone.test.ts).
+      const audio = vi.fn()
+      mocks.session.defaultSession.setPermissionRequestHandler.mock.calls[0]![0](null, 'media', audio,
+        { mediaTypes: ['audio'], requestingUrl: 'app://odin/index.html', isMainFrame: true })
+      expect(audio).toHaveBeenCalledWith(false)
       expect(mocks.session.defaultSession.setPermissionCheckHandler.mock.calls[0]![0]()).toBe(false)
       const contents = new EventEmitter() as EventEmitter & { setWindowOpenHandler: ReturnType<typeof vi.fn> }
       contents.setWindowOpenHandler = vi.fn()

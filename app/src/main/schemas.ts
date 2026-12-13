@@ -132,7 +132,7 @@ export const submitSchema = z
     conversation_id: coreId,
     text: z.string().max(32_000),
     attachments: z
-      .array(z.object({ ref: coreId, add_to_knowledge: z.boolean() }).strict())
+      .array(z.object({ ref: coreId, add_to_knowledge: z.boolean(), voice_note: z.boolean().optional() }).strict())
       // The core's attachments_per_turn applies; this bound only keeps one submission inside a frame.
       .max(1000)
       .optional()

@@ -22,6 +22,7 @@ import { NAV } from './settings-form'
 import type {
   Appearance,
   AppState,
+  AudioReceipt,
   ControlRecord,
   Conversation,
   ConversationListItem,
@@ -147,6 +148,8 @@ export const state = reactive({
   conversationsUnavailable: false,
   unavailableViews: {} as Record<string, boolean | undefined>,
   views: {} as Record<string, ConversationView | undefined>,
+  /** How each audio attachment of a message was heard, by message ID (request.audio_receipts, this session). */
+  audio: {} as Record<string, AudioReceipt[] | undefined>,
   /** Requests queued or running per conversation, for the sidebar: from the list, then from events. */
   busy: {} as Record<string, string[] | undefined>,
   pending: [] as PendingSubmission[],
@@ -1004,7 +1007,7 @@ export async function loadOlder(conversationId: string): Promise<void> {
 export async function send(
   text: string,
   mode: ComposerMode,
-  attachments: Array<{ ref: string; add_to_knowledge: boolean }> = []
+  attachments: Array<{ ref: string; add_to_knowledge: boolean; voice_note?: boolean }> = []
 ): Promise<boolean> {
   const conversationId = state.activeId
   if (!conversationId) return false
@@ -1381,6 +1384,9 @@ export function applyEvent(event: CoreEvent): void {
     // The search window shows its own copies of messages; they lose the file too.
     const artifact = jump.items.find((m) => m.id === String(p.message_id))?.artifacts?.find((a) => a.ref === String(p.ref))
     if (artifact) artifact.available = false
+  }
+  if (event.type === 'request.audio_receipts' && typeof p.message_id === 'string' && Array.isArray(p.receipts)) {
+    state.audio[p.message_id] = p.receipts as AudioReceipt[]
   }
   if (event.type === 'control.receipt') {
     const local = state.controls.find((c) => c.control_command_id === String(p.control_command_id))

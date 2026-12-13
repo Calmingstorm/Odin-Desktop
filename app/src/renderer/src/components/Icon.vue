@@ -3,7 +3,7 @@
 import { computed } from 'vue'
 
 type IconName = 'rune' | 'chats' | 'work' | 'settings' | 'sun' | 'moon' | 'person' | 'info' | 'plus' | 'search' | 'attach'
-  | 'send' | 'stop'
+  | 'send' | 'stop' | 'mic'
 
 const props = withDefaults(defineProps<{ name: IconName; size?: number; stroke?: number }>(), { size: 20, stroke: 2 })
 
@@ -23,7 +23,8 @@ const ICONS: Record<IconName, string[]> = {
   search: ['c:11,11,6.5', 'M20.5 20.5l-4.7-4.7'],
   attach: ['M16.5 7.5l-7.3 7.3a1.9 1.9 0 0 0 2.7 2.7l7.4-7.4a3.9 3.9 0 0 0-5.5-5.5l-7.6 7.6a5.9 5.9 0 0 0 8.4 8.4L20 15.2'],
   send: ['M12 19V5', 'M5.5 11.5L12 5l6.5 6.5'],
-  stop: ['M7.5 7.5h9v9h-9Z']
+  stop: ['M7.5 7.5h9v9h-9Z'],
+  mic: ['M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0Z', 'M5.5 11a6.5 6.5 0 0 0 13 0', 'M12 17.5V21']
 }
 
 const shapes = computed(() => ICONS[props.name].map((shape) => {

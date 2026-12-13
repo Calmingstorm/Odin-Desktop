@@ -179,6 +179,21 @@ export interface AttachmentRef {
   name: string
   mime: string
   size: number
+  /** A recording made with the record button: its speech is the message (Odin's voice notes). */
+  voice_note?: boolean
+}
+
+/** How an audio attachment was heard, from the core's request.audio_receipts event (metadata only, never speech). */
+export interface AudioReceipt {
+  index: number
+  filename: string
+  status: 'sent' | 'deferred' | 'unavailable'
+  reason?: string
+  duration_s?: number
+  start_s?: number
+  end_s?: number
+  /** Where listening can continue when the recording is longer than one part. */
+  deferred_start_s?: number
 }
 
 /** A file the user chose, held by the main process until it is uploaded. */
@@ -1347,7 +1362,7 @@ export interface SubmitParams {
   client_submission_id: string
   conversation_id: string
   text: string
-  attachments?: Array<{ ref: string; add_to_knowledge: boolean }>
+  attachments?: Array<{ ref: string; add_to_knowledge: boolean; voice_note?: boolean }>
 }
 
 export interface ControlTarget {
@@ -1465,6 +1480,10 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
   uploadAttachment(params: { id: string; conversation_id: string }): Promise<Result<AttachmentRef>>
   cancelAttachment(id: string): Promise<Result<{ cancelled: boolean }>>
   onAttachmentProgress(listener: (progress: AttachmentProgress) => void): () => void
+  /** Arms the microphone for the next audio capture (macOS asks for consent first); false when access is off. */
+  armMicrophone(): Promise<Result<{ granted: boolean }>>
+  /** The window was hidden: a recording in progress stops (the main process disarms the microphone). */
+  onRecordingStop(listener: () => void): () => void
   workList(params?: { kind?: WorkKind; conversation_id?: string }): Promise<Result<{ items: WorkItem[] }>>
   workControl(params: WorkControlParams): Promise<Result<WorkControlReceipt>>
   resumeRequest(params: {
@@ -1571,6 +1590,8 @@ export const IPC = {
   uploadAttachment: 'odin:attachments:upload',
   cancelAttachment: 'odin:attachments:cancel',
   attachmentProgress: 'odin:attachments:progress',
+  armMicrophone: 'odin:microphone:arm',
+  recordingStop: 'odin:microphone:stop',
   workList: 'odin:work:list',
   workControl: 'odin:work:control',
   resumeRequest: 'odin:resume',

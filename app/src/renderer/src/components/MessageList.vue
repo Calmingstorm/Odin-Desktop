@@ -335,6 +335,7 @@ async function older(): Promise<void> {
           :conversation-id="jump.conversationId"
           :tools="m.request_id ? view.tools[m.request_id] : undefined"
           :highlight="m.id === state.highlightId"
+          :audio="state.audio[m.id]"
         />
       </template>
       <p v-if="jump.hasAfter" class="jump-edge">Later messages aren't shown here.</p>
@@ -359,6 +360,7 @@ async function older(): Promise<void> {
           :conversation-id="state.activeId ?? ''"
           :tools="m.request_id ? view.tools[m.request_id] : undefined"
           :highlight="m.id === state.highlightId"
+          :audio="state.audio[m.id]"
           actions
         />
       </template>

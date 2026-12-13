@@ -24,6 +24,7 @@ import {
   setKnowledge,
   showDraft
 } from '../stores/composer'
+import { MAX_SECONDS, clock, recorder, startRecording, stopRecording } from '../stores/recorder'
 import AttachmentTray from './AttachmentTray.vue'
 import CommandPalette from './CommandPalette.vue'
 import Icon from './Icon.vue'
@@ -80,6 +81,8 @@ const canSend = computed(
     ready.value &&
     box.owner === state.activeId &&
     !busy.value &&
+    // A voice note being recorded isn't in the tray yet: Done adds it, then it can be sent.
+    recorder.phase === 'idle' &&
     !uploading.value &&
     !failedAttachment.value &&
     (text.value.trim().length > 0 || attachments.value.length > 0)
@@ -220,6 +223,19 @@ function attach(): void {
   if (state.activeId && !chatUnavailable()) void pickFiles(state.activeId)
 }
 
+// The record button. A recording belongs to the conversation it started in: switching or leaving keeps the take there.
+const recording = computed(() => recorder.phase === 'recording' || recorder.phase === 'saving')
+const recordLabel = computed(() => (recorder.phase === 'starting' ? 'Starting the microphone…' : 'Record a voice note'))
+function record(): void {
+  if (state.activeId && !chatUnavailable()) void startRecording(state.activeId)
+}
+watch(() => state.activeId, () => {
+  if (recorder.phase !== 'idle') void stopRecording(true)
+})
+onUnmounted(() => {
+  if (recorder.phase !== 'idle') void stopRecording(true)
+})
+
 async function stopTask(event: MouseEvent): Promise<void> {
   if (stopping.value) return
   const button = event.currentTarget as HTMLButtonElement
@@ -268,9 +284,20 @@ async function closeReport(): Promise<void> {
       @remove="onRemove"
       @knowledge="onKnowledge"
     />
+    <div v-if="recording" class="recording" role="group" aria-label="Recording a voice note">
+      <span class="recording-dot" aria-hidden="true"></span>
+      <span class="recording-time" role="timer">{{ clock(recorder.elapsed) }}</span>
+      <span class="recording-limit">of {{ clock(MAX_SECONDS) }}</span>
+      <button type="button" class="primary" :disabled="recorder.phase === 'saving'" @click="stopRecording(true)">Done</button>
+      <button type="button" class="ghost" :disabled="recorder.phase === 'saving'" @click="stopRecording(false)">Discard</button>
+    </div>
+    <p v-if="recorder.error" class="notice error" role="alert">{{ recorder.error }}</p>
     <div class="row composer-box">
       <button type="button" class="composer-icon" aria-label="Attach files" title="Attach files" :disabled="!state.activeId || chatUnavailable()" @click="attach">
         <Icon name="attach" :size="18" />
+      </button>
+      <button v-if="!recording" type="button" class="composer-icon" :aria-label="recordLabel" :title="recordLabel" :disabled="!state.activeId || chatUnavailable() || recorder.phase !== 'idle'" @click="record">
+        <Icon name="mic" :size="18" />
       </button>
       <textarea
         ref="messageField"
@@ -332,4 +359,10 @@ textarea:focus-visible, button:focus-visible, input:focus-visible { outline: 2px
 /* The outer frame owns the message field's focus cue; buttons keep their own ring. */
 .composer-box textarea:focus-visible { outline: none; box-shadow: none; }
 button[aria-disabled="true"] { opacity: .65; }
+.recording { display: flex; align-items: center; gap: .5rem; margin: 0 0 .4rem; }
+.recording-dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--danger, #e5484d); animation: recording-pulse 1.2s ease-in-out infinite; }
+.recording-time { font-variant-numeric: tabular-nums; font-weight: 600; }
+.recording-limit { color: var(--muted); font-size: .85rem; margin-right: auto; }
+@keyframes recording-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .recording-dot { animation: none; } }
 </style>

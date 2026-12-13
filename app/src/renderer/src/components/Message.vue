@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { odin } from '../bridge'
-import type { Message } from '../../../shared/api'
+import type { AudioReceipt, Message } from '../../../shared/api'
 import { images, showsInline, type ImageHandle } from '../artifacts'
 import { onCodeCopyClick } from '../code-copy'
 import { plainTextOf, renderMarkdown } from '../markdown'
@@ -21,7 +21,25 @@ const props = defineProps<{
   highlight?: boolean
   /** Copy and thread actions; off in the view around a search result. */
   actions?: boolean
+  /** How each audio attachment was heard (request.audio_receipts), by attachment position. */
+  audio?: AudioReceipt[]
 }>()
+
+function minutes(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds))
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+}
+
+/** What became of an audio attachment: heard (all or up to a point), kept for later, or not heard and why. */
+function hearing(index: number): string {
+  const receipt = props.audio?.find((r) => r.index === index)
+  if (!receipt) return ''
+  if (receipt.status === 'sent') {
+    return receipt.deferred_start_s !== undefined ? `heard to ${minutes(receipt.deferred_start_s)}, the rest can follow` : 'heard'
+  }
+  if (receipt.status === 'deferred') return 'kept to listen to later'
+  return receipt.reason ? `not heard: ${receipt.reason}` : 'not heard'
+}
 
 const copyOpen = ref(false)
 const copied = ref('')
@@ -130,7 +148,7 @@ function onImageError(ref: string): void {
     </div>
     <div v-if="message.text" class="body md" @click="onCodeCopyClick" v-html="html" />
     <ul v-if="message.attachments?.length" class="msg-attachments" aria-label="Attachments">
-      <li v-for="a in message.attachments" :key="a.ref">{{ a.name }} · {{ fileSize(a.size) }}</li>
+      <li v-for="(a, index) in message.attachments" :key="a.ref">{{ a.voice_note ? 'Voice note' : a.name }} · {{ fileSize(a.size) }}<template v-if="hearing(index)"> · {{ hearing(index) }}</template></li>
     </ul>
     <div v-if="inline.length" class="artifact-images">
       <figure v-for="a in inline" :key="a.ref" class="artifact-image">

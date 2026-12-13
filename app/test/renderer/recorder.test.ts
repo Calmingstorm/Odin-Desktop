@@ -1,0 +1,226 @@
+// The record button's recorder, driven through a fake bridge, microphone and MediaRecorder.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AttachmentRef, Result } from '../../src/shared/api'
+
+type Recorder = typeof import('../../src/renderer/src/stores/recorder')
+type Composer = typeof import('../../src/renderer/src/stores/composer')
+
+class FakeTrack {
+  stopped = false
+  onended: (() => void) | null = null
+  stop(): void { this.stopped = true }
+}
+
+class FakeStream {
+  readonly tracks = [new FakeTrack()]
+  getTracks(): FakeTrack[] { return this.tracks }
+  getAudioTracks(): FakeTrack[] { return this.tracks }
+}
+
+let recorders: FakeMediaRecorder[] = []
+let silentStop = false
+let refuseRecorder = false
+
+class FakeMediaRecorder {
+  static isTypeSupported(type: string): boolean { return type === 'audio/webm;codecs=opus' }
+  ondataavailable: ((event: { data: Blob }) => void) | null = null
+  onstop: (() => void) | null = null
+  started = 0
+  constructor(readonly stream: FakeStream, readonly options: { mimeType: string }) {
+    if (refuseRecorder) throw new Error('no recorder')
+    recorders.push(this)
+  }
+  start(slice: number): void { this.started = slice }
+  stop(): void {
+    this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm' }) })
+    this.ondataavailable?.({ data: new Blob([]) })
+    if (!silentStop) this.onstop?.()
+  }
+}
+
+let granted = true
+let armFails = false
+let mediaError: { name: string } | null = null
+let heldMedia: Array<() => void> = []
+let holdMedia = false
+let streams: FakeStream[] = []
+let stopListeners: Array<() => void> = []
+let uploads: Array<{ id: string; resolve: (r: Result<AttachmentRef>) => void }> = []
+let staged: Array<{ name: string; mime: string; size: number }> = []
+
+function bridge() {
+  return {
+    armMicrophone: async () => armFails
+      ? { ok: false, error: { code: 'internal', message: 'The core is gone.' } }
+      : { ok: true, result: { granted } },
+    onRecordingStop: (listener: () => void) => (stopListeners.push(listener), () => undefined),
+    attachBytes: async (p: { name: string; mime: string; data: Uint8Array }) => {
+      staged.push({ name: p.name, mime: p.mime, size: p.data.length })
+      return { ok: true, result: { id: `id-${staged.length}`, name: p.name, mime: p.mime, size: p.data.length } }
+    },
+    uploadAttachment: (p: { id: string }) => new Promise<Result<AttachmentRef>>((resolve) => uploads.push({ id: p.id, resolve })),
+    cancelAttachment: async () => ({ ok: true, result: { cancelled: true } }),
+    onAttachmentProgress: () => () => undefined,
+    status: async () => ({ ok: true, result: { limits: { attachments_per_turn: 10 } } })
+  }
+}
+
+let recorder: Recorder
+let composer: Composer
+
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 300; i++) {
+    if (check()) return
+    await new Promise((r) => setTimeout(r, 2))
+  }
+  throw new Error('timed out waiting for condition')
+}
+
+beforeEach(async () => {
+  vi.resetModules()
+  recorders = []
+  silentStop = false
+  refuseRecorder = false
+  granted = true
+  armFails = false
+  mediaError = null
+  heldMedia = []
+  holdMedia = false
+  streams = []
+  stopListeners = []
+  uploads = []
+  staged = []
+  vi.stubGlobal('window', { odin: bridge() })
+  vi.stubGlobal('MediaRecorder', FakeMediaRecorder)
+  vi.stubGlobal('navigator', {
+    mediaDevices: {
+      getUserMedia: async (constraints: unknown) => {
+        expect(constraints).toMatchObject({ audio: { channelCount: 1 }, video: false })
+        if (holdMedia) await new Promise<void>((resolve) => heldMedia.push(resolve))
+        if (mediaError) throw mediaError
+        const stream = new FakeStream()
+        streams.push(stream)
+        return stream
+      }
+    }
+  })
+  recorder = await import('../../src/renderer/src/stores/recorder')
+  composer = await import('../../src/renderer/src/stores/composer')
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('the record button', () => {
+  it('records a voice note into its conversation, releases the microphone and sends it as a voice note', async () => {
+    await recorder.startRecording('c1')
+    expect(recorder.recorder.phase).toBe('recording')
+    expect(recorders[0]!.options.mimeType).toBe('audio/webm;codecs=opus')
+    expect(recorders[0]!.started).toBe(1000)
+    await recorder.stopRecording(true)
+    expect(streams[0]!.tracks[0]!.stopped).toBe(true)
+    expect(recorder.recorder.phase).toBe('idle')
+    expect(staged).toEqual([{ name: expect.stringMatching(/^Voice note \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.webm$/), mime: 'audio/webm', size: 3 }])
+    const note = composer.attachmentsFor('c1')[0]!
+    expect(note).toMatchObject({ voiceNote: true, seconds: 1, status: 'uploading' })
+    expect(note.previewUrl).toMatch(/^blob:/)
+    uploads[0]!.resolve({ ok: true, result: { ref: 'ref-1', name: note.name, mime: 'audio/webm', size: 3 } })
+    await until(() => composer.attachmentsFor('c1')[0]?.status === 'ready')
+    expect(composer.readyAttachments('c1')).toEqual([{ ref: 'ref-1', add_to_knowledge: false, voice_note: true }])
+  })
+
+  it('discards a take, and refuses a second start while one is running', async () => {
+    await recorder.startRecording('c1')
+    await recorder.startRecording('c1')
+    expect(recorders).toHaveLength(1)
+    await recorder.stopRecording(false)
+    expect(streams[0]!.tracks[0]!.stopped).toBe(true)
+    expect(staged).toEqual([])
+    expect(composer.attachmentsFor('c1')).toEqual([])
+    // Stopping again, with nothing recording, does nothing.
+    await recorder.stopRecording(true)
+    expect(staged).toEqual([])
+  })
+
+  it('keeps the take when the window is hidden or the microphone goes away', async () => {
+    await recorder.startRecording('c1')
+    stopListeners.forEach((listener) => listener())
+    await until(() => staged.length === 1)
+    await recorder.startRecording('c2')
+    streams[1]!.tracks[0]!.onended?.()
+    await until(() => staged.length === 2)
+    expect(composer.attachmentsFor('c2')[0]?.voiceNote).toBe(true)
+  })
+
+  it('says why when the microphone is refused, missing, busy or the system has it off', async () => {
+    granted = false
+    await recorder.startRecording('c1')
+    expect(recorder.recorder).toMatchObject({ phase: 'idle', error: expect.stringMatching(/access is off/) })
+    granted = true
+    armFails = true
+    await recorder.startRecording('c1')
+    expect(recorder.recorder.error).toBe('The core is gone.')
+    armFails = false
+    const cases: Array<[string, RegExp]> = [
+      ['NotAllowedError', /access was refused/], ['SecurityError', /access was refused/], ['NotFoundError', /No microphone/],
+      ['OverconstrainedError', /No microphone/], ['NotReadableError', /in use/], ['AbortError', /couldn't start recording/]
+    ]
+    for (const [name, message] of cases) {
+      mediaError = { name }
+      await recorder.startRecording('c1')
+      expect(recorder.recorder).toMatchObject({ phase: 'idle', error: expect.stringMatching(message) })
+    }
+    mediaError = null
+    refuseRecorder = true
+    await recorder.startRecording('c1')
+    expect(recorder.recorder.error).toBe("Recording isn't available here.")
+    expect(streams.at(-1)!.tracks[0]!.stopped).toBe(true)
+  })
+
+  it('releases a microphone granted after the start was cancelled', async () => {
+    holdMedia = true
+    const starting = recorder.startRecording('c1')
+    await until(() => heldMedia.length === 1)
+    expect(recorder.recorder.phase).toBe('starting')
+    await recorder.stopRecording(true)
+    expect(recorder.recorder.phase).toBe('idle')
+    heldMedia[0]!()
+    await starting
+    expect(streams[0]!.tracks[0]!.stopped).toBe(true)
+    expect(recorders).toHaveLength(0)
+    // A cancelled start that then fails says nothing.
+    mediaError = { name: 'NotAllowedError' }
+    const failing = recorder.startRecording('c1')
+    await until(() => heldMedia.length === 2)
+    await recorder.stopRecording(true)
+    heldMedia[1]!()
+    await failing
+    expect(recorder.recorder.error).toBe('')
+  })
+
+  it('stops on its own before the longest part Odin listens to, and does not wait on a silent recorder', async () => {
+    vi.useFakeTimers()
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    await recorder.startRecording('c1')
+    now = 61_000
+    await vi.advanceTimersByTimeAsync(250)
+    expect(recorder.recorder.elapsed).toBe(61)
+    silentStop = true
+    now = recorder.MAX_SECONDS * 1000
+    await vi.advanceTimersByTimeAsync(250)
+    await vi.advanceTimersByTimeAsync(2_000)
+    vi.useRealTimers()
+    await until(() => staged.length === 1)
+    expect(composer.attachmentsFor('c1')[0]!.seconds).toBe(recorder.MAX_SECONDS)
+  })
+
+  it('writes durations as m:ss', () => {
+    expect(recorder.clock(undefined)).toBe('0:00')
+    expect(recorder.clock(-3)).toBe('0:00')
+    expect(recorder.clock(42.9)).toBe('0:42')
+    expect(recorder.clock(1180)).toBe('19:40')
+  })
+})

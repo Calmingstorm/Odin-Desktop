@@ -210,10 +210,10 @@ async function saveLimits(): Promise<void> {
   <details v-if="management.mcp && !management.unavailable.mcp" class="settings-more-options">
     <summary>More options</summary>
     <SettingsSection title="Tool limits">
-      <SettingsRow label="Maximum tools per server" control-id="mcp-limit-server">
+      <SettingsRow label="Maximum tools per server" description="1 to 256 tools from one server." control-id="mcp-limit-server">
         <input id="mcp-limit-server" v-model="limits.perServer" type="number" min="0" :placeholder="String(management.mcp.max_published_tools_per_server)" :aria-invalid="!!limitsError || undefined" :aria-describedby="limitsError ? 'mcp-limits-error' : undefined" />
       </SettingsRow>
-      <SettingsRow label="Maximum tools in all" control-id="mcp-limit-global">
+      <SettingsRow label="Maximum tools in all" description="1 to 512 tools in total. Every published tool goes with each request to the model, so a large set uses more of its context." control-id="mcp-limit-global">
         <input id="mcp-limit-global" v-model="limits.global" type="number" min="0" :placeholder="String(management.mcp.max_published_tools_global)" :aria-invalid="!!limitsError || undefined" :aria-describedby="limitsError ? 'mcp-limits-error' : undefined" />
       </SettingsRow>
       <div class="panel-actions">
