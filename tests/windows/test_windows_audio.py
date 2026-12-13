@@ -1,0 +1,218 @@
+"""The Windows boundary for Odin's audio worker, natively (src/desktop/platform/windows_audio.py).
+
+System programs stand in for the FFmpeg build: findstr copies its input, sort reads it, and
+cmd.exe runs a builtin. Each runs in the real boundary (a fresh less-privileged AppContainer with
+its own profile, the three handles, no children, the nested Job, the mitigations), so these prove
+what it refuses and how a run ends, with no media and no network.
+"""
+from __future__ import annotations
+
+import ctypes
+import msvcrt
+import tempfile
+import time
+import winreg
+from pathlib import Path
+from threading import Event, Timer
+
+import pytest
+
+from src.audio import _worker
+from src.desktop.platform import windows_audio as w
+
+SYSTEM = Path(r"C:\Windows\System32")
+
+
+def handles(data: bytes = b"line one\nline two\n"):
+    source, output, diagnostics = (tempfile.TemporaryFile() for _ in range(3))
+    source.write(data)
+    source.flush()
+    source.seek(0)
+    owned = (w._readonly_reopen(msvcrt.get_osfhandle(source.fileno())),
+             w._output_reopen(msvcrt.get_osfhandle(output.fileno()), "output"),
+             w._output_reopen(msvcrt.get_osfhandle(diagnostics.fileno()), "diagnostics"))
+    return (source, output, diagnostics), owned
+
+
+def launch(program: str, args: list[str], *, data: bytes = b"line one\nline two\n",
+           cap: int = 1 << 20, seconds: float = 20.0, stop: Event | None = None):
+    files, owned = handles(data)
+    try:
+        code, tripped = w.launch(str(SYSTEM / program), args, stdin=owned[0], stdout=owned[1],
+                                 stderr=owned[2], cap=cap, deadline=time.monotonic() + seconds,
+                                 stop=stop or Event())
+    finally:
+        for handle in owned:
+            w._k32.CloseHandle(handle)
+    output, diagnostics = files[1], files[2]
+    output.seek(0, 2)
+    size = output.tell()
+    output.seek(0)
+    diagnostics.seek(0)
+    result = code, tripped, size, output.read(4096), diagnostics.read(4096)
+    for file in files:
+        file.close()
+    return result
+
+
+def profiles() -> list[str]:
+    try:
+        mappings = winreg.OpenKey(winreg.HKEY_CURRENT_USER, w._MAPPINGS)
+    except OSError:
+        return []
+    found = []
+    with mappings:
+        index = 0
+        while True:
+            try:
+                sid = winreg.EnumKey(mappings, index)
+            except OSError:
+                return found
+            index += 1
+            try:
+                with winreg.OpenKey(mappings, sid) as mapping:
+                    moniker = winreg.QueryValueEx(mapping, "Moniker")[0]
+            except OSError:
+                continue
+            if moniker.casefold().startswith(w.PROFILE_PREFIX.casefold()):
+                found.append(moniker)
+
+
+def test_a_worker_reads_its_own_input_and_writes_its_output():
+    code, tripped, _size, output, _diagnostics = launch("findstr.exe", ["/R", "^"])
+    assert (code, tripped, output) == (0, False, b"line one\nline two\n")
+    code, _tripped, _size, output, _diagnostics = launch("sort.exe", [], data=b"b\na\n")
+    assert (code, output) == (0, b"a\r\nb\r\n")
+
+
+def test_it_cannot_read_the_users_files_or_start_a_process(tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("private\n")
+    # Outside the boundary the same program reads it.
+    import subprocess
+    plain = subprocess.run([str(SYSTEM / "findstr.exe"), "private", str(secret)],
+                           capture_output=True)
+    assert plain.returncode == 0 and b"private" in plain.stdout
+    code, _tripped, _size, output, diagnostics = launch("findstr.exe", ["private", str(secret)])
+    assert code != 0 and b"private" not in output
+    assert b"Cannot open" in diagnostics or code == 2
+    # No child process: cmd.exe cannot start another program from inside.
+    code, _tripped, _size, output, _diagnostics = launch(
+        "cmd.exe", ["/d", "/c", str(SYSTEM / "findstr.exe"), "/?"])
+    assert code != 0 and b"FINDSTR" not in output
+
+
+def test_output_past_its_cap_stops_the_run():
+    big = SYSTEM / "shell32.dll"
+    code, tripped, size, _output, _diagnostics = launch(
+        "cmd.exe", ["/d", "/c", "type", str(big)], cap=256 * 1024)
+    assert tripped is True
+    assert code in (w.OUTPUT_LIMIT, 0)
+    assert size < big.stat().st_size
+
+
+def test_a_stop_and_the_deadline_end_the_run_and_leave_no_profile():
+    before = set(profiles())
+    stop = Event()
+    Timer(0.5, stop.set).start()
+    started = time.monotonic()
+    with pytest.raises(_worker._StoppedError):
+        launch("cmd.exe", ["/d", "/c", "for /l %i in (0,0,1) do @rem"], stop=stop)
+    assert time.monotonic() - started < 10
+    with pytest.raises(ValueError, match="time limit"):
+        launch("cmd.exe", ["/d", "/c", "for /l %i in (0,0,1) do @rem"], seconds=0.5)
+    # Each run's AppContainer profile goes with it.
+    assert set(profiles()) == before
+
+
+def test_a_profile_a_crash_left_is_swept():
+    container = ctypes.c_void_p()
+    name = f"{w.PROFILE_PREFIX}test{time.monotonic_ns()}"
+    assert w._userenv.CreateAppContainerProfile(name, "left", "left", None, 0,
+                                                ctypes.byref(container)) == 0
+    w._adv.FreeSid(container)
+    assert name in profiles()
+    assert w.sweep_profiles() >= 1
+    assert name not in profiles()
+
+
+def test_setup_failures_are_start_errors_never_media_verdicts(tmp_path):
+    files, owned = handles()
+    try:
+        with pytest.raises(w._SetupError, match="not absolute"):
+            w.launch("findstr.exe", [], stdin=owned[0], stdout=owned[1], stderr=owned[2],
+                     cap=4096, deadline=time.monotonic() + 5, stop=Event())
+        with pytest.raises(w._SetupError, match="starting the worker"):
+            w.launch(str(tmp_path / "missing.exe"), [], stdin=owned[0], stdout=owned[1],
+                     stderr=owned[2], cap=4096, deadline=time.monotonic() + 5, stop=Event())
+    finally:
+        for handle in owned:
+            w._k32.CloseHandle(handle)
+        for file in files:
+            file.close()
+
+
+def test_run_uses_only_the_packaged_build(monkeypatch, tmp_path):
+    monkeypatch.setattr(w, "_pieces", lambda: "the packaged FFmpeg build is unavailable (test)")
+    source, output, diagnostics = (tempfile.TemporaryFile() for _ in range(3))
+    with pytest.raises(_worker._StartError) as error:
+        w.run("ffprobe", ["-version"], source=source, output=output, diagnostics=diagnostics,
+              output_limit=4096, stop=Event(), probe_deadline=time.monotonic() + 5)
+    assert "unavailable" in error.value.reason
+    assert w.requirements() == "the packaged FFmpeg build is unavailable (test)"
+    # A folder with stand-in programs runs through run(): findstr as "ffprobe".
+    folder = tmp_path / "ffmpeg"
+    folder.mkdir()
+    (folder / "ffprobe.exe").write_bytes((SYSTEM / "findstr.exe").read_bytes())
+    monkeypatch.setattr(w, "_pieces", lambda: folder)
+    source.write(b"hello\n")
+    w.run("ffprobe", ["/R", "^"], source=source, output=output, diagnostics=diagnostics,
+          output_limit=4096, stop=Event())
+    assert output.read() == b"hello\n"
+    with pytest.raises(ValueError, match="unsupported, damaged"):
+        w.run("ffprobe", ["no-such-text-anywhere"], source=source, output=output,
+              diagnostics=diagnostics, output_limit=4096, stop=Event())
+    with pytest.raises(ValueError, match="output limit"):
+        source.seek(0)
+        source.truncate()
+        source.write(b"x" * 300_000 + b"\n")
+        w.run("ffprobe", ["/R", "^"], source=source, output=output, diagnostics=diagnostics,
+              output_limit=4096, stop=Event())
+    for file in (source, output, diagnostics):
+        file.close()
+
+
+def test_the_clip_store_keeps_its_folder_private(tmp_path):
+    from src.audio import store
+
+    store.configure_audio_store(tmp_path, retention_seconds=60)
+    try:
+        ref = store.store_clip(b"bytes", filename="note.webm", media_type="audio/webm",
+                               user_id="owner", channel_id="c1", credential="", message_id="m1",
+                               index=0)
+        assert ref.startswith("clip_")
+        assert store.sweep_audio_store() == 0
+        assert (tmp_path / "audio-uploads" / "clips.sqlite3").is_file()
+    finally:
+        store.configure_audio_store(tmp_path, retention_seconds=0)
+
+
+async def test_a_local_source_is_a_regular_file_never_a_folder_or_device(tmp_path):
+    from types import SimpleNamespace
+
+    from src.desktop.platform import windows_audio_source as source
+
+    clip = tmp_path / "clip.wav"
+    clip.write_bytes(b"RIFF" + b"\0" * 64)
+    target = SimpleNamespace(local=True, os="windows")
+    assert await source.read_regular_binary(target, str(clip)) == clip.read_bytes()
+    for refused in (str(tmp_path), r"\\.\NUL", r"\\.\pipe\odin-test", "/home/user/clip.wav"):
+        with pytest.raises(ValueError):
+            await source.read_regular_binary(target, refused)
+    assert source.host_path_ok(str(clip)) and source.host_path_ok("/srv/clip.wav")
+    assert not source.host_path_ok("clip.wav") and not source.host_path_ok("C:\\")
+    assert source.host_filename(str(clip)) == "clip.wav"
+    with pytest.raises(ValueError, match="Linux or macOS"):
+        await source.read_regular_binary(SimpleNamespace(local=False, os="windows"), "/x")
+    with pytest.raises(ValueError, match="absolute"):
+        await source.read_regular_binary(SimpleNamespace(local=False, os="linux"), "relative")

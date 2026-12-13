@@ -20,10 +20,10 @@ from .windows_files import OWN_NAMESPACE, held, open_file
 _DATABASE = "clips.sqlite3"
 
 
-def transaction(store, *, write: bool = True, initialize: bool = False
+def transaction(self, *, write: bool = True, initialize: bool = False
                 ) -> Iterator[sqlite3.Connection]:
     try:
-        with held(store.directory, create=True, namespace=OWN_NAMESPACE,
+        with held(self.directory, create=True, namespace=OWN_NAMESPACE,
                   private_leaf=True) as chain:
             # SQLite's own sidecars stay under the same rule as the database.
             for name in (_DATABASE + "-journal", _DATABASE + "-wal", _DATABASE + "-shm"):
