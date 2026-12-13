@@ -1,0 +1,27 @@
+Odin Desktop: FFmpeg audio tools
+
+ffmpeg 7.1.6, Copyright (c) 2000-2026 the FFmpeg developers
+ffprobe 7.1.6, Copyright (c) 2007-2026 the FFmpeg developers
+https://ffmpeg.org/
+
+These separate command-line programs include the FFmpeg libraries, linked
+statically from unmodified FFmpeg source. Odin Desktop invokes them as child
+processes; it does not link those libraries into the application. FFmpeg and
+its libraries are distributed under the GNU Lesser General Public License,
+version 2.1 or (at your option) any later version. See COPYING.LGPLv2.1.
+No warranty is provided, including of merchantability or fitness for a
+particular purpose. You may modify, rebuild and redistribute FFmpeg under
+the license, and reverse engineer it for debugging your modifications.
+
+Corresponding source: look for ffmpeg-7.1.6.tar.xz on the same Odin Desktop
+release as the installer, together with the build recipe and manifests:
+https://github.com/Calmingstorm/Odin-Desktop/releases
+Upstream: https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz
+SHA-256: d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f
+The archive includes the command-line and library sources, individual
+copyright notices, license information and build system. The Desktop recipe
+is in packaging/ffmpeg/ at the corresponding release tag.
+
+Windows builds also include MinGW-w64 and GCC runtime code. See the
+accompanying COPYING.mingw-w64 and COPYING.gcc-runtime notices, including
+the GCC Runtime Library Exception. The compiler itself is not bundled.
