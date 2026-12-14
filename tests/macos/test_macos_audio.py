@@ -197,3 +197,26 @@ def test_the_profile_quotes_the_worker_path():
     text = macos_audio.profile('/tmp/odd "name"\\x')
     assert '(deny default)' in text and '(import "dyld-support.sb")' in text
     assert '\\"name\\"\\\\x' in text
+
+
+def test_a_supervisor_that_cannot_start_or_refuses_its_setup_is_a_start_error(packaged,
+                                                                              monkeypatch):
+    with monkeypatch.context() as patch:
+        def missing(*_args, **_kwargs):
+            raise OSError("no supervisor")
+
+        patch.setattr(macos_audio.subprocess, "Popen", missing)
+        with pytest.raises(_worker._StartError) as error:
+            run("ffmpeg", ["cat"], probe_deadline=monotonic() + 5)
+        assert error.value.reason == "media supervisor startup unavailable"
+    # A limit the supervisor refuses to apply is its setup failing, never the media's fault.
+    monkeypatch.setattr(macos_audio, "_FOOTPRINT_MIB", 1)
+    with pytest.raises(_worker._StartError) as error:
+        run("ffmpeg", ["cat"], probe_deadline=monotonic() + 5)
+    assert error.value.reason == "the media supervisor could not set up the worker"
+
+
+def test_output_over_the_callers_limit_is_refused_after_the_run(packaged):
+    # Under the file-size cap (at least 256 KiB) but over this call's own limit.
+    with pytest.raises(ValueError, match="output limit"):
+        run("ffmpeg", ["cat"], data=b"x" * 5000, limit=100)

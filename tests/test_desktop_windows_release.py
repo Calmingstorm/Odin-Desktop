@@ -350,4 +350,5 @@ def test_the_candidate_takes_the_tags_ffmpeg_build_before_its_tools_and_build():
     build = at(lambda step: "build-windows.mjs" in step.get("run", ""))
     assert validate < download < tools < build
     assert STEPS[download]["with"]["name"] == "ffmpeg-windows-x64"
-    assert STEPS[build]["env"]["ODIN_FFMPEG_WINDOWS_BUILD"] == "${{ runner.temp }}/ffmpeg-windows-x64"
+    assert (STEPS[build]["env"]["ODIN_FFMPEG_WINDOWS_BUILD"]
+            == "${{ runner.temp }}/ffmpeg-windows-x64")

@@ -415,6 +415,24 @@ ODIN_4300_CASE_REASONS = {
     },
 }
 
+# Desktop 1.11.0 carries Odin 4.31.0-4.34.0 (PRs #796-#837): Odin 4.33.0 (PR #835) routes
+# analyze_audio through the executor, after the restored dispatch corpus's frozen routed set,
+# so that corpus's handler-table case retires under a separate authority, as 1.10.0's cases
+# did; the suite's other retirements keep their own (see _case_retirements).
+ODIN_4340_REVIEWER = "Claude, Odin Desktop 1.11.0 carry of Odin 4.31.0-4.34.0 (PR #835)"
+ODIN_4340_CASE_SOURCE_SHA256 = {
+    "tests/characterization/test_executor_dispatch_parity.py":
+        "652656e3e628455a90975498315f7fe4fcc329cac940e0e5ff34ac60bea43a29",
+}
+ODIN_4340_CASE_REASONS = {
+    "tests/characterization/test_executor_dispatch_parity.py": {
+        "TestDispatchTable.test_table_keys_match_executor_routed": (
+            "Odin 4.33.0 (PR #835) routes analyze_audio through the executor, after the frozen "
+            "routed set; this case's Desktop form, with analyze_audio, runs in "
+            "tests/test_desktop_odin_4340_executor_dispatch.py"),
+    },
+}
+
 REVIEWED_DIRECT_EXCLUSIONS = {
     "direct-shared-stores-providers-tools": (
         "(TestSessionsConfigTokenBudget and test_zero_budget) or "
@@ -496,6 +514,11 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         "test_runtime_notice_follows_the_managers_auto_resume_setting or "
         "test_runtime_notice_states_the_retention_the_sweep_enforces or "
         "test_runtime_notice_with_default_settings_is_unchanged))"
+        # Odin 4.32.0 (PR #823), Desktop 1.11.0: two agent vision cases superseded by the neutral
+        # failure text; their 4.34.0 versions run in tests/test_desktop_odin_4340_*.py.
+        " or (test_agent_native_vision and "
+        "(test_a_refusal_the_manager_cannot_act_on_fails_instead_of_resending or "
+        "test_a_request_that_cannot_fit_is_never_sent))"
     ),
     # Odin 4.27.0-4.27.4 (PRs #749-#754), Desktop 1.10.0: the superseded frozen computer
     # cases (their 4.30.0 versions run in tests/test_desktop_odin_4300_*.py), the three
@@ -570,6 +593,16 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         " or test_pooled_registration_error_reaps_client_and_releases_without_retry"
         " or test_pooled_exhausted_timeout_registers_legacy_master_and_releases"
         " or test_pooled_backoff_cancel_prevents_another_dispatch_and_releases))"
+        # Odin 4.32.0 (PR #823), Desktop 1.11.0: seven agent cases superseded by the neutral
+        # failure text and refusals that are never resent (one deleted by Odin); their 4.34.0
+        # versions run in tests/test_desktop_odin_4340_*.py.
+        " or (test_agent_context_overflow and "
+        "(test_second_overflow_uses_aggressive_target_then_existing_failure or "
+        "test_three_argument_callback_is_explicitly_unsupported)) or (test_agent_lifecycle "
+        "and (test_empty_message_exception_keeps_type_name or "
+        "test_recovery_terminal_error_sanitized or test_exception_fails_fast_no_second_call "
+        "or test_empty_string_exception_stores_readable_error or "
+        "test_timeout_stores_readable_error))"
     ),
 }
 
@@ -779,6 +812,22 @@ def _round3_case_retirements(root: Path, path: str, inherited_hash: str, value) 
 
 def _case_retirements(root: Path, path: str, inherited_hash: str, value) -> bool:
     """Exact review dispositions, canonical source case identities, no globs/params."""
+    if path in ODIN_4340_CASE_SOURCE_SHA256 and isinstance(value, list):
+        # The Odin 4.31.0-4.34.0 carry (Desktop 1.11.0) is a separate authority for its cases,
+        # as the earlier carries are below: each row is held to its own, none retired twice.
+        carried = [row for row in value
+                   if isinstance(row, dict) and row.get("reviewer") == ODIN_4340_REVIEWER]
+        earlier = [row for row in value if not any(row is mine for mine in carried)]
+        names = [row.get("case") for row in value if isinstance(row, dict)]
+        return (len(names) == len(value) == len(set(names))
+                and _carry_case_retirements(root, path, inherited_hash, carried,
+                                            ODIN_4340_REVIEWER, ODIN_4340_CASE_SOURCE_SHA256,
+                                            ODIN_4340_CASE_REASONS)
+                and _case_retirements_before_4340(root, path, inherited_hash, earlier))
+    return _case_retirements_before_4340(root, path, inherited_hash, value)
+
+
+def _case_retirements_before_4340(root: Path, path: str, inherited_hash: str, value) -> bool:
     if path in ODIN_4300_CASE_SOURCE_SHA256 and isinstance(value, list):
         # The Odin 4.27.0 carry (Desktop 1.10.0) is a separate authority for its cases, as
         # the Odin 4.22.0 carry is below: each row is held to its own, none retired twice.
@@ -950,11 +999,18 @@ def _odin_4220_case_retirements(root: Path, path: str, inherited_hash: str, valu
 
 def _odin_4300_case_retirements(root: Path, path: str, inherited_hash: str, value) -> bool:
     """The Odin 4.27.0 carry's exact dispositions against the immutable source."""
+    return _carry_case_retirements(root, path, inherited_hash, value, ODIN_4300_REVIEWER,
+                                   ODIN_4300_CASE_SOURCE_SHA256, ODIN_4300_CASE_REASONS)
+
+
+def _carry_case_retirements(root: Path, path: str, inherited_hash: str, value, reviewer: str,
+                            sources: dict, reasons: dict) -> bool:
+    """One carry's exact dispositions against the immutable source: its reviewer and reasons."""
     if not isinstance(value, list):
         return False
     if not value:
         return True
-    if inherited_hash != ODIN_4300_CASE_SOURCE_SHA256.get(path):
+    if inherited_hash != sources.get(path):
         return False
     source = _regular(root, path).read_bytes()
     if _digest(source) != inherited_hash:
@@ -972,9 +1028,9 @@ def _odin_4300_case_retirements(root: Path, path: str, inherited_hash: str, valu
                 "case", "reviewer", "reason", "source_path", "source_sha256"}):
             return False
         case = row["case"]
-        expected_reason = ODIN_4300_CASE_REASONS.get(path, {}).get(case)
+        expected_reason = reasons.get(path, {}).get(case)
         if (not isinstance(case, str) or case not in cases
-                or row["reviewer"] != ODIN_4300_REVIEWER
+                or row["reviewer"] != reviewer
                 or row["source_path"] != path or row["source_sha256"] != inherited_hash
                 or expected_reason is None or row["reason"] != expected_reason):
             return False
@@ -1075,9 +1131,9 @@ def _full_adapter(root: Path, selector: str, path: str, inherited_hash: str,
             "tests/test_tool_parity.py":
                 "e734b9f088569c37109de900f8bbecf48d6d76885d29c23def4fadd8bf4b3849",
             "tests/desktop_adapters/tool_parity.py":
-                "7c2001e5c8ed18592361c8e9237bbac14d1b655dbb97b687e8ee61823b364730",
+                "7e5200cc0690b19d367fdaef86cdde3ffe3e54bcdb266cbcc1617e2cd94d1bff",
             "tests/test_desktop_tool_parity_adaptation.py":
-                "6badcfd685df1540a152526f090b3dcaa1f64db5b120a56c8566e56c7aa240ca",
+                "50920b6aec6372a127e3b7413ade74d6da4c8317ad137c0da5ef06049fd19a80",
         }
         return (_digest(_regular(root, path).read_bytes()) == inherited_hash
                 and all(_digest(_regular(root, name).read_bytes()) == digest

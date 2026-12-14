@@ -1,6 +1,7 @@
 """Phase 1 pins: neutral imports, hard wiring gates, unchanged safety logic."""
 
 import ast
+import hashlib
 import subprocess
 import sys
 from pathlib import Path
@@ -143,6 +144,146 @@ ODIN_427_LOOP_EDITS = {
          "                    await computer.finish_turn(st, completed=False)\n"),
     ),
 }
+# Odin 4.31.0-4.34.0's own edits, carried in Desktop 1.11.0: audio in the loop's budget and
+# results (#835), the model-agnostic failure text and terminal refusals (#800, #803), the
+# suspension notice that follows the resume settings (#786) and the incomplete-response note.
+# Each method is the earlier expected method with exactly these replacements.
+ODIN_431_434_LOOP_EDITS = {
+    '_attempt_facts': (
+        ('            estimated = estimate_request_tokens(chars, images, density_milli=density)\n'
+         '            return RejectedAttemptFacts(\n',
+         '            estimated = estimate_request_tokens(chars, images, density_milli=density)\n'
+         '            estimated += audio_tokens(messages)\n'
+         '            return RejectedAttemptFacts(\n'),
+    ),
+    '_believed_within_effective_budget': (
+        ('            return estimated <= effective\n',
+         '            return estimated + audio_tokens(messages) <= effective\n'),
+    ),
+    '_call_loop_llm': (
+        ('            return await serving_identity.client.chat_with_tools(\n'
+         '                messages=st.messages,\n'
+         '                system=st.system_prompt,\n'
+         '                tools=st.tools or [],\n'
+         '                **pin_kwargs,\n'
+         '            )\n',
+         '            with audio_budget(_snapshot):\n'
+         '                return await serving_identity.client.chat_with_tools(\n'
+         '                    messages=st.messages,\n'
+         '                    system=st.system_prompt,\n'
+         '                    tools=st.tools or [],\n'
+         '                    **pin_kwargs,\n'
+         '                )\n'),
+        ('                attempt_chars, attempt_images = self._measure_payload(st.messages)\n'
+         '                attempt_facts = self._attempt_facts(\n',
+         '                attempt_chars, attempt_images = self._measure_payload(st.messages)\n'
+         '                has_audio = bool(audio_tokens(st.messages))\n'
+         '                attempt_facts = self._attempt_facts(\n'),
+        ('                try:\n'
+         '                    preflight_incompatible_effort(\n',
+         '                try:\n'
+         '                    if serving_identity.client is None:\n'
+         '                        # Removed between generations: a setup failure, decided\n'
+         '                        # before any breaker admits (or waits on) a request.\n'
+         '                        raise LLMNotConfiguredError("No LLM provider configured")\n'
+         '                    preflight_incompatible_effort(\n'),
+        ('                    self._record_density(\n'
+         '                        st, response, attempt_chars, attempt_images, serving_identity\n'
+         '                    )\n',
+         '                    if not has_audio:\n'
+         '                        self._record_density(\n'
+         '                            st, response, attempt_chars, attempt_images, servin'
+         'g_identity\n'
+         '                        )\n'),
+        ('                    f"LLM call failed: {err_msg}",\n',
+         '                    user_facing_llm_failure(e),\n'),
+        ('                    failure_class="provider",\n',
+         '                    # A refusal is terminal for the loop: resubmitting the same\n'
+         '                    # goal only collects more refusals (#800).\n'
+         '                    failure_class="refused" if is_content_refusal(e) else "provider",\n'),
+    ),
+    '_llm_error_done': (
+        ('        return (f"LLM API error: {err_msg}", False, True, st.tools_used_in_loop, False)',
+         '        # The user sees a neutral, model-agnostic sentence; the detail above\n'
+         "        # stays in the journal and the operator's trace.\n"
+         '        return (user_facing_llm_failure(api_err), False, True, st.tools_used_in'
+         '_loop, False)'),
+    ),
+    '_run_one_loop_tool': (
+        ('        _audit_meta = None\n'
+         '        if isinstance(raw, ToolResult):\n',
+         '        _audit_meta = None\n'
+         '        audio = raw.audio_blocks if isinstance(raw, ToolResult) else ()\n'
+         '        if isinstance(raw, ToolResult):\n'),
+        ('            "content": result,\n'
+         '        }',
+         '            "content": result,\n'
+         '            **({"audio_blocks": audio} if audio else {}),\n'
+         '        }'),
+    ),
+    '_suspend_turn': (
+        ('        model = cap_err.model or "The model"\n',
+         ''),
+        ('        text = (\n'
+         '            f"{model} is out of capacity — I retried for ~{minutes} minute(s) "\n'
+         '            f"without getting through. I\'ve preserved everything done so far "\n'
+         '            f"({n_tools} tool call(s)) and will pick this up automatically when "\n'
+         '            "capacity returns, as long as nothing else happens in this channel. "\n'
+         '            "You can also reply `resume` within 24h to continue manually."\n',
+         '        settings = self._resume_settings\n'
+         '        auto_resume, waiter_hours = (\n'
+         '            settings() if settings is not None else _DEFAULT_RESUME_SETTINGS\n'
+         '        )\n'
+         '        text = _suspension_notice(\n'
+         '            minutes, n_tools, auto_resume, self._resume_retention_hours(), '
+         'waiter_hours\n'),
+    ),
+    '_finalize_or_retry': (
+        ('            final = (llm_resp.text or "") + "\\n\\n[Provider marked this response'
+         ' incomplete.]"\n',
+         '            final = (llm_resp.text or "") + "\\n\\n" + INCOMPLETE_RESPONSE_NOTE\n'),
+    ),
+}
+# Methods those releases added (#786): sha256 of each method's source, as in Odin v4.34.0.
+ODIN_431_434_LOOP_ADDED = {
+    'attach_turn_resume':
+        '9e24c0ef023296dd4479060e1c9cbddc0ff30aab1f0e7b9d2f494a32466566e8',
+    '_resume_retention_hours':
+        '9aa46def61dd2e77c8f26d5d473761315cd58dd8e2ffce9ea33dffbd4f33db41',
+}
+# The same releases' resume edits: a tool-using resumed answer is stored whole (#821) and an
+# interrupted audio result keeps its receipt (#835).
+ODIN_431_434_RESUME_EDITS = {
+    '_append_session': (
+        ('            body = (text or "")[:_SESSION_RESPONSE_CAP]\n',
+         '            # Same rule as the intake path (#768): a reply from a tool-using\n'
+         '            # turn is stored whole; only a no-tool reply keeps the cap.\n'
+         '            body = (text or "") if tools_used else '
+         '(text or "")[:_SESSION_RESPONSE_CAP]\n'),
+    ),
+    '_repair_unmatched_tool_use': (
+        ('        open_uses: list[tuple[int, str]] = []\n',
+         '        open_uses: list[tuple[int, str, str]] = []\n'),
+        ('                    open_uses.append((message_index, block["id"]))\n',
+         '                    open_uses.append((message_index, block["id"], block.get("na'
+         'me", "")))\n'),
+        ('                    for position, (_index, cid) in enumerate(open_uses):\n',
+         '                    for position, (_index, cid, _name) in enumerate(open_uses):\n'),
+        ('        if any(index != len(messages) - 1 for index, _cid in open_uses):\n',
+         '        if any(index != len(messages) - 1 for index, _cid, _name in open_uses):\n'),
+        ('        for _index, cid in open_uses:\n',
+         '        for _index, cid, name in open_uses:\n'),
+        ('            if matched_op is not None and matched_op["state"] in (\n',
+         '            if name == "analyze_audio":\n'
+         '                content = (\n'
+         '                    "[Audio gap: no audio result survived the interruption. "\n'
+         '                    "Do not rerun the original read automatically; ask for reat'
+         'tachment if needed.]"\n'
+         '                )\n'
+         '            elif matched_op is not None and matched_op["state"] in (\n'),
+    ),
+}
+
 ODIN_427_RUN_WITH_GUARDS = (
     ("        async def observe_cancel():\n"
      "            await st._cancel.wait()\n"
@@ -163,6 +304,25 @@ ODIN_427_RUN_WITH_GUARDS = (
      " and not st._cancel.is_set())\n"
      "            if computer_stop_observer is not None:\n"),
 )
+
+def _later(name, text, edits=None):
+    """``text`` with Odin 4.31.0-4.34.0's edits to ``name``, when those releases edited it."""
+    for old, new in (ODIN_431_434_LOOP_EDITS if edits is None else edits).get(name, ()):
+        assert text.count(old) == 1, (name, old)
+        text = text.replace(old, new, 1)
+    return text
+
+
+ODIN_433_AUDIO_SCRUB = """
+if tool_name == "analyze_audio":
+    public_keys = {"start_s", "end_s", "sample_rate_hz", "extract_audio", "track"}
+    return {
+        key: (value if key in public_keys and type(value) in (int, float, bool)
+              else "[redacted]")
+        for key, value in tool_input.items()
+    }
+"""
+
 
 def test_all_unadapted_loop_phase_bodies_are_byte_identical():
     path = "src/discord/tool_loop.py"
@@ -187,14 +347,20 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
     for name, reason in ODIN_419_CLOSED_REPORTS.items():
         assert baseline[name].count(close) == 1, name
         reports = f'        self._channel_state.close_reports(st._ch_id, st._req_id, "{reason}")\n'
-        assert desktop[name] == baseline[name].replace(close, reports + close), name
+        assert desktop[name] == _later(name, baseline[name].replace(close, reports + close)), name
     for name, edits in (*ODIN_421_LOOP_EDITS.items(), *ODIN_422_LOOP_EDITS.items(),
                         *ODIN_427_LOOP_EDITS.items()):
         edited = baseline[name]
         for old, new in edits:
             assert edited.count(old) == 1, (name, old)
             edited = edited.replace(old, new)
-        assert desktop[name] == edited, name
+        assert desktop[name] == _later(name, edited), name
+    families = {*ODIN_419_CLOSED_REPORTS, *ODIN_421_LOOP_EDITS, *ODIN_422_LOOP_EDITS,
+                *ODIN_427_LOOP_EDITS}
+    for name in ODIN_431_434_LOOP_EDITS.keys() - families:
+        assert desktop[name] == _later(name, baseline[name]), name
+    for name, digest in ODIN_431_434_LOOP_ADDED.items():
+        assert hashlib.sha256(desktop[name].encode()).hexdigest() == digest, name
     adapted = {
         "run", "run_resumed", "_prepare_chat_turn", "_scoped_tools_for_request",
         "_call_llm", "run_autonomous", "_finalize_loop", "__init__",
@@ -206,8 +372,10 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
         "_audit_loop_tool_outcome", "_run_with_guards",
         "_run_chat_iterations", "_stopped", "_suspend_turn",
         *ODIN_421_LOOP_EDITS, *ODIN_422_LOOP_EDITS, *ODIN_427_LOOP_EDITS,
+        # Exactly Odin 4.31.0-4.34.0's edits, pinned above.
+        *ODIN_431_434_LOOP_EDITS,
     }
-    assert baseline.keys() == desktop.keys()
+    assert baseline.keys() | ODIN_431_434_LOOP_ADDED.keys() == desktop.keys()
     for name in baseline.keys() - adapted:
         assert desktop[name] == baseline[name], name
 
@@ -220,7 +388,7 @@ def test_resume_no_replay_revision_and_waiter_logic_is_byte_identical():
         "_repair_unmatched_tool_use", "_unresolved_ops", "_auto_resume_waiter",
         "_session_revision", "_release_calibration", "_append_session",
     ):
-        assert desktop[name] == baseline[name], name
+        assert desktop[name] == _later(name, baseline[name], ODIN_431_434_RESUME_EDITS), name
 
 
 def test_loop_policy_preserves_all_behavioral_asymmetries():
@@ -251,6 +419,9 @@ def test_storage_helper_extraction_is_structurally_identical():
         for node in ast.walk(old):
             if isinstance(node, ast.ImportFrom) and node.level == 2:
                 node.level = 1
+        if name == "_scrub_tool_input_for_storage":
+            # Odin 4.33.0 (PR #835), carried: analyze_audio keeps only its numeric options.
+            old.body.insert(1, ast.parse(ODIN_433_AUDIO_SCRUB).body[0])
         assert ast.dump(new) == ast.dump(old), name
 
 

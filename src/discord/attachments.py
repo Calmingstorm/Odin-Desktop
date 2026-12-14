@@ -25,12 +25,9 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
-from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from ..desktop.paths import ProfilePaths
-
-import discord
 
 from ..llm.secret_scrubber import scrub_output_secrets
 from ..odin_log import get_logger
@@ -53,7 +50,6 @@ _AUDIO_EXTENSIONS = frozenset({
     ".ogg", ".opus", ".wav", ".wave", ".wma",
 })
 _VIDEO_EXTENSIONS = frozenset({".avi", ".m4v", ".mkv", ".mov", ".mp4", ".webm"})
-_DISCORD_CDN = frozenset({"cdn.discordapp.com", "media.discordapp.net"})
 
 _TEXT_EXTENSIONS = frozenset({
     ".txt", ".md", ".yml", ".yaml", ".json", ".toml", ".ini",
@@ -234,24 +230,8 @@ def _sniff_audio(data: bytes) -> str:
 
 
 async def _read_chat_binary(att: Any) -> bytes:
-    if isinstance(att, discord.Attachment):
-        from ..tools.safe_fetch import safe_fetch
-
-        url = att.url
-        parsed = urlsplit(url)
-        if parsed.scheme != "https" or parsed.hostname not in _DISCORD_CDN or parsed.port not in (
-            None, 443,
-        ) or parsed.username is not None or parsed.password is not None:
-            raise ValueError("Could not read the attachment.")
-        # A larger Discord file is still an ordinary attachment. Bound that
-        # download by its declared size; it is never passed to the listener.
-        response = await safe_fetch(
-            url, follow_redirects=False, max_bytes=max(att.size, MAX_CHAT_AUDIO_BYTES),
-        )
-        if response.status != 200:
-            raise ValueError("Could not read the attachment.")
-        return response.body
-    # A staged WebUI upload already has a bounded, verified size from admission.
+    # Desktop has no Discord attachments (Odin's CDN branch): every stream is a staged upload,
+    # whose bounded size and digest were verified at admission.
     return await att.read()
 
 

@@ -28,13 +28,14 @@ def test_reviewed_bindings_preserve_every_signature_decorator_and_untouched_case
     assert original_cases == adapted_cases
 
 
-def test_only_eighteen_reviewed_hashes_are_re_pinned():
+def test_only_nineteen_reviewed_hashes_are_re_pinned():
     """Eleven Desktop rows, manage_list's delete action carried from Odin 4.14 (#641),
     apply_patch's and validate_action's macOS host text carried from Odin 4.15 (#655, #657),
     send_to_agent's report routing sentence carried from Odin 4.19 (spawn_agent's row is
     Desktop's and also carries 4.19's report sentence), search_audit's per-call results
-    and kill_agent's job cleanup carried from Odin 4.20.0 (PR #671), and wait_for_agents'
-    return_when 'any' and fuller previews carried from Odin 4.26.0 (PR #748)."""
+    and kill_agent's job cleanup carried from Odin 4.20.0 (PR #671), wait_for_agents'
+    return_when 'any' and fuller previews carried from Odin 4.26.0 (PR #748), and
+    analyze_audio, the built-in Odin 4.33.0 (PR #835) adds, with Odin's own bytes."""
     namespace = {}
     exec(compile(adapted_source(), SOURCE_PATH, "exec"), namespace)
     inherited = namespace["EXPECTED_TOOL_HASHES"]
@@ -44,7 +45,7 @@ def test_only_eighteen_reviewed_hashes_are_re_pinned():
         "post_file", "generate_file", "schedule_task", "update_schedule", "search_history",
         "delegate_task", "browser_screenshot", "spawn_agent", "generate_image",
         "get_tool_output", "read_conversation", "manage_list", "apply_patch", "validate_action",
-        "send_to_agent", "search_audit", "kill_agent", "wait_for_agents",
+        "send_to_agent", "search_audit", "kill_agent", "wait_for_agents", "analyze_audio",
     }
     assert {name for name in derived if derived[name] != inherited.get(name)} == set(repinned)
 

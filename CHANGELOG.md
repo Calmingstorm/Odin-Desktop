@@ -1,5 +1,62 @@
 # Changelog
 
+## [1.11.0]
+
+**Odin listens: voice notes, audio files and recordings, and a record button.** Linux, Windows and macOS
+(Odin 4.31.0 through 4.34.0).
+
+- **Audio input, on all three platforms.** With Codex as the provider, Odin hears the audio files you attach (WAV,
+  MP3, M4A and other MP4 audio, WebM, Ogg and Opus, FLAC and AIFF). An attached video is kept so he can listen to its
+  sound when asked. With the new `analyze_audio` tool he can listen again later, with an optional question and time
+  range, to a recording you attached, a file on a managed host or a public HTTPS link. `gpt-6.3-astra` hears audio
+  directly; another Codex model gets notes from a separate `gpt-6.3-astra` listening request and keeps its place.
+  Each audio attachment says how it was heard: heard, heard to a point (the rest can follow), kept to listen to
+  later, or not heard and why. With a provider that cannot listen, audio goes as an ordinary file, as before, and
+  `analyze_audio` is not offered.
+- **A record button.** The microphone button beside Attach records one voice note at a time, up to 19 minutes 40
+  seconds. The take goes to the tray of the conversation it started in, where you can play it back or remove it
+  before sending. A voice note is the message, as a voice message is on Discord: if it can't be heard and you typed
+  nothing, Odin says why instead of answering a message he never got. The microphone is on only while recording:
+  Done, Discard, switching conversations and closing the window all release it, and the app still refuses the
+  camera, the screen and every other permission. On macOS, the system asks once whether Odin may use the microphone.
+- **The audio worker is isolated on every platform.** FFmpeg reads untrusted media, so each run is fenced in:
+  - Linux, as in Odin: the system's FFmpeg 6.1 or newer under bubblewrap and prlimit. The deb recommends `ffmpeg`,
+    `bubblewrap` and `util-linux`; without them audio input stays off and Odin's log names the
+    missing piece.
+  - macOS: Desktop's own FFmpeg 7.1.6 build, under a deny-by-default sandbox profile (no network, no files but its
+    input and output, no other programs), with CPU-time, file-size and memory limits and its own deadline. macOS
+    cannot cap address space this small, so the worker's memory footprint is checked every 2 ms and again at its
+    peak: a run that passes 768 MiB is stopped and refused.
+  - Windows: the same FFmpeg build, each run in a new, less-privileged AppContainer of its own (deleted afterwards),
+    in a Job that caps committed memory at 768 MiB, CPU time and processes and ends the run if Odin exits, with
+    Win32k and other mitigations on. Windows has no per-file size limit, so the run's writes are watched every
+    millisecond and a run past its output limit is stopped and refused.
+  - The FFmpeg build is minimal (LGPL; audio decoders only; it reads and writes only through pipes, with no network)
+    and is built from the pinned, signature-checked FFmpeg 7.1.6 release. Its exact source, recipe and build records
+    are attached to this release.
+- **GPT-6.3 Astra leads every Codex model list** (Odin 4.31.0): the main chat, agent and background-work pickers,
+  and the candidates automatic agent selection uses when you haven't chosen any. A list of models you chose is not
+  changed, and new profiles keep their defaults.
+- **MCP tool limits go higher** (Odin 4.34.0): up to 256 tools from one server and 512 in total (Settings → MCP; the
+  defaults stay 40 and 40). A server may list up to 256 tools. Codex replies that repeat a large tool catalog are read
+  in full, up to 8 MiB per line.
+- **Fixes from Odin 4.31.0 to 4.33.0:**
+  - When a model request fails, Odin says so in the first person and names no model, provider or error; the detail
+    stays in the log. A request the model refuses is never resent, and an agent tells its parent a short reason.
+  - A reply the model cut short ends with "[This response was cut off before it finished.]".
+  - The history note for a turn kept through a model outage follows your resume settings, and an automatically
+    resumed answer that used tools is stored whole.
+  - Command and tool results keep their first line's indentation, and reading a running job's long unbroken output
+    no longer freezes Odin.
+  - A one-time schedule that fails with an exception carrying no message keeps its retry, and the scheduled
+    infrastructure digest uses macOS commands on macOS hosts.
+  - Audit search finds accented and non-Latin keywords; an MCP result's resource link keeps its address and name, and
+    a text with a broken emoji half no longer fails the call.
+  - A knowledge document re-saved with only a letter-case correction replaces the old one.
+  - Settings values such as `on` or `1:30` are saved so they read back as written, and a save that would not read
+    back the same is refused, so a save can't leave Odin unable to start.
+  - Fetching a URL also refuses multicast and reserved addresses.
+
 ## [1.10.0]
 
 **Computer use keeps its place between replies, and GPT-6.2 is here.** Linux, Windows and macOS (Odin 4.27.0

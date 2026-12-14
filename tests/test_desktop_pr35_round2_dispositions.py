@@ -17,7 +17,9 @@ def dispatch_dispositions():
 
 def test_round2_dispatch_exact_dispositions_admitted_without_source_change():
     rows = dispatch_dispositions()
-    assert len(rows) == 3
+    # Desktop 1.11.0 adds one row under the Odin 4.31.0-4.34.0 carry's own authority.
+    assert len(rows) == 4
+    assert sum(row["reviewer"] == checker.ODIN_4340_REVIEWER for row in rows) == 1
     assert sum(row["reviewer"] == checker.PR35_ROUND2_REVIEWER for row in rows) == 2
     assert checker._case_retirements(ROOT, DISPATCH,
                                      checker.PR35_CASE_SOURCE_SHA256[DISPATCH], rows)

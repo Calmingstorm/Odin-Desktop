@@ -111,6 +111,11 @@ def test_pure_helper_algorithms_match_exact_copy(file, names):
         old = '    codex_names = [\n'
         assert baseline.count(old) == 1
         baseline = baseline.replace(old, old + '        "gpt-6.2-astra", "gpt-6.2-sol",\n')
+        # Odin 4.31.0 (PR #797), carried: gpt-6.3-astra leads the Codex names.
+        old = '        "gpt-6.2-astra", "gpt-6.2-sol",\n'
+        assert baseline.count(old) == 1
+        baseline = baseline.replace(
+            old, '        "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol",\n')
 
     def algorithms(source):
         tree = ast.parse(source)

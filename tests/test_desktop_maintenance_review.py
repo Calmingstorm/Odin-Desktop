@@ -38,8 +38,9 @@ COMPUTER = ("computer_session", "computer_observe", "computer_act")
 # Desktop 1.3 carries Odin 4.19's report_to_parent no-retry entry: recovery.py is Odin v4.19.0's
 # file byte for byte (sha256 of `git show v4.19.0:src/tools/recovery.py`).
 CARRIED_UPSTREAM_SHA256 = {
+    # Odin v4.33.0's file (Desktop 1.11.0): its one new line rates analyze_audio low risk.
     "src/tools/risk_classifier.py":
-        "6d38578f2bde09a3715e2c9d78e420aeacb11e3ecd88ff2818d73eaef8830249",
+        "59edbb555cfdde8043c7f20e325fa98040e9b85d1526fe0da20c45c0e7eb2170",
     "src/tools/recovery.py":
         "593902d9d4d27530a39771eec6bac92ed0d3f79551c3bb86998d90bbface39e0",
 }

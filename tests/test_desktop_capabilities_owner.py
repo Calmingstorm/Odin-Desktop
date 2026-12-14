@@ -205,11 +205,22 @@ ODIN_V4_23_0_SHA256 = {
 ODIN_V4_20_0_TRY_TOOL_SHA256 = (
     "f76331f23d484cdf215a29bfe7bc898069ba8d3252f5535bf4da4bcfed38d528")
 
+# Desktop 1.11.0 carries Odin 4.32.0 (#801): a running job's partial last token is withheld in
+# linear time (process_manager.py is Odin v4.32.0's file byte for byte), and Odin 4.33.0 (PR #835):
+# analyze_audio is a low-risk built-in (risk_classifier.py is Odin v4.33.0's file byte for byte, its
+# one new line) and ToolExecutor._try_tool is Odin v4.33.0's (sha256 of the method's source lines).
+ODIN_V4_32_0_SHA256 = {
+    "process_manager.py": "cdcb67c737e9b6f66f4b4b16cbbc7c5d3069a8e1a93401b7e778bb3530e95ead",
+}
+ODIN_V4_33_0_GOVERNOR_SHA256 = "59edbb555cfdde8043c7f20e325fa98040e9b85d1526fe0da20c45c0e7eb2170"
+ODIN_V4_33_0_TRY_TOOL_SHA256 = (
+    "3c33f005e0a8979858fae876b2c3ab619e905d5ca5c539cd9a23bb36899bce93")
+
 
 def test_common_classifier_functions_remain_byte_identical():
     root = Path(__file__).resolve().parents[1]
     current = (root / "src/tools/risk_classifier.py").read_bytes()
-    assert hashlib.sha256(current).hexdigest() == ODIN_V4_14_0_GOVERNOR_SHA256
+    assert hashlib.sha256(current).hexdigest() == ODIN_V4_33_0_GOVERNOR_SHA256
 
 
 def test_the_remote_coordinator_is_odin_v4_21_0_byte_for_byte():
@@ -239,9 +250,9 @@ def test_common_safety_primitives_byte_identical():
             current = (root / "src/tools" / name).read_bytes()
             assert hashlib.sha256(current).hexdigest() == ODIN_V4_21_0_SHA256[name]
             continue
-        if name in ODIN_V4_20_0_SHA256:
+        if name in ODIN_V4_32_0_SHA256:
             current = (root / "src/tools" / name).read_bytes()
-            assert hashlib.sha256(current).hexdigest() == ODIN_V4_20_0_SHA256[name]
+            assert hashlib.sha256(current).hexdigest() == ODIN_V4_32_0_SHA256[name]
             continue
         if name == "ssh_pool.py":
             # PR #14 requires no-follow, foreign-owner guards without a D17
@@ -275,7 +286,7 @@ def test_attempt_settlement_and_no_replay_logic_byte_identical():
         node = next(node for node in cls.body
                     if isinstance(node, ast.AsyncFunctionDef) and node.name == "_try_tool")
         return "".join(lines[node.lineno-1:node.end_lineno])
-    assert hashlib.sha256(attempt(current).encode()).hexdigest() == ODIN_V4_20_0_TRY_TOOL_SHA256
+    assert hashlib.sha256(attempt(current).encode()).hexdigest() == ODIN_V4_33_0_TRY_TOOL_SHA256
 
 
 def test_lists_do_not_import_legacy_user_data(tmp_path):
