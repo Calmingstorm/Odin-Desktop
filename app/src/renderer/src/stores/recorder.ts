@@ -29,15 +29,37 @@ interface Take {
   timer: ReturnType<typeof setInterval> | undefined
   /** The take has ended: nothing it reports later is kept or acted on. */
   over: boolean
-  /** It holds a place in its conversation's tray. */
-  placed: boolean
+  /** Its place in its conversation's tray. */
+  place: Place
   /** Ends the wait for the encoder's stop event, while one runs. */
   stopped: () => void
+}
+
+/** A start's hold on its tray place, given back once: released, or handed to the note that takes it. */
+interface Place {
+  release(): void
+  handOff(): void
+}
+
+function hold(conversationId: string): Place {
+  let held = true
+  return {
+    release: () => {
+      if (!held) return
+      held = false
+      releasePlace(conversationId)
+    },
+    handOff: () => {
+      held = false
+    }
+  }
 }
 
 let take: Take | null = null
 // Each start's own number: a start cancelled while it waits for the microphone drops what it is given.
 let attempt = 0
+// The start still waiting for the microphone: stopping it gives its place back at once.
+let pending: { attempt: number; place: Place } | null = null
 let listening = false
 
 function listen(): void {
@@ -62,17 +84,11 @@ function retire(t: Take): Blob {
   return recorded
 }
 
-function unplace(t: Take): void {
-  if (!t.placed) return
-  t.placed = false
-  releasePlace(t.conversationId)
-}
-
 /** A take that failed: nothing of it is kept, and the reason is shown. */
 function fail(t: Take, message: string): void {
   if (t.over) return
   retire(t)
-  unplace(t)
+  t.place.release()
   Object.assign(recorder, { phase: 'idle', conversationId: null, elapsed: 0, error: message })
 }
 
@@ -96,14 +112,23 @@ export async function startRecording(conversationId: string): Promise<void> {
     if (mine === attempt) Object.assign(recorder, { phase: 'idle', conversationId: null, error: refused })
     return
   }
-  // From here the place is held: every way out before the take exists gives it back.
+  // From here the place is held: every way out before the take exists gives it back, once.
+  const place = hold(conversationId)
+  if (mine !== attempt) return place.release()
+  pending = { attempt: mine, place }
   const giveUp = (error?: string): void => {
-    releasePlace(conversationId)
-    if (error === undefined) return
+    place.release()
+    if (pending?.attempt === mine) pending = null
+    if (error === undefined || mine !== attempt) return
     Object.assign(recorder, { phase: 'idle', conversationId: null, error })
   }
-  if (mine !== attempt) return giveUp()
-  const armed = await odin.armMicrophone()
+  let armed: Awaited<ReturnType<typeof odin.armMicrophone>>
+  try {
+    armed = await odin.armMicrophone()
+  } catch {
+    // The bridge itself failed, not a refusal: the start ends as any failure does.
+    return giveUp("Odin couldn't start recording.")
+  }
   if (mine !== attempt) return giveUp()
   if (!armed.ok || !armed.result.granted) {
     return giveUp(armed.ok ? 'Microphone access is off for Odin. Turn it on in your system settings to record.' : armed.error.message)
@@ -115,15 +140,17 @@ export async function startRecording(conversationId: string): Promise<void> {
       video: false
     })
   } catch (error) {
-    return giveUp(mine === attempt ? microphoneError(error) : undefined)
+    return giveUp(microphoneError(error))
   }
   if (mine !== attempt) {
+    // Granted after the start was cancelled: released unused.
     for (const track of captured.getTracks()) track.stop()
     return giveUp()
   }
+  pending = null
   const t: Take = {
     conversationId, stream: captured, media: null, chunks: [], startedAt: 0, timer: undefined, over: false,
-    placed: true, stopped: () => {}
+    place, stopped: () => {}
   }
   take = t
   let created: MediaRecorder
@@ -171,6 +198,9 @@ export async function startRecording(conversationId: string): Promise<void> {
 export async function stopRecording(keep: boolean): Promise<void> {
   if (recorder.phase === 'starting') {
     attempt += 1
+    // Its place goes back now; whatever the microphone grants it later is released unused.
+    pending?.place.release()
+    pending = null
     Object.assign(recorder, { phase: 'idle', conversationId: null, elapsed: 0 })
     return
   }
@@ -200,16 +230,21 @@ export async function stopRecording(keep: boolean): Promise<void> {
   if (t.over) return
   const recorded = retire(t)
   if (!keep || !recorded.size) {
-    unplace(t)
+    t.place.release()
     Object.assign(recorder, { phase: 'idle', conversationId: null, elapsed: 0 })
     return
   }
-  t.placed = false // the place goes with the note: addVoiceNote gives it back once the note is in the tray
+  t.place.handOff() // the place goes with the note: addVoiceNote gives it back once the note is in the tray
   try {
     await addVoiceNote(t.conversationId, recorded, Math.max(1, Math.round(seconds)))
   } finally {
     Object.assign(recorder, { phase: 'idle', conversationId: null, elapsed: 0 })
   }
+}
+
+/** Its conversation was deleted: a recording or a start for it ends, and nothing of it is kept. */
+export function forgetRecording(conversationId: string): void {
+  if (recorder.conversationId === conversationId) void stopRecording(false)
 }
 
 /** m:ss for the timer and the voice note's label. */

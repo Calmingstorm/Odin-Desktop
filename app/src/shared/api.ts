@@ -187,7 +187,8 @@ export interface AttachmentRef {
 export interface AudioReceipt {
   index: number
   filename: string
-  status: 'sent' | 'deferred' | 'unavailable'
+  /** `unknown`: the send's delivery could not be confirmed (it is never sent twice). */
+  status: 'sent' | 'deferred' | 'unknown' | 'unavailable'
   reason?: string
   duration_s?: number
   start_s?: number

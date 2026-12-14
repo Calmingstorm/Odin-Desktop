@@ -53,6 +53,7 @@ const bytes = (...values: number[]): { data: Blob } => ({ data: new Blob([new Ui
 
 let granted = true
 let armFails = false
+let armRejects = false
 let mediaError: { name: string } | null = null
 let heldMedia: Array<() => void> = []
 let holdMedia = false
@@ -65,9 +66,12 @@ let holdStaging: Promise<void> | null = null
 
 function bridge() {
   return {
-    armMicrophone: async () => armFails
-      ? { ok: false, error: { code: 'internal', message: 'The core is gone.' } }
-      : { ok: true, result: { granted } },
+    armMicrophone: async () => {
+      if (armRejects) throw new Error('the bridge itself failed')
+      return armFails
+        ? { ok: false, error: { code: 'internal', message: 'The core is gone.' } }
+        : { ok: true, result: { granted } }
+    },
     onRecordingStop: (listener: () => void) => (stopListeners.push(listener), () => undefined),
     attachBytes: async (p: { name: string; mime: string; data: Uint8Array }) => {
       if (holdStaging) await holdStaging
@@ -103,6 +107,7 @@ beforeEach(async () => {
   holdStaging = null
   granted = true
   armFails = false
+  armRejects = false
   mediaError = null
   heldMedia = []
   holdMedia = false
@@ -334,6 +339,60 @@ describe('the record button', () => {
     refuseStart = false
     await recorder.startRecording('c1')
     expect(recorder.recorder.phase).toBe('recording')
+  })
+
+  it('a start cancelled while the microphone is asked gives its place back at once; a late grant is released', async () => {
+    perTurn = 1
+    holdMedia = true
+    const starting = recorder.startRecording('c1')
+    await until(() => heldMedia.length === 1)
+    await recorder.stopRecording(true)
+    // The message has room again before the microphone answers.
+    expect(await composer.holdPlace('c1')).toBeNull()
+    composer.releasePlace('c1')
+    heldMedia[0]!()
+    await starting
+    expect(streams[0]!.tracks[0]!.stopped).toBe(true)
+    expect(await composer.holdPlace('c1')).toBeNull()
+  })
+
+  it('a bridge that fails while arming ends the start, with its place given back', async () => {
+    perTurn = 1
+    armRejects = true
+    await expect(recorder.startRecording('c1')).resolves.toBeUndefined()
+    expect(recorder.recorder).toMatchObject({ phase: 'idle', error: "Odin couldn't start recording." })
+    expect(await composer.holdPlace('c1')).toBeNull()
+  })
+
+  it('deleting a conversation ends its recording and drops its unsent notes and their previews', async () => {
+    const store = await import('../../src/renderer/src/store')
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    const deleted = (id: string) => store.applyEvent({ type: 'conversation.deleted', seq: 10, at: '', cursor: '10',
+      entity: { kind: 'conversation', id }, payload: { conversation_id: id } })
+    // A note in the tray: removed with its preview.
+    await recorder.startRecording('c1')
+    await recorder.stopRecording(true)
+    const preview = composer.attachmentsFor('c1')[0]!.previewUrl
+    deleted('c1')
+    expect(composer.attachmentsFor('c1')).toEqual([])
+    expect(revoke).toHaveBeenCalledWith(preview)
+    // A recording for it: ended, nothing kept, the microphone released.
+    await recorder.startRecording('c2')
+    deleted('c2')
+    await until(() => recorder.recorder.phase === 'idle')
+    expect(streams[1]!.tracks[0]!.stopped).toBe(true)
+    expect(composer.attachmentsFor('c2')).toEqual([])
+    // A note still being staged when it is deleted: dropped when it arrives, never shown.
+    let release = (): void => undefined
+    holdStaging = new Promise<void>((resolve) => { release = resolve })
+    await recorder.startRecording('c3')
+    const saving = recorder.stopRecording(true)
+    await until(() => recorder.recorder.phase === 'saving')
+    deleted('c3')
+    release()
+    await saving
+    expect(composer.attachmentsFor('c3')).toEqual([])
+    expect(revoke).toHaveBeenCalledTimes(2)
   })
 
   it('writes durations as m:ss', () => {

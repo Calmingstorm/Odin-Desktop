@@ -179,8 +179,30 @@ async function addBatch(conversationId: string, batch: Result<StagedBatch>, file
   }
 }
 
+/** Conversations deleted for good: nothing is staged into them again. */
+const gone = new Set<string>()
+
+/**
+ * A conversation was deleted for good: its tray goes, with the window's copies of its files (each preview is revoked)
+ * and what the main process still holds for them, and nothing staged for it later lands there. Switching, hiding and a
+ * list that omits it for a while are not deletions.
+ */
+export function forgetConversation(conversationId: string): void {
+  gone.add(conversationId)
+  for (const item of composer.attachments[conversationId] ?? []) removeAttachment(conversationId, item.id)
+  delete composer.attachments[conversationId]
+  delete composer.drafts[conversationId]
+  reserved.delete(conversationId)
+}
+
 function start(conversationId: string, staged: StagedAttachment, previewUrl?: string,
   voice?: { seconds: number }): void {
+  if (gone.has(conversationId)) {
+    // Staged after its conversation was deleted: dropped, not shown.
+    void odin.cancelAttachment(staged.id)
+    if (previewUrl) URL.revokeObjectURL(previewUrl)
+    return
+  }
   // Push through the reactive object, so the composer sees the new attachment.
   if (!composer.attachments[conversationId]) composer.attachments[conversationId] = []
   composer.attachments[conversationId]!.push({

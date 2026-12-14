@@ -30,7 +30,7 @@ function minutes(seconds: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
-/** What became of an audio attachment: heard (all or up to a point), kept for later, or not heard and why. */
+/** What became of an audio attachment: heard (all or up to a point), kept for later, delivery unknown, or not heard and why. */
 function hearing(index: number): string {
   const receipt = props.audio?.find((r) => r.index === index)
   if (!receipt) return ''
@@ -38,6 +38,7 @@ function hearing(index: number): string {
     return receipt.deferred_start_s !== undefined ? `heard to ${minutes(receipt.deferred_start_s)}, the rest can follow` : 'heard'
   }
   if (receipt.status === 'deferred') return 'kept to listen to later'
+  if (receipt.status === 'unknown') return 'delivery unknown'
   return receipt.reason ? `not heard: ${receipt.reason}` : 'not heard'
 }
 

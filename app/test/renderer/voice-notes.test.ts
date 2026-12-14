@@ -55,6 +55,11 @@ describe('a sent message shows how its audio was heard', () => {
     mounted = mount(Message, { message: sent(), conversationId: 'chat', audio: [{ index: 1, filename: 'song.mp3', status: 'unavailable' }] })
     await flush()
     expect(mounted.root.findAll((n) => n.tag === 'li')[1]!.textContent()).toContain('song.mp3 · 4 KB · not heard')
+    // A send whose outcome was lost is neither heard nor "not heard".
+    mounted.unmount()
+    mounted = mount(Message, { message: sent(), conversationId: 'chat', audio: [{ index: 1, filename: 'song.mp3', status: 'unknown' }] })
+    await flush()
+    expect(mounted.root.findAll((n) => n.tag === 'li')[1]!.textContent()).toContain('song.mp3 · 4 KB · delivery unknown')
   })
 })
 

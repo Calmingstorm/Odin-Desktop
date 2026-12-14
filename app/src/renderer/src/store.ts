@@ -19,6 +19,8 @@ import { odin } from './bridge'
 import { images } from './artifacts'
 import { isUnavailable, resultMessage } from './capability'
 import { NAV } from './settings-form'
+import { forgetConversation } from './stores/composer'
+import { forgetRecording } from './stores/recorder'
 import type {
   Appearance,
   AppState,
@@ -828,7 +830,12 @@ export async function startThread(parentId: string, fromMessageId?: string): Pro
  * missing from a list is not, since a newer fact can bring it back.
  */
 function removeConversation(id: string, final = true): void {
-  if (final) deleted.add(id)
+  if (final) {
+    deleted.add(id)
+    // Its unsent attachments and any recording for it go too (the core already deleted their uploads).
+    forgetConversation(id)
+    forgetRecording(id)
+  }
   state.conversations = state.conversations.filter((c) => c.id !== id)
   // Nothing found in it can be shown or opened any more.
   state.search.hits = state.search.hits.filter((h) => h.conversation_id !== id)
