@@ -17,6 +17,7 @@ import {
   box,
   composer,
   edit,
+  isSending,
   pickFiles,
   removeAttachment,
   runBoxCommand,
@@ -81,6 +82,8 @@ const canSend = computed(
     ready.value &&
     box.owner === state.activeId &&
     !busy.value &&
+    // A send of this conversation's box is still out (perhaps from before the chat was left and reopened).
+    !isSending(state.activeId) &&
     // A voice note being recorded isn't in the tray yet: Done adds it, then it can be sent.
     recorder.phase === 'idle' &&
     !uploading.value &&

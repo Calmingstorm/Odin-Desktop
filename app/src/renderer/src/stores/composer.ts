@@ -75,6 +75,8 @@ const gone = new Set<string>()
 export const composer = reactive({
   attachments: {} as Record<string, ComposerAttachment[] | undefined>,
   drafts: {} as Record<string, string | undefined>,
+  /** Conversations with a send from the box still out, whichever Composer started it. */
+  sending: {} as Record<string, true | undefined>,
   /** Why the last files couldn't be attached, until the next attempt. */
   errors: [] as string[]
 })
@@ -340,10 +342,12 @@ export function edit(text: string): void {
 }
 
 /** After a send or a command, clears the draft it came from, only if nothing touched it since; the box follows. */
-export function clearSubmitted(conversationId: string, revision: number): void {
-  if (draftRevision(conversationId) !== revision) return
+/** Clears the draft if it is still at `revision`; says whether it did. */
+export function clearSubmitted(conversationId: string, revision: number): boolean {
+  if (draftRevision(conversationId) !== revision) return false
   saveDraft(conversationId, '')
   if (box.owner === conversationId) box.text = ''
+  return true
 }
 
 /** Runs a slash command typed in the box. Once it has run, only the draft it came from is cleared, if untouched. */
@@ -362,12 +366,31 @@ export async function runBoxCommand<T>(run: () => Promise<T>): Promise<T> {
  * Sends the box's text and attachments to the conversation it belongs to, which must be the open one. Afterwards
  * only what was sent goes: the draft if it is still the text that was sent, and the attachments sent with it.
  */
-/** The box's send in flight, so a reply that never comes back can be tied to what it sent. */
-let sending: { submissionId: string | null } | null = null
+/** A send from the box, from the moment it starts until its call returns. */
+export interface SendAttempt {
+  /** The submission it sent, bound by the store before dispatch. */
+  submissionId: string | null
+  /** Its reply didn't come back and its message wasn't committed meanwhile: the core may have admitted it. */
+  unanswered: boolean
+  claimed: boolean
+}
 
-/** The store's word that the box's send went out but its answer hasn't come back (a lost reply). */
-export function sendUnanswered(submissionId: string): void {
-  if (sending) sending.submissionId = submissionId
+/** The send out in each conversation: one at a time, shared by every Composer, so leaving and coming back can't start a second. */
+const attempts = new Map<string, SendAttempt>()
+
+export function isSending(conversationId: string | null): boolean {
+  return Boolean(conversationId && composer.sending[conversationId])
+}
+
+/**
+ * The store's send in `conversationId` takes the box's attempt there, if it is the box's own (the first to ask, in
+ * the same turn sendBox starts it), to bind it to the submission before dispatch.
+ */
+export function claimSendAttempt(conversationId: string): SendAttempt | null {
+  const attempt = attempts.get(conversationId)
+  if (!attempt || attempt.claimed) return null
+  attempt.claimed = true
+  return attempt
 }
 
 export async function sendBox(
@@ -376,56 +399,61 @@ export async function sendBox(
 ): Promise<boolean> {
   const conversationId = box.owner
   if (!conversationId || conversationId !== openConversation) return false
+  if (attempts.has(conversationId)) return false
   const refs = readyAttachments(conversationId)
   if (refs === null) return false
   const revision = draftRevision(conversationId)
   const text = box.text.trim()
   const sentIds = attachmentsFor(conversationId).filter((a) => !a.held).map((a) => a.id)
-  const attempt: { submissionId: string | null } = { submissionId: null }
-  sending = attempt
+  const attempt: SendAttempt = { submissionId: null, unanswered: false, claimed: false }
+  attempts.set(conversationId, attempt)
+  composer.sending[conversationId] = true
   let accepted: boolean
   try {
     accepted = await deliver(text, refs)
   } finally {
-    if (sending === attempt) sending = null
+    attempts.delete(conversationId)
+    delete composer.sending[conversationId]
   }
   if (!accepted) return false
-  clearSubmitted(conversationId, revision)
-  const unanswered = attempt.submissionId
-  if (unanswered !== null && sentIds.length) {
+  if (gone.has(conversationId)) return true
+  // Only a send that cleared the box may put its caption back; words typed or deleted meanwhile are the owner's.
+  const cleared = clearSubmitted(conversationId, revision)
+  if (attempt.unanswered && attempt.submissionId !== null && sentIds.length) {
     // Its answer hasn't come back (a lost reply): the attachments stay, held for that submission, until the core's
-    // answer settles them. They go once it is accepted, and come back with the caption if it is refused.
-    hold(conversationId, unanswered, sentIds, text)
+    // answer settles them. They go once it is accepted, and come back if it is refused.
+    hold(conversationId, attempt.submissionId, sentIds, text, cleared ? draftRevision(conversationId) : null)
   } else {
     removeSent(conversationId, sentIds)
   }
   return true
 }
 
-/** Submissions sent without a known answer, and what they hold. */
-const held = new Map<string, { conversationId: string; ids: string[]; text: string; revision: number }>()
+/** Submissions sent without a known answer, and what they hold. `restore`: the cleared draft's revision, if the send cleared it. */
+const held = new Map<string, { conversationId: string; ids: string[]; text: string; restore: number | null }>()
 
-function hold(conversationId: string, submissionId: string, ids: string[], text: string): void {
+function hold(conversationId: string, submissionId: string, ids: string[], text: string, restore: number | null): void {
   for (const item of attachmentsFor(conversationId)) if (ids.includes(item.id)) item.held = submissionId
-  held.set(submissionId, { conversationId, ids, text, revision: draftRevision(conversationId) })
+  held.set(submissionId, { conversationId, ids, text, restore })
 }
 
 /**
  * A held submission's answer arrived. Accepted, its attachments go, as after any send. Refused, they come back to the
- * tray, and so does its caption, unless the box was written in since; nothing returns to a deleted conversation.
+ * tray, and so does its caption if the send cleared it and the draft is still that cleared one; nothing returns to a
+ * deleted conversation.
  */
 export function settleHeld(submissionId: string, accepted: boolean): void {
   const record = held.get(submissionId)
   if (!record) return
   held.delete(submissionId)
-  const { conversationId, ids, text, revision } = record
+  const { conversationId, ids, text, restore } = record
   if (gone.has(conversationId)) return
   if (accepted) {
     removeSent(conversationId, ids.filter((id) => attachmentsFor(conversationId).some((a) => a.id === id && a.held === submissionId)))
     return
   }
   for (const item of attachmentsFor(conversationId)) if (item.held === submissionId) delete item.held
-  if (text && draftRevision(conversationId) === revision) {
+  if (text && restore !== null && draftRevision(conversationId) === restore) {
     saveDraft(conversationId, text)
     if (box.owner === conversationId && !box.text) box.text = text
   }

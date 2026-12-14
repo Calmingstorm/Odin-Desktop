@@ -216,3 +216,119 @@ describe('a send whose answer is lost', () => {
     expect(drafts.has('c1')).toBe(false)
   })
 })
+
+function later<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => { resolve = r })
+  return { promise, resolve }
+}
+
+function viewOf(id: string): void {
+  store.state.views[id] = { status: 'ready', hasData: true, epoch: store.state.recoveryEpoch, loadEpoch: store.state.recoveryEpoch,
+    watermark: 0, loadToken: 0, running: null, queued: [], unresolved: [], tools: {}, controls: {}, messages: [], hasMore: false,
+    recent: [{ request_id: 'r0', generation: 1, outcome: 'completed', unknown_effects: 0, at: '' }] } as never
+}
+
+const committed = (id: string, seq: number, conversation = 'c1') => store.applyEvent({ type: 'message.committed', seq, at: '',
+  cursor: String(seq), entity: { kind: 'message', id: `m${seq}` }, payload: { conversation_id: conversation,
+    message: { id: `m${seq}`, role: 'user', text: '', request_id: `r${seq}`, client_submission_id: id } } })
+
+describe('a send still out', () => {
+  it('is the only one in its chat until it returns, whichever Composer asks (leaving and coming back)', async () => {
+    openWith([['r0', 1, 'completed']])
+    await stageNote()
+    composer.edit('a caption')
+    const first = later<unknown>()
+    answers.push(first.promise)
+    const out = send()
+    expect(composer.isSending('c1')).toBe(true)
+    // A Composer mounted again offers no second send of the same note while the first is out.
+    expect(await send()).toBe(false)
+    expect(submits).toHaveLength(1)
+    first.resolve({ ok: true, result: { disposition: 'accepted', request_id: 'r1', message_id: 'm1', generation: 1 } })
+    expect(await out).toBe(true)
+    expect(composer.isSending('c1')).toBe(false)
+    expect(composer.attachmentsFor('c1')).toEqual([])
+  })
+
+  for (const order of ['first chat answered first', 'second chat answered first']) {
+    it(`keeps each chat's unanswered send to itself (${order})`, async () => {
+      openWith([['r0', 1, 'completed']])
+      await stageNote()
+      composer.edit('continue')
+      const a = later<unknown>()
+      const b = later<unknown>()
+      answers.push(a.promise, b.promise)
+      const outA = send()
+      const idA = submits[0]!.client_submission_id
+      viewOf('c2')
+      store.state.activeId = 'c2'
+      await composer.showDraft('c2', () => true)
+      composer.edit('hello')
+      const outB = composer.sendBox('c2', (body, refs) => store.send(body, 'queue', refs))
+      expect(submits).toHaveLength(2)
+      const accepted = { ok: true, result: { disposition: 'accepted', request_id: 'r2', message_id: 'm2', generation: 1 } }
+      if (order === 'first chat answered first') {
+        a.resolve(lost); expect(await outA).toBe(true)
+        b.resolve(accepted); expect(await outB).toBe(true)
+      } else {
+        b.resolve(accepted); expect(await outB).toBe(true)
+        a.resolve(lost); expect(await outA).toBe(true)
+      }
+      // A's note is held for A's own submission, and comes back when the core refuses it.
+      expect(composer.attachmentsFor('c1')[0]?.held).toBe(idA)
+      refused(idA)
+      expect(composer.attachmentsFor('c1')[0]?.held).toBeUndefined()
+      expect(composer.readyAttachments('c1')).toHaveLength(1)
+      expect(composer.attachmentsFor('c2')).toEqual([])
+    })
+  }
+
+  for (const change of ['newer unsent draft', '']) {
+    it(`keeps what was ${change ? 'typed' : 'deleted'} while it was out when it is refused later`, async () => {
+      openWith([['r0', 1, 'completed']])
+      await stageNote()
+      composer.edit('continue')
+      const reply = later<unknown>()
+      answers.push(reply.promise)
+      const out = send()
+      const id = submits[0]!.client_submission_id
+      composer.edit(change)
+      reply.resolve(lost)
+      expect(await out).toBe(true)
+      refused(id)
+      expect(composer.attachmentsFor('c1')[0]?.held).toBeUndefined()
+      expect(composer.box.text).toBe(change)
+      await vi.advanceTimersByTimeAsync(400)
+      expect(drafts.get('c1') ?? '').toBe(change)
+      // Leaving and coming back reads the same.
+      await composer.showDraft('c1', () => true)
+      expect(composer.box.text).toBe(change)
+    })
+  }
+
+  it('is settled by its message committed before the reply was lost', async () => {
+    openWith([['r0', 1, 'completed']])
+    await stageNote()
+    composer.edit('a caption')
+    const reply = later<unknown>()
+    answers.push(reply.promise)
+    const out = send()
+    committed(submits[0]!.client_submission_id, 7)
+    reply.resolve(lost)
+    expect(await out).toBe(true)
+    expect(composer.attachmentsFor('c1')).toEqual([])
+  })
+
+  it('lets go of a held note on an acceptance that comes after its bubble is gone', async () => {
+    openWith([['r0', 1, 'completed']])
+    await stageNote()
+    composer.edit('a caption')
+    answers.push(lost)
+    expect(await send()).toBe(true)
+    const id = submits[0]!.client_submission_id
+    store.state.pending.splice(0)
+    store.applyReceipt({ id, settled: { ok: true, result: { disposition: 'accepted', request_id: 'r1', message_id: 'm1' } } })
+    expect(composer.attachmentsFor('c1')).toEqual([])
+  })
+})

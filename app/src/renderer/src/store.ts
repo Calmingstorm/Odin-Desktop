@@ -19,7 +19,7 @@ import { odin } from './bridge'
 import { images } from './artifacts'
 import { isUnavailable, resultMessage } from './capability'
 import { NAV } from './settings-form'
-import { forgetConversation, sendUnanswered, settleHeld } from './stores/composer'
+import { claimSendAttempt, forgetConversation, settleHeld } from './stores/composer'
 import { forgetRecording } from './stores/recorder'
 import type {
   Appearance,
@@ -1073,6 +1073,9 @@ export async function send(
     status: 'sending'
   })
   const pending = state.pending[state.pending.length - 1]!
+  // The box's send, if this is it: bound to this submission before it goes out.
+  const attempt = claimSendAttempt(conversationId)
+  if (attempt) attempt.submissionId = pending.client_submission_id
   const result = await odin.submit({
     client_submission_id: pending.client_submission_id,
     conversation_id: conversationId,
@@ -1087,8 +1090,9 @@ export async function send(
   if (isUnknownOutcome(result.error)) {
     // The core may have admitted it. Keep it visible; the same ID is reconciled when the receipt arrives.
     pending.status = 'awaiting-receipt'
-    // The box keeps what it sent until the receipt or the committed message says how it went.
-    sendUnanswered(pending.client_submission_id)
+    // The box keeps what it sent until the receipt or the committed message says how it went. A message committed
+    // meanwhile already said: it was admitted.
+    if (attempt && state.pending.some((p) => p.client_submission_id === pending.client_submission_id)) attempt.unanswered = true
     return true
   }
   removePending(pending.client_submission_id)
@@ -1294,6 +1298,11 @@ export function applyReceipt(receipt: LateReceipt): void {
     command.settle(receipt.settled, true)
     return
   }
+  // What an unanswered send held settles on the core's answer, whether or not its bubble is still shown (its
+  // committed message can remove the bubble first).
+  if (receipt.settled.ok || !isUnknownOutcome(receipt.settled.error)) {
+    settleHeld(receipt.id, receipt.settled.ok && (receipt.settled.result as { disposition?: string }).disposition === 'accepted')
+  }
   const pending = state.pending.find((p) => p.client_submission_id === receipt.id)
   if (pending) {
     const settled = receipt.settled
@@ -1301,7 +1310,6 @@ export function applyReceipt(receipt: LateReceipt): void {
       // A typed resume is admitted under the ORIGINAL request/message IDs. No new user message will arrive
       // with this submission ID. Admission itself settles the optimistic bubble, just as a direct answer does.
       removePending(receipt.id)
-      settleHeld(receipt.id, true)
       return
     }
     if (!settled.ok && isUnknownOutcome(settled.error)) {
@@ -1309,8 +1317,6 @@ export function applyReceipt(receipt: LateReceipt): void {
       return
     }
     removePending(receipt.id)
-    // Not admitted: what it held comes back to the tray.
-    settleHeld(receipt.id, false)
     note(settled.ok ? `Not sent: ${(settled.result as { disposition?: string }).disposition}` : `Not sent: ${settled.error.message}`)
     return
   }
