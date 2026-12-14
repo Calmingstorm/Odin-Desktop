@@ -3916,12 +3916,12 @@
           "source_sha256": "4a3dceb4c44fdf7590b463b3a3a39e443ffc899fa7008d9db9a2b4332626fe0c",
           "disposition": "executable",
           "executable": [
-            "tests/test_desktop_odin_4300_agent_tool_policy_branch_coverage.py::test_agent_allowlist_entries_returns_legacy_defaults_as_a_list"
+            "tests/test_desktop_odin_4340_agent_tool_policy_branch_coverage.py::test_agent_allowlist_entries_returns_legacy_defaults_as_a_list"
           ],
           "replacement_cases": [],
           "collection_evidence": ".test-state/additional-desktop-boundaries.xml",
           "triage_source": null,
-          "reason": "Odin 4.25.0 (PR #743) and 4.30.0 (PR #776) extend the legacy default list (gpt-6.1-terra; gpt-6.2-astra and gpt-6.2-sol first), so the frozen case is superseded; Odin's 4.30.0 version runs under the same name in tests/test_desktop_odin_4300_agent_tool_policy_branch_coverage.py. Execution and independent review remain separate acceptance gates.",
+          "reason": "Odin 4.25.0 (PR #743), 4.30.0 (PR #776) and 4.31.0 (PR #797) extend the legacy default list (gpt-6.1-terra; gpt-6.2-astra and gpt-6.2-sol; gpt-6.3-astra first), so the frozen case is superseded; Odin's 4.34.0 version runs under the same name in tests/test_desktop_odin_4340_agent_tool_policy_branch_coverage.py. Execution and independent review remain separate acceptance gates.",
           "blocks_phase1": false
         },
         {
@@ -52822,7 +52822,7 @@
     },
     {
       "original": "tests/test_agent_tool_policy_branch_coverage.py::test_agent_allowlist_entries_returns_legacy_defaults_as_a_list",
-      "executable": "tests/test_desktop_odin_4300_agent_tool_policy_branch_coverage.py::test_agent_allowlist_entries_returns_legacy_defaults_as_a_list"
+      "executable": "tests/test_desktop_odin_4340_agent_tool_policy_branch_coverage.py::test_agent_allowlist_entries_returns_legacy_defaults_as_a_list"
     },
     {
       "original": "tests/test_agent_tool_policy_branch_coverage.py::test_agent_allowlist_entries_preserves_configured_object_entries",

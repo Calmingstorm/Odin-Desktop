@@ -164,6 +164,66 @@ describe('review round 1: attachment cancellation and cleanup', () => {
     expect(await manager.upload(staged.result.id, 'c_real')).toMatchObject({ ok: false, error: { code: 'not_found' } })
   })
 
+  it('removing a committed attachment before Send discards it in the core, once; a removal during the commit too', async () => {
+    const { broker, conversationId } = await setup()
+    let manager!: AttachmentManager
+    let id = ''
+    let cancelDuringCommit = false
+    const sent: Array<[string, Record<string, unknown>]> = []
+    const { requester, methods } = spy(broker, {
+      after: (method, params) => {
+        sent.push([method, params])
+        if (method === 'attachments.commit' && cancelDuringCommit) void manager.cancel(id)
+      }
+    })
+    manager = new AttachmentManager(requester, () => ({ attachment_bytes: 1024, chunk_bytes: 4 }))
+    const staged = manager.stageBytes('Voice note.webm', 'audio/webm', Buffer.from('abcdefgh'))
+    if (!staged.ok) throw new Error('not staged')
+    id = staged.result.id
+    expect(await manager.upload(id, conversationId)).toMatchObject({ ok: true })
+    const begun = sent.find(([method]) => method === 'attachments.commit')![1].upload_id
+    await manager.cancel(id)
+    expect(sent.at(-1)).toEqual(['attachments.cancel', { upload_id: begun }])
+    // Forgotten once discarded: a second removal asks nothing more.
+    await manager.cancel(id)
+    expect(methods.filter((m) => m === 'attachments.cancel')).toHaveLength(1)
+    // Removed while its commit was on the way: the committed upload is discarded, never handed to the window.
+    cancelDuringCommit = true
+    const late = manager.stageBytes('Voice note.webm', 'audio/webm', Buffer.from('ijkl'))
+    if (!late.ok) throw new Error('not staged')
+    id = late.result.id
+    expect(await manager.upload(id, conversationId)).toMatchObject({ ok: false, error: { code: 'cancelled' } })
+    expect(methods.slice(-2)).toEqual(['attachments.commit', 'attachments.cancel'])
+  })
+
+  it('a removal after Send is refused by the core and changes nothing; the remembered uploads are bounded', async () => {
+    const methods: string[] = []
+    let n = 0
+    const manager = new AttachmentManager({
+      request: async (method, params) => {
+        methods.push(method)
+        if (method === 'attachments.begin') return { ok: true, result: { upload_id: `u${++n}`, chunk_bytes: 64 } }
+        if (method === 'attachments.commit') return { ok: true, result: { attachment: { ref: `r_${params?.upload_id}` } } }
+        // The core keeps an attachment a message has taken.
+        if (method === 'attachments.cancel') throw new Error('Attachment belongs to an admitted submission')
+        return { ok: true, result: {} }
+      }
+    }, () => ({ attachment_bytes: 1024, chunk_bytes: 64 }))
+    const ids: string[] = []
+    for (let i = 0; i < 2_049; i++) {
+      const staged = manager.stageBytes(`n${i}.txt`, 'text/plain', Buffer.from('x'))
+      if (!staged.ok) throw new Error('not staged')
+      ids.push(staged.result.id)
+      expect((await manager.upload(staged.result.id, 'c1')).ok).toBe(true)
+    }
+    await expect(manager.cancel(ids.at(-1)!)).resolves.toBeUndefined()
+    expect(methods.at(-1)).toBe('attachments.cancel')
+    // The oldest was forgotten: removing it asks the core nothing.
+    const before = methods.length
+    await manager.cancel(ids[0]!)
+    expect(methods).toHaveLength(before)
+  })
+
   it('attaches an empty file, as Odin does', async () => {
     const { manager, conversationId, dir } = await setup()
     const path = join(dir, 'empty.txt')

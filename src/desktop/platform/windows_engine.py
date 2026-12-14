@@ -230,16 +230,25 @@ def config_file_lock(target):
         chain.close()
 
 
-def dump_atomic(document, config_path, orig_mode, *, raw_text=None, sequence_indent=None):
-    """Serialize *document* over *config_path*; the directory barrier stays best effort."""
+def dump_atomic(document, config_path, orig_mode, *, raw_text=None, sequence_indent=None,
+                guard=None):
+    """Serialize *document* over *config_path*; the directory barrier stays best effort.
+
+    As Odin 4.32.0's original: *guard* is ``(old_text, edited_paths, expected)``, and the write is
+    refused unless the file loads at startup as the save intends."""
     import io
 
     from ruamel.yaml import YAML
 
-    from src.config.persistence import ConfigPersistError
+    from src.config.persistence import (
+        ConfigPersistError,
+        _assert_lossless,
+        _assert_startup_reader_loads,
+    )
 
     ry = YAML()
     ry.preserve_quotes = True
+    ry.width = 1000000  # never fold a long scalar (folding can change it)
     if sequence_indent is not None:
         ry.indent(mapping=2, sequence=sequence_indent, offset=2)
     buf = io.StringIO()
@@ -247,6 +256,9 @@ def dump_atomic(document, config_path, orig_mode, *, raw_text=None, sequence_ind
         ry.dump(document, buf)
     else:
         buf.write(raw_text)
+    _assert_startup_reader_loads(buf.getvalue())
+    if guard is not None:
+        _assert_lossless(guard[0], buf.getvalue(), guard[1], guard[2])
     config_path = Path(config_path)
     try:
         # The commit point is the rename; its final flush is a durability nicety only,

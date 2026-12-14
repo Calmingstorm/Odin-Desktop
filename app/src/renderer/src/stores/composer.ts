@@ -17,6 +17,12 @@ export interface ComposerAttachment {
   ref?: string
   error?: string
   addToKnowledge: boolean
+  /** A recording from the record button: its speech is the message. */
+  voiceNote?: boolean
+  /** The voice note's length, in whole seconds. */
+  seconds?: number
+  /** Sent with a submission whose answer hasn't come back: kept, and not sent again, until it settles. */
+  held?: string
 }
 
 /** How many attachments one message may carry, as the core announces it; null until known. */
@@ -24,7 +30,12 @@ let perTurn: number | null = null
 
 async function perTurnLimit(): Promise<number | null> {
   if (perTurn !== null) return perTurn
-  const status = await odin.status()
+  let status: Awaited<ReturnType<typeof odin.status>>
+  try {
+    status = await odin.status()
+  } catch {
+    return null // unknown for now: the core still refuses a message with too many
+  }
   const announced = status.ok ? status.result.limits?.attachments_per_turn : undefined
   if (typeof announced === 'number' && announced > 0) perTurn = announced
   return perTurn
@@ -58,9 +69,14 @@ async function fitting<T>(conversationId: string, items: readonly T[]): Promise<
   return kept
 }
 
+/** Conversations deleted for good: nothing is staged, drafted or loaded for them again. */
+const gone = new Set<string>()
+
 export const composer = reactive({
   attachments: {} as Record<string, ComposerAttachment[] | undefined>,
   drafts: {} as Record<string, string | undefined>,
+  /** Conversations with a send from the box still out, whichever Composer started it. */
+  sending: {} as Record<string, true | undefined>,
   /** Why the last files couldn't be attached, until the next attempt. */
   errors: [] as string[]
 })
@@ -87,6 +103,7 @@ export async function loadDraft(conversationId: string): Promise<string> {
   if (known !== undefined) return known
   const loaded = await odin.getDraft(conversationId)
   const text = loaded.ok ? loaded.result.text : ''
+  if (gone.has(conversationId)) return '' // deleted while it loaded: nothing comes back
   composer.drafts[conversationId] ??= text
   return composer.drafts[conversationId] ?? ''
 }
@@ -101,6 +118,7 @@ export function draftRevision(conversationId: string): number {
 
 /** Keeps the draft in memory now and in the profile shortly after typing stops. */
 export function saveDraft(conversationId: string, text: string): void {
+  if (gone.has(conversationId)) return
   revisions.set(conversationId, draftRevision(conversationId) + 1)
   composer.drafts[conversationId] = text
   const pending = saveTimers.get(conversationId)
@@ -170,11 +188,88 @@ async function addBatch(conversationId: string, batch: Result<StagedBatch>, file
   }
 }
 
-function start(conversationId: string, staged: StagedAttachment, previewUrl?: string): void {
+/**
+ * A conversation was deleted for good: its tray goes, with the window's copies of its files (each preview is revoked)
+ * and what the main process still holds for them, and nothing staged for it later lands there. Switching, hiding and a
+ * list that omits it for a while are not deletions.
+ */
+export function forgetConversation(conversationId: string): void {
+  gone.add(conversationId)
+  for (const item of composer.attachments[conversationId] ?? []) removeAttachment(conversationId, item.id)
+  delete composer.attachments[conversationId]
+  delete composer.drafts[conversationId]
+  // A draft save still waiting goes too, and the saved draft is cleared (the main process also forgets it on the
+  // deletion, and refuses any later write for it).
+  const pending = saveTimers.get(conversationId)
+  if (pending) clearTimeout(pending)
+  saveTimers.delete(conversationId)
+  try {
+    void odin.setDraft(conversationId, '').catch(() => undefined)
+  } catch {
+    // The main process forgets the saved draft on the deletion as well.
+  }
+  reserved.delete(conversationId)
+  // What its unanswered sends held went with the tray.
+  for (const [submissionId, record] of held) if (record.conversationId === conversationId) held.delete(submissionId)
+}
+
+function start(conversationId: string, staged: StagedAttachment, previewUrl?: string,
+  voice?: { seconds: number }): void {
+  if (gone.has(conversationId)) {
+    // Staged after its conversation was deleted: dropped, not shown.
+    void odin.cancelAttachment(staged.id)
+    if (previewUrl) URL.revokeObjectURL(previewUrl)
+    return
+  }
   // Push through the reactive object, so the composer sees the new attachment.
   if (!composer.attachments[conversationId]) composer.attachments[conversationId] = []
-  composer.attachments[conversationId]!.push({ ...staged, previewUrl, status: 'uploading', sent: 0, addToKnowledge: false })
+  composer.attachments[conversationId]!.push({
+    ...staged, previewUrl, status: 'uploading', sent: 0, addToKnowledge: false,
+    ...(voice ? { voiceNote: true, seconds: voice.seconds } : {})
+  })
   void upload(conversationId, staged.id)
+}
+
+function stamp(at: Date): string {
+  const two = (n: number): string => String(n).padStart(2, '0')
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}.${two(at.getMinutes())}.${two(at.getSeconds())}`
+}
+
+/**
+ * Holds a place in a conversation's tray for a recording about to start, so the finished take always fits. Returns
+ * null once the place is held, or why it can't be: the message already carries all the attachments Odin takes.
+ */
+export async function holdPlace(conversationId: string): Promise<string | null> {
+  const limit = await perTurnLimit()
+  const used = attachmentsFor(conversationId).length + (reserved.get(conversationId) ?? 0)
+  if (limit !== null && used >= limit) {
+    return `This message already has ${limit} attachment${limit === 1 ? '' : 's'}, the most Odin takes. Remove one to record a voice note.`
+  }
+  reserved.set(conversationId, (reserved.get(conversationId) ?? 0) + 1)
+  return null
+}
+
+/** Gives back a place holdPlace held, for a recording that ended without a note. */
+export function releasePlace(conversationId: string): void {
+  release(conversationId)
+}
+
+/**
+ * A finished recording, attached to its conversation as a voice note in the place held for it when it started (which
+ * is given back here, whatever happens). It plays from the window's own copy.
+ */
+export async function addVoiceNote(conversationId: string, take: Blob, seconds: number): Promise<void> {
+  listen()
+  const name = `Voice note ${stamp(new Date())}.webm`
+  try {
+    const staged = await odin.attachBytes({ name, mime: 'audio/webm', data: new Uint8Array(await take.arrayBuffer()) })
+    if (staged.ok) start(conversationId, staged.result, URL.createObjectURL(take), { seconds })
+    else composer.errors = [...composer.errors, staged.error.message]
+  } catch {
+    composer.errors = [...composer.errors, "Couldn't attach the voice note."]
+  } finally {
+    release(conversationId)
+  }
 }
 
 async function upload(conversationId: string, id: string): Promise<void> {
@@ -211,10 +306,12 @@ function remove(conversationId: string, id: string): void {
 }
 
 /** The attachments to send, or null while any is still uploading or has failed. */
-export function readyAttachments(conversationId: string): Array<{ ref: string; add_to_knowledge: boolean }> | null {
-  const list = attachmentsFor(conversationId)
+export type OutgoingAttachment = { ref: string; add_to_knowledge: boolean; voice_note?: boolean }
+
+export function readyAttachments(conversationId: string): OutgoingAttachment[] | null {
+  const list = attachmentsFor(conversationId).filter((a) => !a.held)
   if (list.some((a) => a.status !== 'ready' || !a.ref)) return null
-  return list.map((a) => ({ ref: a.ref as string, add_to_knowledge: a.addToKnowledge }))
+  return list.map((a) => ({ ref: a.ref as string, add_to_knowledge: a.addToKnowledge, ...(a.voiceNote ? { voice_note: true } : {}) }))
 }
 
 /**
@@ -245,10 +342,12 @@ export function edit(text: string): void {
 }
 
 /** After a send or a command, clears the draft it came from, only if nothing touched it since; the box follows. */
-export function clearSubmitted(conversationId: string, revision: number): void {
-  if (draftRevision(conversationId) !== revision) return
+/** Clears the draft if it is still at `revision`; says whether it did. */
+export function clearSubmitted(conversationId: string, revision: number): boolean {
+  if (draftRevision(conversationId) !== revision) return false
   saveDraft(conversationId, '')
   if (box.owner === conversationId) box.text = ''
+  return true
 }
 
 /** Runs a slash command typed in the box. Once it has run, only the draft it came from is cleared, if untouched. */
@@ -267,21 +366,97 @@ export async function runBoxCommand<T>(run: () => Promise<T>): Promise<T> {
  * Sends the box's text and attachments to the conversation it belongs to, which must be the open one. Afterwards
  * only what was sent goes: the draft if it is still the text that was sent, and the attachments sent with it.
  */
+/** A send from the box, from the moment it starts until its call returns. */
+export interface SendAttempt {
+  /** The submission it sent, bound by the store before dispatch. */
+  submissionId: string | null
+  /** Its reply didn't come back and its message wasn't committed meanwhile: the core may have admitted it. */
+  unanswered: boolean
+  claimed: boolean
+}
+
+/** The send out in each conversation: one at a time, shared by every Composer, so leaving and coming back can't start a second. */
+const attempts = new Map<string, SendAttempt>()
+
+export function isSending(conversationId: string | null): boolean {
+  return Boolean(conversationId && composer.sending[conversationId])
+}
+
+/**
+ * The store's send in `conversationId` takes the box's attempt there, if it is the box's own (the first to ask, in
+ * the same turn sendBox starts it), to bind it to the submission before dispatch.
+ */
+export function claimSendAttempt(conversationId: string): SendAttempt | null {
+  const attempt = attempts.get(conversationId)
+  if (!attempt || attempt.claimed) return null
+  attempt.claimed = true
+  return attempt
+}
+
 export async function sendBox(
   openConversation: string | null,
-  deliver: (text: string, attachments: Array<{ ref: string; add_to_knowledge: boolean }>) => Promise<boolean>
+  deliver: (text: string, attachments: OutgoingAttachment[]) => Promise<boolean>
 ): Promise<boolean> {
   const conversationId = box.owner
   if (!conversationId || conversationId !== openConversation) return false
+  if (attempts.has(conversationId)) return false
   const refs = readyAttachments(conversationId)
   if (refs === null) return false
   const revision = draftRevision(conversationId)
-  const sentIds = attachmentsFor(conversationId).map((a) => a.id)
-  const accepted = await deliver(box.text.trim(), refs)
+  const text = box.text.trim()
+  const sentIds = attachmentsFor(conversationId).filter((a) => !a.held).map((a) => a.id)
+  const attempt: SendAttempt = { submissionId: null, unanswered: false, claimed: false }
+  attempts.set(conversationId, attempt)
+  composer.sending[conversationId] = true
+  let accepted: boolean
+  try {
+    accepted = await deliver(text, refs)
+  } finally {
+    attempts.delete(conversationId)
+    delete composer.sending[conversationId]
+  }
   if (!accepted) return false
-  clearSubmitted(conversationId, revision)
-  removeSent(conversationId, sentIds)
+  if (gone.has(conversationId)) return true
+  // Only a send that cleared the box may put its caption back; words typed or deleted meanwhile are the owner's.
+  const cleared = clearSubmitted(conversationId, revision)
+  if (attempt.unanswered && attempt.submissionId !== null && sentIds.length) {
+    // Its answer hasn't come back (a lost reply): the attachments stay, held for that submission, until the core's
+    // answer settles them. They go once it is accepted, and come back if it is refused.
+    hold(conversationId, attempt.submissionId, sentIds, text, cleared ? draftRevision(conversationId) : null)
+  } else {
+    removeSent(conversationId, sentIds)
+  }
   return true
+}
+
+/** Submissions sent without a known answer, and what they hold. `restore`: the cleared draft's revision, if the send cleared it. */
+const held = new Map<string, { conversationId: string; ids: string[]; text: string; restore: number | null }>()
+
+function hold(conversationId: string, submissionId: string, ids: string[], text: string, restore: number | null): void {
+  for (const item of attachmentsFor(conversationId)) if (ids.includes(item.id)) item.held = submissionId
+  held.set(submissionId, { conversationId, ids, text, restore })
+}
+
+/**
+ * A held submission's answer arrived. Accepted, its attachments go, as after any send. Refused, they come back to the
+ * tray, and so does its caption if the send cleared it and the draft is still that cleared one; nothing returns to a
+ * deleted conversation.
+ */
+export function settleHeld(submissionId: string, accepted: boolean): void {
+  const record = held.get(submissionId)
+  if (!record) return
+  held.delete(submissionId)
+  const { conversationId, ids, text, restore } = record
+  if (gone.has(conversationId)) return
+  if (accepted) {
+    removeSent(conversationId, ids.filter((id) => attachmentsFor(conversationId).some((a) => a.id === id && a.held === submissionId)))
+    return
+  }
+  for (const item of attachmentsFor(conversationId)) if (item.held === submissionId) delete item.held
+  if (text && restore !== null && draftRevision(conversationId) === restore) {
+    saveDraft(conversationId, text)
+    if (box.owner === conversationId && !box.text) box.text = text
+  }
 }
 
 /** After a send, removes exactly the attachments that went with it; any added since stay. */

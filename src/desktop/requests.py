@@ -30,6 +30,49 @@ REQUEST_SCHEMA = {
     "desktop_submissions": {"client_submission_id", "binding", "response"},
 }
 _execution = ContextVar("desktop_engine_execution", default=None)
+
+
+# Suspended requests whose audio receipts are held for a later generation, at most.
+_HELD_RECEIPTS = 256
+# Odin's receipt for an original attachment names its message and position (src/audio upload),
+# and a part shorter than its recording says where listening continues (src/audio evidence).
+_ORIGINAL_AUDIO = re.compile(r"; message=(?P<message>[^;\]]*); item=(?P<item>\d+);")
+_CONTINUES = re.compile(r"; deferred to [^;\]]*, continue with start_s=(?P<start>\d+(?:\.\d+)?) ")
+_TOTAL = re.compile(r"; prepared [^;\]]* of (?P<total>\d+(?:\.\d+)?)s;")
+
+
+def _project(entry, evidence) -> None:
+    """A receipt entry's status from its audio as it stands: heard (and where listening
+    continues), kept to listen to later, or a send whose delivery is unknown. Anything else keeps
+    what the entry already says, such as a preparation failure or an earlier confirmed send."""
+    item, _key, next_start = entry
+    if evidence.delivered:
+        item["status"] = "sent"
+        item.pop("reason", None)
+        if next_start is not None:
+            item["deferred_start_s"] = next_start
+    elif evidence.in_flight:
+        item["status"] = "unknown"
+        item.pop("reason", None)
+    elif evidence.observation.startswith("[Audio deferred:"):
+        item["status"] = "deferred"
+        item.pop("reason", None)
+
+
+def _audio_evidence(value, found=None, depth=0):
+    """Every piece of audio evidence in a turn's messages, by its key."""
+    from ..audio import AudioEvidence
+
+    found = {} if found is None else found
+    if isinstance(value, AudioEvidence):
+        found[value.key] = value
+    elif depth < 8 and isinstance(value, dict):
+        for item in value.values():
+            _audio_evidence(item, found, depth + 1)
+    elif depth < 8 and isinstance(value, (list, tuple)):
+        for item in value:
+            _audio_evidence(item, found, depth + 1)
+    return found
 OWNER_NAME = "Owner"
 _DISPLAY_NAME_CHARS = 40
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
@@ -136,6 +179,8 @@ class RequestService:
         self._background_finalizing = set()
         self._closed = False
         self._session_epochs = {}
+        self._held_receipts = {}
+        self._turn_handles = {}
         runner = getattr(engine, "runner", None)
         if runner is not None:
             runner._record_tool_detail = self.record_tool_detail
@@ -403,7 +448,12 @@ class RequestService:
             if old is not None:
                 if old[0] != binding:
                     raise ConversationError("id_conflict", "Submission ID is already bound")
-                return json.loads(old[1])
+                answer = json.loads(old[1])
+                if "refused" in answer:
+                    refused = answer["refused"]
+                    raise ConversationError(refused["code"], refused["message"],
+                                            refused.get("disposition", "rejected"))
+                return answer
             self.conversations.get(cid)
             if type(text) is not str or type(attachments) is not list:
                 raise ConversationError("bad_request", "Invalid text or attachments")
@@ -459,7 +509,10 @@ class RequestService:
                 if old is not None:
                     if old[0] != binding:
                         raise ConversationError("id_conflict", "Submission ID is already bound")
-                    return {"ok": True, "result": json.loads(old[1])}
+                    answer = json.loads(old[1])
+                    if "refused" in answer:
+                        return {"ok": False, "error": answer["refused"]}
+                    return {"ok": True, "result": answer}
                 self.conversations.get(cid)
                 if type(text) is not str or type(attachments) is not list:
                     raise ConversationError("bad_request", "Invalid text or attachments")
@@ -471,6 +524,19 @@ class RequestService:
                     request_id DESC LIMIT 1""", (cid, owner)).fetchone()
                 if row is None:
                     return {"ok": True, "result": self.submit(params)}
+                if attachments:
+                    # 1.11.0: a resume continues the preserved work as it was, so it takes no
+                    # new content; refused rather than resumed with the attachments dropped
+                    # (a recording has no other copy) or turned into fresh execution. The
+                    # refusal is this submission's answer: its ID gets it again, whatever came
+                    # after.
+                    refused = ConversationError(
+                        "bad_request", f"“{text.strip()}” resumes the stopped request as it was, "
+                        "so it can't take attachments. Send it alone to resume that request, or "
+                        "send your attachments with other words.").response()
+                    db.execute("INSERT INTO desktop_submissions VALUES (?,?,?)",
+                               (sid, binding, canonical_json({"refused": refused["error"]})))
+                    return refused
                 row = dict(row)
                 pending = {"disposition": "outcome_unknown", "request_id": row["request_id"],
                            "message_id": row["message_id"]}
@@ -760,6 +826,13 @@ class RequestService:
 
     async def admit_turn(self, message, *, system_prompt, tools, session_snapshot):
         self.assert_request(message)
+        handle = await self._admit_turn(message, system_prompt=system_prompt, tools=tools,
+                                        session_snapshot=session_snapshot)
+        # Its execution reads the handle's cancellation when no ledger records the outcome.
+        self._turn_handles[(message.request_id, message.generation)] = handle
+        return handle
+
+    async def _admit_turn(self, message, *, system_prompt, tools, session_snapshot):
         store = self.engine.deps.turn_store
         handle = TurnDurability.disabled()
         if store is None:
@@ -851,70 +924,81 @@ class RequestService:
         # must never remove a file the turn is reading.
         workspace = pin_workspaces(message.conversation_id, [message.request_id])
         workspace.__enter__()
+        # Each audio attachment's receipt; delivery marks it in place during the turn, so it
+        # is settled once the request has, whatever the outcome (_settle_audio_receipts).
+        audio_receipts = []
+        channel_state = self.engine.deps.channel_state
+        bound = False
         try:
             self.assert_request(message)
             if computer is not None:
                 computer_ticket = computer.enter_request(message)
             failure_notice = True
+            # 1.11.0: bound for cancellation from the start of its execution, before its
+            # attachments are prepared (an audio worker can take a while). A stop meanwhile
+            # reaches this request and ends the preparation, and the runner's own binding keeps
+            # it (DesktopChannelState), so the turn stops before any provider call.
+            stopping = channel_state.set_active_request(
+                message.conversation_id, message.request_id, asyncio.Event())
+            bound = True
             if st is None:
                 self._seed_session_context(message)
-            images = []
+            images = []  # the request's media blocks, images and audio, in attachment order
             content = message.content
             if st is None and self.attachments is not None and message.attachments:
-                from ..discord.attachments import (
-                    AttachmentIntent,
-                    AttachmentProcessor,
-                    infer_attachment_intent,
-                )
-                streams = self.attachments.streams_for_request(
-                    message.conversation_id, message.request_id)
-                cfg = self.engine.deps.get_config().attachments
-                processor = AttachmentProcessor(
-                    temp_dir=cfg.temp_directory, inline_max_bytes=cfg.inline_text_max_bytes,
-                    preview_max_chars=cfg.preview_max_chars,
-                    large_preview_chars=cfg.large_preview_chars,
-                    archive_max_bytes=cfg.archive_max_bytes,
-                    archive_max_files=cfg.archive_max_files,
-                    archive_extract_max_bytes=cfg.archive_extract_max_bytes,
-                    archive_preview_total_chars=cfg.archive_preview_total_chars,
-                    archive_preview_file_max_bytes=cfg.archive_preview_file_max_bytes,
-                    image_max_bytes=cfg.image_max_bytes, pdf_max_bytes=cfg.pdf_max_bytes,
-                    retention_hours=cfg.retention_hours)
-                inferred_intent = infer_attachment_intent(content, None)
-                text_parts = []
-                retained_content = []
-                for stream, add in streams:
-                    # The checkbox is the same explicit request as Odin's text
-                    # inference, scoped to this attachment. The processor owns
-                    # the existing model note; ingestion remains a model tool.
-                    intent = AttachmentIntent.INGEST_KNOWLEDGE if add else inferred_intent
-                    processed = await processor.process(
-                        [stream], conversation_id=message.conversation_id,
-                        request_id=message.request_id, intent=intent)
-                    if processed.inline_text:
-                        text_parts.append(processed.inline_text)
-                    images.extend(processed.image_blocks)
-                    for attachment in processed.retained_content:
-                        retained_content.append(replace(
-                            attachment, content_index=len(retained_content)))
-                content += "\n\n".join(text_parts)
-                if retained_content:
-                    # As Odin's intake: contents too large to retain (the per-result
-                    # quota) never fail the turn; the model keeps the inline preview.
-                    try:
-                        manifest = self.engine.deps.tool_executor.retain_attachments(
-                            retained_content, tool_name="get_tool_output",
-                            user_id=message.owner_id, channel_id=message.conversation_id)
-                    except Exception:
-                        from ..odin_log import get_logger
+                from ..discord.intake_pipeline import _voice_only_failure
 
-                        get_logger("desktop.requests").exception(
-                            "Attachment output retention failed")
-                        content += ("\n[Full-content output retrieval unavailable; "
-                                    "no cursor was issued.]")
-                    else:
-                        content += ("\n[Full attachment contents in labelled source order.]\n"
-                                    + canonical_json(manifest))
+                preparing = asyncio.ensure_future(self._prepare_attachments(message))
+                stop_seen = asyncio.ensure_future(stopping.wait())
+                try:
+                    await asyncio.wait({preparing, stop_seen},
+                                       return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    stop_seen.cancel()
+                    if not preparing.done():
+                        # Stopped (or this execution cancelled): the preparation's audio worker
+                        # is stopped and waited for, and nothing it prepared is used.
+                        preparing.cancel()
+                        await asyncio.gather(preparing, return_exceptions=True)
+                stopped = preparing.cancelled() or stopping.is_set()
+                prepared = None
+                if not preparing.cancelled():
+                    if preparing.exception() is None:
+                        prepared = preparing.result()
+                    elif not stopped:
+                        preparing.result()  # the preparation failed; a stop would win over it
+                if prepared is not None:
+                    text_parts, media, receipts, voice_failures, retained_content, count = prepared
+                    # Prepared audio settles with the request, stopped or not: never heard.
+                    audio_receipts.extend(receipts)
+                if prepared is not None and not stopped:
+                    images.extend(media)
+                    content += "\n\n".join(text_parts)
+                    # Odin's voice-message rule: when every attachment was a voice note and none
+                    # could be heard, there is nothing to act on; say so instead of running a turn.
+                    audio_error = _voice_only_failure(message.content, count, voice_failures)
+                    if audio_error:
+                        self._finish(message, "failed")
+                        failure_notice = False  # this error is the request's one notice
+                        await self.delivery.send(message, audio_error)
+                        return
+                    if retained_content:
+                        # As Odin's intake: contents too large to retain (the per-result
+                        # quota) never fail the turn; the model keeps the inline preview.
+                        try:
+                            manifest = self.engine.deps.tool_executor.retain_attachments(
+                                retained_content, tool_name="get_tool_output",
+                                user_id=message.owner_id, channel_id=message.conversation_id)
+                        except Exception:
+                            from ..odin_log import get_logger
+
+                            get_logger("desktop.requests").exception(
+                                "Attachment output retention failed")
+                            content += ("\n[Full-content output retrieval unavailable; "
+                                        "no cursor was issued.]")
+                        else:
+                            content += ("\n[Full attachment contents in labelled source order.]\n"
+                                        + canonical_json(manifest))
             result = (await self.engine.runner.run_resumed(st) if st is not None
                       else await self.engine.run(message, content=content, image_blocks=images))
             # A returned result owns its existing guarded reply. Publication or
@@ -922,8 +1006,13 @@ class RequestService:
             failure_notice = False
             ledger = self.engine.deps.turn_store
             status = ledger.turn_status_sync(message.turn_key) if ledger is not None else None
+            # Without a ledger status (durability off or not admitted), the turn's own handle
+            # says whether it was stopped; a stopped turn is never completed.
+            handle = (st.durability if st is not None else
+                      self._turn_handles.get((message.request_id, message.generation)))
+            stopped = status is None and bool(getattr(handle, "cancelled", False))
             outcome = ("suspended" if status == TurnStatus.SUSPENDED else
-                       "cancelled" if status == TurnStatus.TERMINAL_CANCELLED else
+                       "cancelled" if status == TurnStatus.TERMINAL_CANCELLED or stopped else
                        "failed" if result[2] else "completed")
             # Publication and session-cache failure cannot erase a completed
             # effect or reopen its execution identity.
@@ -968,6 +1057,17 @@ class RequestService:
                         "Request failure notice could not be published: %s",
                         type(publication_error).__name__)
         finally:
+            self._turn_handles.pop((message.request_id, message.generation), None)
+            if bound:
+                # The runner clears its own binding when its turn ends; an execution that ended
+                # before or without it (a refusal, a failure) clears this one, if still its own.
+                channel_state.clear_active_request(message.conversation_id, message.request_id)
+            try:
+                self._settle_audio_receipts(message, audio_receipts, st, execution_outcome)
+            except Exception:
+                from ..odin_log import get_logger
+
+                get_logger("desktop.requests").exception("Audio receipts could not be published")
             try:
                 if computer_ticket is not None:
                     # A failed or cancelled handoff after the runner's clean end
@@ -982,6 +1082,142 @@ class RequestService:
                         _execution.reset(token)
                     finally:
                         workspace.__exit__(None, None, None)
+
+    async def _prepare_attachments(self, message):
+        """The request's attachments for its turn, one at a time (each has its own knowledge
+        choice): (inline text parts, media blocks, audio receipts, voice-note failures, retained
+        contents, attachment count)."""
+        from ..audio import enabled_async
+        from ..discord.attachments import (
+            AttachmentIntent,
+            AttachmentProcessor,
+            ChatAudioIntake,
+            infer_attachment_intent,
+        )
+        from ..tools.output_authorization import request_scope_id
+        from .audio_intake import as_audio
+        streams = self.attachments.streams_for_request(message.conversation_id, message.request_id)
+        cfg = self.engine.deps.get_config().attachments
+        processor = AttachmentProcessor(
+            temp_dir=cfg.temp_directory, inline_max_bytes=cfg.inline_text_max_bytes,
+            preview_max_chars=cfg.preview_max_chars, large_preview_chars=cfg.large_preview_chars,
+            archive_max_bytes=cfg.archive_max_bytes, archive_max_files=cfg.archive_max_files,
+            archive_extract_max_bytes=cfg.archive_extract_max_bytes,
+            archive_preview_total_chars=cfg.archive_preview_total_chars,
+            archive_preview_file_max_bytes=cfg.archive_preview_file_max_bytes,
+            image_max_bytes=cfg.image_max_bytes, pdf_max_bytes=cfg.pdf_max_bytes,
+            retention_hours=cfg.retention_hours)
+        inferred_intent = infer_attachment_intent(message.content, None)
+        # Odin 4.33.0: the serving provider gates listening; provenance is pinned to the durable
+        # question id, as Odin's chat pins it.
+        audio_on = await enabled_async(self.engine.deps.llm_gateway.active_client)
+        text_parts, media, receipts, voice_failures, retained = [], [], [], [], []
+        described = list(message.attachments or ())
+        for index, (stream, add) in enumerate(streams):
+            # The explicit recording intent stored at submission, in adoption order; anything
+            # that does not line up is ordinary evidence, never a voice note.
+            entry = described[index] if index < len(described) else {}
+            voice = (isinstance(entry, dict) and entry.get("voice_note") is True
+                     and entry.get("name") == stream.filename)
+            if audio_on and not voice:
+                # 1.11.0: a picked WebM or MP4 that holds only audio is heard as audio.
+                stream = await as_audio(stream)
+            # The checkbox is the same explicit request as Odin's text inference, scoped to
+            # this attachment. The processor owns the existing model note; ingestion remains
+            # a model tool.
+            intent = AttachmentIntent.INGEST_KNOWLEDGE if add else inferred_intent
+            processed = await processor.process(
+                [stream], conversation_id=message.conversation_id,
+                request_id=message.request_id, intent=intent,
+                audio=ChatAudioIntake(
+                    enabled=audio_on, user_id=message.owner_id,
+                    credential=request_scope_id.get(), source_message_id=message.message_id,
+                    caption=message.content, voice=voice),
+                # Its position in the message: the clip, the model's receipt and the app's label
+                # all name the same attachment.
+                first_index=index)
+            if processed.inline_text:
+                text_parts.append(processed.inline_text)
+            media.extend(processed.media_blocks)
+            receipts.extend(processed.audio_receipts)
+            if voice:
+                voice_failures.extend(processed.audio_failures.values())
+            for attachment in processed.retained_content:
+                retained.append(replace(attachment, content_index=len(retained)))
+        return text_parts, media, receipts, voice_failures, retained, len(streams)
+
+    def _settle_audio_receipts(self, message, receipts, st, outcome) -> None:
+        """Each audio attachment's status (sent, deferred, unknown or unavailable), metadata
+        only: the app shows it on the attachment while it runs. Listener text never leaves the
+        engine. A send whose outcome the transport could not confirm is unknown, never "not heard"
+        (it is not sent again either).
+
+        A suspended request's audio is neither heard yet nor known not to be: nothing is
+        published, and its receipts are held until a later generation settles the request. A
+        resumed generation reprojects each held piece its restored audio carries, matched by the
+        evidence key, which survives the checkpoint; nothing is replayed to get a receipt.
+        Resumed after a restart, its receipts come from the restored audio itself."""
+        rid = message.request_id
+        if st is None:
+            entries = []
+            for receipt in receipts:
+                item = receipt.item
+                entry = (receipt.public(), item.key if item is not None else "",
+                         # Where listening continues, should this or a later generation deliver it.
+                         item.prepared.end_s if item is not None and item.prepared.deferred
+                         else None)
+                if item is not None:
+                    _project(entry, item)
+                entries.append(entry)
+        else:
+            restored = _audio_evidence(st.messages)
+            entries = self._held_receipts.pop(rid, None)
+            if entries is None:
+                entries = self._restored_receipts(message, restored)
+            for entry in entries:
+                evidence = restored.get(entry[1]) if entry[1] else None
+                if evidence is not None:
+                    _project(entry, evidence)
+        if not entries:
+            return
+        if outcome == "suspended":
+            self._held_receipts[rid] = entries
+            while len(self._held_receipts) > _HELD_RECEIPTS:
+                self._held_receipts.pop(next(iter(self._held_receipts)))
+            return
+        self.events.append(
+            "request.audio_receipts", {"kind": "request", "id": rid},
+            {"conversation_id": message.conversation_id, "request_id": rid,
+             "message_id": message.message_id, "receipts": [item for item, _, _ in entries]})
+
+    @staticmethod
+    def _restored_receipts(message, restored):
+        """A resumed request's receipts when its first generation's are not held (the core
+        restarted meanwhile): one for each restored piece of its own attachments, which Odin's
+        receipt names by message and position. A restored part is prepared to exactly its
+        original range, so where listening continues comes from the original receipt."""
+        from ..audio import display_label
+        from ..discord.attachments import AudioAttachmentReceipt
+
+        names = [entry.get("name", "") if isinstance(entry, dict) else ""
+                 for entry in message.attachments or ()]
+        found = []
+        for key, evidence in restored.items():
+            match = _ORIGINAL_AUDIO.search(evidence.receipt)
+            if match is None or match["message"] != display_label(message.message_id):
+                continue
+            index = int(match["item"])
+            name = names[index] if index < len(names) else ""
+            continued = _CONTINUES.search(evidence.receipt)
+            item = AudioAttachmentReceipt(index, name, item=evidence).public()
+            # A text-only restore knows only the range it covered; the recording's own length
+            # is in the original receipt.
+            total = _TOTAL.search(evidence.receipt)
+            if total is not None and "duration_s" in item:
+                item["duration_s"] = float(total["total"])
+            found.append((index, item, key, float(continued["start"]) if continued else None))
+        return [(item, key, next_start) for _, item, key, next_start in sorted(
+            found, key=lambda entry: entry[0])]
 
     def _finish(self, message, outcome):
         with self.store.transaction() as db:

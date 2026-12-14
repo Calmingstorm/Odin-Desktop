@@ -13,6 +13,7 @@ import pytest
 from src.config.schema import (
     CODEX_MODEL_INPUT_BUDGETS,
     CODEX_UNKNOWN_MODEL_INPUT_BUDGET,
+    input_budget_floor_for_model,
 )
 from src.llm.context_budget import (
     resolve_context_budget,
@@ -29,6 +30,9 @@ class TestRegistryFloors:
         # the fine-refinement acceptances (921,601); its window-mates proved
         # 917,506 (plan of record R2).
         assert CODEX_MODEL_INPUT_BUDGETS == {
+            # GPT-6.3 Astra (Pro usage echo 2026-12-11): accepted 921,197 / rejected
+            # at the 921,300 rung.
+            "gpt-6.3-astra": 921_197,
             # GPT-6.2 (Pro usage echo 2026-11-17): astra accepted 921,597 /
             # rejected 921,627; sol accepted 921,597 / rejected 921,697.
             "gpt-6.2-astra": 921_597,
@@ -52,7 +56,6 @@ class TestRegistryFloors:
 
 
     def test_terra_resolves_to_its_probed_floor_not_the_unknown_default(self):
-        from src.config.schema import input_budget_floor_for_model
 
         assert input_budget_floor_for_model("gpt-6.1-terra") == 921_847
         snap = resolve_context_budget("gpt-6.1-terra")
@@ -60,9 +63,17 @@ class TestRegistryFloors:
         assert snap.base_budget == snap.effective_budget == 921_847
         assert snap.primary_chars > resolve_context_budget("gpt-7-unknown").primary_chars
 
+    def test_gpt_6_3_astra_resolves_to_its_probed_floor_not_the_unknown_default(self):
+
+        assert input_budget_floor_for_model("gpt-6.3-astra") == 921_197
+        assert input_budget_floor_for_model(" gpt-6.3-astra ") == 921_197
+        snap = resolve_context_budget("gpt-6.3-astra")
+        assert (snap.canonical_model, snap.base_source) == ("gpt-6.3-astra", "floor")
+        assert snap.base_budget == snap.effective_budget == 921_197
+        assert snap.primary_chars > resolve_context_budget("gpt-7-unknown").primary_chars
+
     @pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-6.2-sol"])
     def test_gpt_6_2_resolves_to_its_probed_floor_not_the_unknown_default(self, model):
-        from src.config.schema import input_budget_floor_for_model
 
         assert input_budget_floor_for_model(model) == 921_597
         assert input_budget_floor_for_model(f" {model} ") == 921_597

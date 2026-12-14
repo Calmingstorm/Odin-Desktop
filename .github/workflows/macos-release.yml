@@ -113,6 +113,10 @@ jobs:
           security find-identity -v -p codesigning "$keychain" | grep -F "\"$IDENTITY\"" > /dev/null
           printf '%s\n' "$NOTARY_KEY" > "$work/notary.p8"
           echo "APPLE_API_KEY=$work/notary.p8" >> "$GITHUB_ENV"
+      - name: GnuPG, for the FFmpeg recipe's check of the release signature
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install gnupg
       - name: Build, sign and notarize the app and the disk image
         working-directory: app
         env:

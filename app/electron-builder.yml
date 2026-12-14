@@ -84,4 +84,10 @@ deb:
     - libxshmfence1
     - libx11-xcb1
     - openssh-client
+  # Audio input (Odin's analyze_audio and voice notes) runs the system's FFmpeg under bubblewrap and prlimit.
+  # Without them it stays off and says why; nothing else depends on them.
+  recommends:
+    - ffmpeg (>= 7:6.1)
+    - bubblewrap (>= 0.8.0)
+    - util-linux
 publish: null

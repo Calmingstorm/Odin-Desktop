@@ -47,6 +47,111 @@ def test_response_guard_only_approved_wording_changes():
     assert (ROOT / "src/discord/response_guards.py").read_text() == expected
 
 
+# Odin 4.31.0-4.34.0's own edits, carried in Desktop 1.11.0 (PR #835, audio input): the clip
+# store's expiry sweep, the serving provider's listening route in the gateway and catalog,
+# and an MCP audio result's private handle. Applied after each module's substitutions.
+ODIN_431_434_MODULE_EDITS = {
+    'housekeeping': (
+        ('            self.maybe_cleanup()\n'
+         '\n',
+         '            self.maybe_cleanup()\n'
+         '            from ..audio.store import sweep_audio_store\n'
+         '\n'
+         '            try:\n'
+         '                await asyncio.to_thread(sweep_audio_store)\n'
+         '            except ValueError:\n'
+         '                # An unavailable optional store must not stop other cleanup.\n'
+         '                log.debug("Audio store unavailable during expiry sweep")\n'
+         '\n'),
+    ),
+    'llm_gateway': (
+        ('from ..llm.errors import LLMCapacityError, LLMRequestError\n',
+         'from ..llm.errors import (\n'
+         '    LLMCapacityError,\n'
+         '    LLMNotConfiguredError,\n'
+         '    LLMRequestError,\n'
+         '    LLMUnavailableError,\n'
+         ')\n'),
+        ('        """Attach LLM-backed compaction and reflection callbacks using the acti'
+         've provider."""\n'
+         '        if self.auxiliary_llm_client is not None:\n',
+         '        """Attach LLM-backed compaction and reflection callbacks using the acti'
+         've provider."""\n'
+         '        codex = self.codex_client\n'
+         '        if codex is not None and hasattr(codex, "audio_enabled"):\n'
+         '            # A pinned generation can outlive a provider switch or pool swap.\n'
+         '            codex.audio_enabled = lambda: self.active_client is codex\n'
+         '            # The listener records a separate request under audio_listener,\n'
+         '            # not a second charge attributed to the primary model.\n'
+         '            codex.listener_usage = self.cost_tracker\n'
+         '        if self.auxiliary_llm_client is not None:\n'),
+        ('        if serving.client is None:\n'
+         '            raise RuntimeError("No LLM provider configured")\n'
+         '        kwargs = {"max_tokens": max_tokens}\n',
+         '        if serving.client is None:\n'
+         '            raise LLMNotConfiguredError("No LLM provider configured")\n'
+         '        kwargs = {"max_tokens": max_tokens}\n'),
+        ('                raise RuntimeError("LLM provider switch in progress — retry shortly")\n',
+         '                raise LLMUnavailableError("LLM provider switch in progress — re'
+         'try shortly")\n'),
+        ('                raise RuntimeError("No LLM provider configured")\n',
+         '                raise LLMNotConfiguredError("No LLM provider configured")\n'),
+        ('                raise RuntimeError(f"LLM subsystem unavailable: {err}")\n',
+         '                raise LLMUnavailableError(f"LLM subsystem unavailable: {err}")\n'),
+    ),
+    'mcp_dispatch': (
+        ('        attachments=outcome.attachments,\n'
+         '    )\n',
+         '        attachments=outcome.attachments,\n'
+         '        audio_sources=outcome.audio_sources,\n'
+         '    )\n'),
+    ),
+    'tool_catalog': (
+        ('        get_builtin_definitions: Callable | None = None,\n'
+         '    ) -> None:\n',
+         '        get_builtin_definitions: Callable | None = None,\n'
+         '        get_audio_provider: Callable[[], str | None] | None = None,\n'
+         '    ) -> None:\n'),
+        ('        self.get_builtin_definitions = get_builtin_definitions\n'
+         '        # Published MCP tool definitions (MCP campaign P3). None keeps the\n',
+         '        self.get_builtin_definitions = get_builtin_definitions\n'
+         '        self.get_audio_provider = get_audio_provider\n'
+         '        # Published MCP tool definitions (MCP campaign P3). None keeps the\n'),
+        ('            return apply_shell_contracts(self.cached, config.tools.command_shell)\n',
+         '            tools = self._audio_filter(self.cached)\n'
+         '            return apply_shell_contracts(tools, config.tools.command_shell)\n'),
+        ('        hidden = self.backend_hidden_names(config)\n'
+         '        if hidden:\n',
+         '        hidden = self.backend_hidden_names(config)\n'
+         '        # Audio routing is live and also consumer-specific. Do not cache\n'
+         '        # that decision in the shared main/agent/loop catalog.\n'
+         '        hidden.discard("analyze_audio")\n'
+         '        if hidden:\n'),
+        ('        return apply_shell_contracts(merged, config.tools.command_shell)\n',
+         '        return apply_shell_contracts(self._audio_filter(merged), config.tools.c'
+         'ommand_shell)\n'
+         '\n'
+         '    def audio_available(self) -> bool:\n'
+         '        from ..audio import enabled\n'
+         '\n'
+         '        return enabled(self.get_audio_provider() if self.get_audio_provider is '
+         'not None else None)\n'
+         '\n'
+         '    def _audio_filter(self, definitions: list[dict]) -> list[dict]:\n'
+         '        if self.audio_available():\n'
+         '            return definitions\n'
+         '        return [tool for tool in definitions if tool["name"] != "analyze_audio"]\n'),
+        ('        hidden: set[str] = set()\n'
+         '        email = self.get_email_config() if self.get_email_config else getattr(c'
+         'onfig, "email", None)\n',
+         '        hidden: set[str] = set()\n'
+         '        if not self.audio_available():\n'
+         '            hidden.add("analyze_audio")\n'
+         '        email = self.get_email_config() if self.get_email_config else getattr(c'
+         'onfig, "email", None)\n'),
+    ),
+}
+
 @pytest.mark.parametrize("path", [
     "completion", "housekeeping", "llm_gateway", "mcp_dispatch", "turn_recorder",
     "steer_notifications", "scheduled_context", "tool_catalog",
@@ -229,6 +334,9 @@ def test_retained_neutral_modules_byte_identical(path):
         for before, after in substitutions:
             assert expected.count(before) == 1
             expected = expected.replace(before, after, 1)
+    for before, after in ODIN_431_434_MODULE_EDITS.get(path, ()):
+        assert expected.count(before) == 1, (path, before)
+        expected = expected.replace(before, after, 1)
     assert (ROOT / source).read_text() == expected
 
 

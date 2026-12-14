@@ -35,6 +35,7 @@ mac:
     NSRemovableVolumesUsageDescription: Odin reads and changes files on external drives when you ask it to.
     NSNetworkVolumesUsageDescription: Odin reads and changes files on network drives when you ask it to.
     NSLocalNetworkUsageDescription: Odin connects to the computers on your network that you add as hosts, and checks local services when you ask it to.
+    NSMicrophoneUsageDescription: Odin records a voice note when you press the record button, and only then.
 dmg:
   title: Odin
   artifactName: odin-desktop-${version}-candidate-arm64.${ext}

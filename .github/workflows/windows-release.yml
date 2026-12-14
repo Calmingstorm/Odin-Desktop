@@ -22,9 +22,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ffmpeg-windows:
+    name: FFmpeg for Windows (pinned release, MinGW cross-build)
+    if: github.repository == 'Calmingstorm/Odin-Desktop' && github.actor == 'Calmingstorm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      # The tag's recipe (app/packaging/ffmpeg): the pinned FFmpeg release, its signature checked before
+      # extraction, built with the digest-pinned MinGW builder. The candidate accepts only the pinned executables.
+      - name: Build the audio worker's FFmpeg from the verified release
+        run: app/packaging/ffmpeg/build-windows.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ffmpeg-windows-x64
+          path: app/packaging/ffmpeg/out/windows-x64
+          if-no-files-found: error
+          retention-days: 30
   candidate:
     name: Build Windows candidate
     if: github.repository == 'Calmingstorm/Odin-Desktop' && github.actor == 'Calmingstorm'
+    needs: ffmpeg-windows
     runs-on: windows-2025
     timeout-minutes: 90
     # Only this job can sign: the environment's federated credential is the Azure identity's only
@@ -64,6 +87,11 @@ jobs:
           $version = python -I -B scripts/release/windows_candidate.py validate --tag $env:RELEASE_TAG
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "RELEASE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: The FFmpeg build from this run's tag (pinned in the tools lock)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ffmpeg-windows-x64
+          path: ${{ runner.temp }}/ffmpeg-windows-x64
       - name: Build-time Python tools only
         shell: pwsh
         run: |
@@ -119,6 +147,7 @@ jobs:
         env:
           ODIN_PACKAGING_RELEASE: '1'
           ODIN_WINDOWS_SIGNING: '1'
+          ODIN_FFMPEG_WINDOWS_BUILD: ${{ runner.temp }}/ffmpeg-windows-x64
           # Release provenance builds from a git-object copy of the source inside this cache; the default
           # cache in the user profile plus the deepest committed path passes Windows' 260-character limit.
           ODIN_PACKAGING_CACHE: ${{ runner.temp }}\pc

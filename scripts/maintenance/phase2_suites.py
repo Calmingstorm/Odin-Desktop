@@ -415,6 +415,24 @@ ODIN_4300_CASE_REASONS = {
     },
 }
 
+# Desktop 1.11.0 carries Odin 4.31.0-4.34.0 (PRs #796-#837): Odin 4.33.0 (PR #835) routes
+# analyze_audio through the executor, after the restored dispatch corpus's frozen routed set,
+# so that corpus's handler-table case retires under a separate authority, as 1.10.0's cases
+# did; the suite's other retirements keep their own (see _case_retirements).
+ODIN_4340_REVIEWER = "Claude, Odin Desktop 1.11.0 carry of Odin 4.31.0-4.34.0 (PR #835)"
+ODIN_4340_CASE_SOURCE_SHA256 = {
+    "tests/characterization/test_executor_dispatch_parity.py":
+        "652656e3e628455a90975498315f7fe4fcc329cac940e0e5ff34ac60bea43a29",
+}
+ODIN_4340_CASE_REASONS = {
+    "tests/characterization/test_executor_dispatch_parity.py": {
+        "TestDispatchTable.test_table_keys_match_executor_routed": (
+            "Odin 4.33.0 (PR #835) routes analyze_audio through the executor, after the frozen "
+            "routed set; this case's Desktop form, with analyze_audio, runs in "
+            "tests/test_desktop_odin_4340_executor_dispatch.py"),
+    },
+}
+
 REVIEWED_DIRECT_EXCLUSIONS = {
     "direct-shared-stores-providers-tools": (
         "(TestSessionsConfigTokenBudget and test_zero_budget) or "
@@ -427,6 +445,83 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         # superseded exact-registry case's 4.25.0 version runs in
         # tests/test_desktop_odin_4250_cases.py.
         " or (test_context_budget and test_floors_match_probe_evidence)"
+        # Odin 4.31.0-4.34.0, Desktop 1.11.0: his new files' cases that build the Discord bot,
+        # web chat, a bare tool loop or loop start, or an executor or catalog with no readiness
+        # (and four that would pass for that wrong reason).
+        " or (test_analyze_audio_tool and "
+        "(test_catalog_live_gate_and_reservation_even_with_warm_cache or "
+        "test_filled_strict_arguments_reach_handler or "
+        "test_host_uses_requester_lease_and_live_host_scope or "
+        "test_https_returns_receipt_and_typed_evidence or "
+        "test_invalid_arguments_fail_before_io or "
+        "test_omitted_extract_audio_ignores_filled_track or "
+        "test_scoped_clip_and_retained_reads or test_scoped_errors_and_live_gate_after_read "
+        "or test_stale_or_unauthorized_dispatch_fails_before_io or test_url_bad_response or "
+        "test_url_safe_errors_do_not_echo_source)) or (test_audio_capability and "
+        "test_same_gate_drives_startup_catalogue_and_discord_voice) or "
+        "(test_audio_checkpoint and "
+        "test_real_resume_reauthorizes_before_reading_scoped_original) or "
+        "(test_audio_delivery and "
+        "(test_concurrent_mcp_results_pair_with_calls_and_keep_private or "
+        "test_gateway_rejects_stale_client_and_retention_is_optional or "
+        "(test_native_result_survives_tool_cycle_only_within_its_run and loop))) or "
+        "(test_config_yaml11_quoting and "
+        "test_mcp_env_strings_survive_a_save_and_a_startup_load) or "
+        "(test_loop_stop_long_report and "
+        "(test_a_cut_at_the_marker_never_posts_a_fragment_of_it or "
+        "test_loop_stops_after_one_iteration_whatever_the_report_length)) or "
+        "(test_model_agnostic_failures and "
+        "(test_a_bad_index_on_any_item_never_settles_silence or "
+        "test_a_completion_with_a_malformed_item_releases_no_call or "
+        "test_a_decoder_refused_event_releases_no_buffered_call or "
+        "test_a_dropped_or_unroutable_fragment_releases_no_call or "
+        "test_a_final_output_that_replaces_a_call_with_a_refusal_refuses or "
+        "test_a_late_arguments_copy_after_a_refusal_still_refuses or "
+        "test_a_late_arguments_copy_never_reopens_a_closed_item or "
+        "test_a_loop_whose_answer_refuses_beside_a_bad_item_id_stops_refused or "
+        "test_a_malformed_completion_never_releases_calls_for_execution or "
+        "test_a_null_frame_never_settles_an_empty_reply or "
+        "test_a_null_item_id_on_a_frame_is_unbound or "
+        "test_a_populated_call_beside_a_refusal_still_runs or "
+        "test_a_refusal_beside_its_matching_call_still_runs_the_call or "
+        "test_a_string_fragment_still_assembles_the_whole_command or "
+        "test_an_object_without_a_type_never_settles_an_empty_reply or "
+        "test_arguments_with_a_gap_never_run or test_compatible_shapes_still_run_once or "
+        "test_disagreeing_or_unfinished_evidence_runs_nothing or "
+        "test_each_close_state_rule_rejects_on_its_own or "
+        "test_each_new_check_rejects_on_its_own or test_lossy_decoding_never_reaches_a_call "
+        "or test_malformed_items_in_any_representation_release_no_call or "
+        "test_matching_calls_without_every_copy_still_run_once or "
+        "test_one_call_runs_at_most_once_and_never_with_a_bad_id or "
+        "test_one_output_item_has_one_identity or "
+        "test_only_a_final_well_formed_completion_releases_calls or "
+        "test_orphan_call_frames_never_settle_silence or "
+        "test_streamed_calls_must_match_the_final_output or "
+        "test_the_final_copy_still_supplies_a_closed_calls_text or "
+        "test_two_distinct_calls_with_the_same_command_both_run)) or "
+        "(test_neutral_failure_paths and "
+        "(test_a_client_removed_between_loop_generations_reads_as_setup or "
+        "test_a_client_removed_mid_chat_is_setup_even_with_an_open_breaker or "
+        "test_a_refused_generation_ends_a_real_loop_after_one_attempt or "
+        "test_a_subsystem_marked_unavailable_reads_as_unavailable or "
+        "test_an_intake_timeout_never_shows_exception_text or "
+        "test_auto_resume_scrubs_the_reply_before_delivery_and_history or "
+        "test_background_summaries_keep_the_first_output_column or "
+        "test_chat_shows_the_neutral_sentence_while_the_log_keeps_the_detail or "
+        "test_guest_chat_failure_record_keeps_the_traceback or "
+        "test_guest_chat_refusal_reads_as_a_refusal or "
+        "test_handoff_and_loop_timeout_records_keep_their_tracebacks or "
+        "test_web_chat_preflight_rejection_reads_as_configuration)) or "
+        "(test_suspension_notice and "
+        "(test_runtime_notice_bounds_the_attempt_by_the_running_waiter or "
+        "test_runtime_notice_follows_the_managers_auto_resume_setting or "
+        "test_runtime_notice_states_the_retention_the_sweep_enforces or "
+        "test_runtime_notice_with_default_settings_is_unchanged))"
+        # Odin 4.32.0 (PR #823), Desktop 1.11.0: two agent vision cases superseded by the neutral
+        # failure text; their 4.34.0 versions run in tests/test_desktop_odin_4340_*.py.
+        " or (test_agent_native_vision and "
+        "(test_a_refusal_the_manager_cannot_act_on_fails_instead_of_resending or "
+        "test_a_request_that_cannot_fit_is_never_sent))"
     ),
     # Odin 4.27.0-4.27.4 (PRs #749-#754), Desktop 1.10.0: the superseded frozen computer
     # cases (their 4.30.0 versions run in tests/test_desktop_odin_4300_*.py), the three
@@ -501,6 +596,16 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         " or test_pooled_registration_error_reaps_client_and_releases_without_retry"
         " or test_pooled_exhausted_timeout_registers_legacy_master_and_releases"
         " or test_pooled_backoff_cancel_prevents_another_dispatch_and_releases))"
+        # Odin 4.32.0 (PR #823), Desktop 1.11.0: seven agent cases superseded by the neutral
+        # failure text and refusals that are never resent (one deleted by Odin); their 4.34.0
+        # versions run in tests/test_desktop_odin_4340_*.py.
+        " or (test_agent_context_overflow and "
+        "(test_second_overflow_uses_aggressive_target_then_existing_failure or "
+        "test_three_argument_callback_is_explicitly_unsupported)) or (test_agent_lifecycle "
+        "and (test_empty_message_exception_keeps_type_name or "
+        "test_recovery_terminal_error_sanitized or test_exception_fails_fast_no_second_call "
+        "or test_empty_string_exception_stores_readable_error or "
+        "test_timeout_stores_readable_error))"
     ),
 }
 
@@ -710,6 +815,22 @@ def _round3_case_retirements(root: Path, path: str, inherited_hash: str, value) 
 
 def _case_retirements(root: Path, path: str, inherited_hash: str, value) -> bool:
     """Exact review dispositions, canonical source case identities, no globs/params."""
+    if path in ODIN_4340_CASE_SOURCE_SHA256 and isinstance(value, list):
+        # The Odin 4.31.0-4.34.0 carry (Desktop 1.11.0) is a separate authority for its cases,
+        # as the earlier carries are below: each row is held to its own, none retired twice.
+        carried = [row for row in value
+                   if isinstance(row, dict) and row.get("reviewer") == ODIN_4340_REVIEWER]
+        earlier = [row for row in value if not any(row is mine for mine in carried)]
+        names = [row.get("case") for row in value if isinstance(row, dict)]
+        return (len(names) == len(value) == len(set(names))
+                and _carry_case_retirements(root, path, inherited_hash, carried,
+                                            ODIN_4340_REVIEWER, ODIN_4340_CASE_SOURCE_SHA256,
+                                            ODIN_4340_CASE_REASONS)
+                and _case_retirements_before_4340(root, path, inherited_hash, earlier))
+    return _case_retirements_before_4340(root, path, inherited_hash, value)
+
+
+def _case_retirements_before_4340(root: Path, path: str, inherited_hash: str, value) -> bool:
     if path in ODIN_4300_CASE_SOURCE_SHA256 and isinstance(value, list):
         # The Odin 4.27.0 carry (Desktop 1.10.0) is a separate authority for its cases, as
         # the Odin 4.22.0 carry is below: each row is held to its own, none retired twice.
@@ -881,11 +1002,18 @@ def _odin_4220_case_retirements(root: Path, path: str, inherited_hash: str, valu
 
 def _odin_4300_case_retirements(root: Path, path: str, inherited_hash: str, value) -> bool:
     """The Odin 4.27.0 carry's exact dispositions against the immutable source."""
+    return _carry_case_retirements(root, path, inherited_hash, value, ODIN_4300_REVIEWER,
+                                   ODIN_4300_CASE_SOURCE_SHA256, ODIN_4300_CASE_REASONS)
+
+
+def _carry_case_retirements(root: Path, path: str, inherited_hash: str, value, reviewer: str,
+                            sources: dict, reasons: dict) -> bool:
+    """One carry's exact dispositions against the immutable source: its reviewer and reasons."""
     if not isinstance(value, list):
         return False
     if not value:
         return True
-    if inherited_hash != ODIN_4300_CASE_SOURCE_SHA256.get(path):
+    if inherited_hash != sources.get(path):
         return False
     source = _regular(root, path).read_bytes()
     if _digest(source) != inherited_hash:
@@ -903,9 +1031,9 @@ def _odin_4300_case_retirements(root: Path, path: str, inherited_hash: str, valu
                 "case", "reviewer", "reason", "source_path", "source_sha256"}):
             return False
         case = row["case"]
-        expected_reason = ODIN_4300_CASE_REASONS.get(path, {}).get(case)
+        expected_reason = reasons.get(path, {}).get(case)
         if (not isinstance(case, str) or case not in cases
-                or row["reviewer"] != ODIN_4300_REVIEWER
+                or row["reviewer"] != reviewer
                 or row["source_path"] != path or row["source_sha256"] != inherited_hash
                 or expected_reason is None or row["reason"] != expected_reason):
             return False
@@ -1006,9 +1134,9 @@ def _full_adapter(root: Path, selector: str, path: str, inherited_hash: str,
             "tests/test_tool_parity.py":
                 "e734b9f088569c37109de900f8bbecf48d6d76885d29c23def4fadd8bf4b3849",
             "tests/desktop_adapters/tool_parity.py":
-                "7c2001e5c8ed18592361c8e9237bbac14d1b655dbb97b687e8ee61823b364730",
+                "7e5200cc0690b19d367fdaef86cdde3ffe3e54bcdb266cbcc1617e2cd94d1bff",
             "tests/test_desktop_tool_parity_adaptation.py":
-                "6badcfd685df1540a152526f090b3dcaa1f64db5b120a56c8566e56c7aa240ca",
+                "50920b6aec6372a127e3b7413ade74d6da4c8317ad137c0da5ef06049fd19a80",
         }
         return (_digest(_regular(root, path).read_bytes()) == inherited_hash
                 and all(_digest(_regular(root, name).read_bytes()) == digest

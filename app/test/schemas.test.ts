@@ -54,6 +54,16 @@ describe('bridge request validation', () => {
     expect(r.ok).toBe(true)
   })
 
+  it('carries a voice note flag on an attachment, and only as true or false', () => {
+    const note = (voice_note: unknown) => parseRequest(submitSchema, {
+      client_submission_id: uuid, conversation_id: 'c_1', text: '', attachments: [{ ref: 'a_1', add_to_knowledge: false, voice_note }]
+    }).ok
+    expect(note(true)).toBe(true)
+    expect(note(false)).toBe(true)
+    expect(note('yes')).toBe(false)
+    expect(note(1)).toBe(false)
+  })
+
   it('refuses unknown fields, bad IDs and oversized text', () => {
     expect(parseRequest(submitSchema, { client_submission_id: uuid, conversation_id: 'c_1', text: 'hi', extra: 1 }).ok).toBe(false)
     expect(parseRequest(submitSchema, { client_submission_id: 'not-a-uuid', conversation_id: 'c_1', text: 'hi' }).ok).toBe(false)

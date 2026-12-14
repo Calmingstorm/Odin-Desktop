@@ -30,6 +30,12 @@ Run the app as your ordinary desktop user, not root. The `.deb` declares its
 desktop-library and OpenSSH dependencies; let the package manager resolve them.
 AppImage users need `ssh` and `ssh-keygen` on the host for managed SSH.
 
+Audio input on Linux uses the system's FFmpeg in a sandbox, as Odin does: the `.deb`
+recommends `ffmpeg` (6.1 or newer), `bubblewrap` and `util-linux`. Without them, audio
+stays off (audio attachments are kept as ordinary files) and the app's log names the
+missing piece. AppImage users install those packages themselves to hear audio. The
+macOS and Windows apps bundle their own minimal FFmpeg build.
+
 A working **Linux Secret Service keyring** is required to save credentials. There
 is no plaintext fallback. The app bundles its normal Python runtime, engine
 dependencies, tool browser and search resources; you do not need Python or Node

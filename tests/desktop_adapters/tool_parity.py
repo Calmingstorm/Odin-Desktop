@@ -23,6 +23,8 @@ DESKTOP_BINDINGS = '''
 REMOVED = {"purge_messages", "set_permission", "add_reaction", "create_poll"}
 RENAMED = {"read_channel": "read_conversation"}
 DESKTOP_ORDER = [RENAMED.get(n, n) for n in EXPECTED_TOOL_ORDER if n not in REMOVED]
+# Odin 4.33.0 (PR #835): analyze_audio, the new built-in, follows analyze_image.
+DESKTOP_ORDER.insert(DESKTOP_ORDER.index("analyze_image") + 1, "analyze_audio")
 REPINNED_TOOL_HASHES = {
     "post_file": "13e3821eb39f5d76",  # C: post_file row; Odin 4.24.0 (#737): attachment source
     "generate_file": "11fc964044da81c5",  # C: generate_file row
@@ -31,9 +33,9 @@ REPINNED_TOOL_HASHES = {
     "search_history": "884752bfda013ff5",  # C: search_history row
     "delegate_task": "2fafd699ad19ee4c",  # C: delegate_task row
     "browser_screenshot": "67b9253438eb2e4a",  # C: browser_screenshot row
-    "spawn_agent": "05c16de3ff89fdeb",  # C: spawn_agent row; Odin 4.19: names report_to_parent; 4.25: gpt-6.1-terra; 4.30: gpt-6.2
+    "spawn_agent": "98f7c382407eba60",  # C: spawn_agent row; Odin 4.19: names report_to_parent; 4.25: gpt-6.1-terra; 4.30: gpt-6.2; 4.31: gpt-6.3
     "generate_image": "52ce55c45ed09b71",  # C: generate_image row
-    "get_tool_output": "4eecb61f7fb75982",  # C: get_tool_output row; Odin 4.19.1: up to 24 hours
+    "get_tool_output": "a609788647e5c081",  # C: get_tool_output row; Odin 4.19.1: up to 24 hours; 4.33.0: audio pages
     "read_conversation": "8b9fa51606740965",  # C: read_channel rename + interface
     "manage_list": "2142fd3e97fa29c0",  # Odin 4.14 #641: delete removes a list; clear only empties it
     "apply_patch": "ef2d5df0f3e3b668",  # Odin 4.15 #655/#657: Linux/macOS no-replace, case-only moves
@@ -42,13 +44,14 @@ REPINNED_TOOL_HASHES = {
     "search_audit": "62bccb5370452af1",  # Odin 4.20.0 (PR #671): one result per call
     "kill_agent": "a09fb31f1e55ef0c",  # Odin 4.20.0 (PR #671): a kill stops the agents' jobs
     "wait_for_agents": "0c3332bec54626bf",  # Odin 4.26.0 (PR #748): return_when any, fuller previews
+    "analyze_audio": "ebe04276e7456e58",  # Odin 4.33.0 (PR #835): the new built-in, Odin's own bytes
 }
 assert set(REPINNED_TOOL_HASHES) == {
     "post_file", "generate_file", "schedule_task", "update_schedule", "search_history",
     "delegate_task", "browser_screenshot", "spawn_agent", "generate_image",
     "get_tool_output", "read_conversation", "manage_list", "apply_patch", "validate_action",
-    "send_to_agent", "search_audit", "kill_agent", "wait_for_agents",
-}, "Only the reviewed eighteen definitions may be re-pinned"
+    "send_to_agent", "search_audit", "kill_agent", "wait_for_agents", "analyze_audio",
+}, "Only the reviewed nineteen definitions may be re-pinned"
 DESKTOP_TOOL_HASHES = {
     RENAMED.get(n, n): h for n, h in EXPECTED_TOOL_HASHES.items() if n not in REMOVED
 }
@@ -84,6 +87,8 @@ REVIEWED_SUBSTITUTIONS = (
 
         return catalog_names(**config_kwargs)'''),
     ("len(names) == len(EXPECTED_TOOL_ORDER) - len(self.GATED)", "len(names) == len(DESKTOP_ORDER) - len(self.GATED)"),
+    # Odin 4.33.0 (PR #835): analyze_audio is offered only with a listening provider, like email.
+    ('GATED = {"email_send", "email_search", "email_read",', 'GATED = {"email_send", "email_search", "email_read", "analyze_audio",'),
     ("assert get_tool_definitions() is baseline", "assert get_tool_definitions() == baseline"),
     ('''        first = get_tool_definitions()
         assert get_tool_definitions() is first, "cache must return the same object"''',

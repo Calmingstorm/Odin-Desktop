@@ -54,9 +54,45 @@ uses the connected core's advertised limits. Upload success does not guarantee
 that every MIME type, archive or document can be understood. PDF handling may
 need its [first-use download](install.md#choose-a-format).
 
-Deleting a staged attachment or conversation, or resetting model context, does
+Removing an attachment before you send discards its upload, and an upload that is
+never sent is deleted after 24 hours. A sent attachment, a voice note included, stays
+with its conversation until you delete the conversation. Deleting the conversation
+deletes its attachments' local copies with it: the uploads, the copies kept to listen
+again, its attachment workspace and its saved draft. Deleting a staged
+attachment or conversation, or resetting model context, does
 not delete a retained knowledge source. Use Knowledge controls for that. Providers
 and remote tools may receive file content; attachments are not a local-only promise.
+
+## Send a voice note or audio
+
+With Codex as the provider, Odin hears audio: a voice note you record, or an audio
+file you attach (WAV, MP3, M4A and other MP4 audio, WebM, Ogg and Opus, FLAC and
+AIFF). A WebM or MP4 counts as audio when it holds only audio. An attached video is
+kept so he can listen to its sound when you ask.
+
+1. Choose the microphone button beside **Attach files**. On macOS, the system asks
+   once whether Odin may use the microphone.
+2. Speak, then choose **Done** to keep the take or **Discard** to drop it. A voice
+   note can run up to 19 minutes 40 seconds. Its place in the tray is held from the
+   start; when a message already carries the most attachments Odin takes, the
+   button says so instead of recording.
+3. The voice note appears in the tray with a player; play it back or remove it.
+   **Send** waits until it is there.
+4. Send. A voice note is the message itself: if it can't be heard and you typed
+   nothing, Odin says why instead of answering a message he never got.
+
+The microphone is used only while recording: **Done**, **Discard**, switching
+conversations and closing the window all release it. Each audio attachment of a
+message you send says how it was heard: **heard**, **heard to** a point (the rest can
+follow), **kept to listen to later**, **delivery unknown** (the send's outcome was lost
+on the way; it is never sent twice), or **not heard** and why. The labels
+show while the app stays open. A request held through a model outage shows them once a resume
+settles it. Ask Odin to listen to a file
+again, a file on a managed host or a public HTTPS link, and he uses `analyze_audio`.
+With a provider that cannot listen, audio is an ordinary file and that tool is not
+offered. The copies Odin keeps to listen again are kept for up to 24 hours
+(shorter if attachment retention is shorter); the attachment itself stays with its
+conversation, as above.
 
 ## Steer, queue, stop and resume
 
@@ -82,6 +118,17 @@ action because no reply arrived. See [Recovery](recovery.md).
 An interrupted request may offer **Resume** using preserved input, checkpoints
 and remaining budgets. Unknown effects, missing input or incompatible/expired
 state can block it. A disabled Resume is not permission to start a fresh copy.
+Typing `resume` or `continue` alone does the same for the latest stopped request.
+It continues that request as it was, so it takes no attachments: with a voice note
+or a file in the tray, the app says so and keeps them. Use **Resume** (or the word
+alone), or send them with other words.
+
+If a message's reply is lost (the app reconnects before the core answers), its
+attachments stay in the tray, marked as sent and waiting for the answer, and are
+not sent again. They go once the core says it accepted the message, and come back,
+with your caption, if it refused it; what you have typed or deleted since is kept.
+You can still remove them while they wait. While a message is on its way, Send
+waits for it, also after you leave the chat and come back, so nothing goes twice.
 
 ## Read, copy and save results
 

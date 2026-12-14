@@ -1,5 +1,83 @@
 # Changelog
 
+## [1.11.0]
+
+**Odin listens: voice notes, audio files and recordings, and a record button.** Linux, Windows and macOS
+(Odin 4.31.0 through 4.34.0).
+
+- **Audio input, on all three platforms.** With Codex as the provider, Odin hears the audio files you attach (WAV,
+  MP3, M4A and other MP4 audio, WebM, Ogg and Opus, FLAC and AIFF). A WebM or MP4 counts as audio when its streams
+  are audio only; an attached video is kept so he can listen to its sound when asked. With the new `analyze_audio` tool he can listen again later, with an optional question and time
+  range, to a recording you attached, a file on a managed host or a public HTTPS link. `gpt-6.3-astra` hears audio
+  directly; another Codex model gets notes from a separate `gpt-6.3-astra` listening request and keeps its place.
+  Each audio attachment says how it was heard, while the app stays open: heard, heard to a point (the rest can
+  follow), kept to listen to later, delivery unknown (a send whose outcome was lost; it is never sent twice), or not
+  heard and why. A request held through a model outage shows it once a resume settles it. With a provider that cannot listen, audio goes as an ordinary file, as before, and
+  `analyze_audio` is not offered.
+- **A record button.** The microphone button beside Attach records one voice note at a time, up to 19 minutes 40
+  seconds. The take goes to the tray of the conversation it started in, where you can play it back or remove it
+  before sending. Its place in the tray is held from the start, so a long take is never lost to a full message, and
+  Send waits until the take is in the tray. A voice note is the message, as a voice message is on Discord: if it can't be heard and you typed
+  nothing, Odin says why instead of answering a message he never got. The microphone is on only while recording:
+  Done, Discard, switching conversations and closing the window all release it, and the app still refuses the
+  camera, the screen and every other permission. On macOS, the system asks once whether Odin may use the microphone.
+- **The audio worker is isolated on every platform.** FFmpeg reads untrusted media, so each run is fenced in:
+  - Linux, as in Odin: the system's FFmpeg 6.1 or newer under bubblewrap and prlimit. The deb recommends `ffmpeg`,
+    `bubblewrap` and `util-linux`; without them audio input stays off and Odin's log names the
+    missing piece.
+  - macOS: Desktop's own FFmpeg 7.1.6 build, under a deny-by-default sandbox profile (no network, no files but its
+    input and output, no other programs), with CPU-time, file-size and memory limits and its own deadline. macOS
+    cannot cap address space this small, so the worker's memory footprint is checked every 2 ms and its peak again at
+    the end: a run that passes 768 MiB is stopped and refused. A run can pass the limit briefly before a check sees
+    it (about 50 MiB in tests); a footprint that can't be read stops the run as a setup failure.
+  - Windows: the same FFmpeg build, each run in a new, less-privileged AppContainer of its own (deleted afterwards),
+    in a Job that caps committed memory at 768 MiB, CPU time and processes and ends the run if Odin exits, with
+    Win32k and other mitigations on. Windows has no per-file size limit, so the Job's writes are checked about every
+    millisecond and each output's size again at the end: a run past its output limit is stopped and refused. A run
+    can write a little past it before a check sees it; writes that can't be counted stop the run as a setup failure.
+  - The FFmpeg build is minimal (LGPL; audio decoders only; it reads and writes only through pipes, with no network)
+    and is built from the pinned, signature-checked FFmpeg 7.1.6 release. Its exact source, recipe and build records
+    are attached to this release.
+- **GPT-6.3 Astra leads every Codex model list** (Odin 4.31.0): the main chat, agent and background-work pickers,
+  and the candidates automatic agent selection uses when you haven't chosen any. A list of models you chose is not
+  changed, and new profiles keep their defaults.
+- **MCP tool limits go higher** (Odin 4.34.0): up to 256 tools from one server and 512 in total (Settings → MCP; the
+  defaults stay 40 and 40). A server may list up to 256 tools. Codex replies that repeat a large tool catalog are read
+  in full, up to 8 MiB per line.
+- **Fixes from Odin 4.31.0 to 4.33.0:**
+  - When a model request fails, Odin says so in the first person and names no model, provider or error; the detail
+    stays in the log. A request the model refuses is never resent, and an agent tells its parent a short reason.
+  - A reply the model cut short ends with "[This response was cut off before it finished.]".
+  - The history note for a turn kept through a model outage follows your resume settings, and an automatically
+    resumed answer that used tools is stored whole.
+  - Command and tool results keep their first line's indentation, and reading a running job's long unbroken output
+    no longer freezes Odin.
+  - A one-time schedule that fails with an exception carrying no message keeps its retry, and the scheduled
+    infrastructure digest uses macOS commands on macOS hosts.
+  - Audit search finds accented and non-Latin keywords; an MCP result's resource link keeps its address and name, and
+    a text with a broken emoji half no longer fails the call.
+  - A knowledge document re-saved with only a letter-case correction replaces the old one.
+  - Settings values such as `on` or `1:30` are saved so they read back as written, and a save that would not read
+    back the same is refused, so a save can't leave Odin unable to start.
+  - Fetching a URL also refuses multicast and reserved addresses.
+- **Fixes in Desktop:**
+  - Stop reaches a request from the moment it starts, also while its attachments are being prepared: stopped before
+    its turn starts, it sends nothing to the model (not even a history summary). It used to answer that the request
+    wasn't running, and the request went on. A stopped request is recorded as stopped even with turn durability off.
+    A request stopped while it keeps an audio or video copy waits for that copy to be written, so deleting the
+    conversation afterwards deletes it too.
+  - Removing an attachment before sending discards its upload, and an upload that is never sent (left when the app
+    closed, say) is deleted after 24 hours. Both used to stay in the profile.
+  - Deleting a conversation deletes its attachments' local copies (the copies kept to listen again and its attachment
+    workspace) and its saved draft, as well as its uploads.
+  - `continue` or `resume` alone with attachments in the tray no longer resumes stopped work and drops them: it is
+    refused with the way out (Resume, or other words), and the attachments stay. The refusal stays that message's
+    answer if it is sent again.
+  - A message whose reply was lost keeps its attachments in the tray, marked as sent and waiting, until the answer
+    arrives: they go once it is accepted, and come back with the caption if it is refused (unless you typed or
+    deleted something since). They are never sent twice, and you can still remove them. While a message is on its
+    way, Send waits for it, also after you leave the chat and come back.
+
 ## [1.10.0]
 
 **Computer use keeps its place between replies, and GPT-6.2 is here.** Linux, Windows and macOS (Odin 4.27.0

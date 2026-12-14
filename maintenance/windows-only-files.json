@@ -1,6 +1,9 @@
 [
   "src/desktop/platform/win32.py",
   "src/desktop/platform/windows.py",
+  "src/desktop/platform/windows_audio.py",
+  "src/desktop/platform/windows_audio_source.py",
+  "src/desktop/platform/windows_audio_store.py",
   "src/desktop/platform/windows_authority.py",
   "src/desktop/platform/windows_desktop.py",
   "src/desktop/platform/windows_dirfd.py",

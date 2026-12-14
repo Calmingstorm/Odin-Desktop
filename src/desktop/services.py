@@ -43,6 +43,23 @@ from .platform.variants import windows_variant
 log = get_logger("desktop.services")
 
 
+class DesktopChannelState(ChannelStateRegistry):
+    """Odin's registry, with one addition for Desktop 1.11.0: a request is bound for cancellation
+    when its execution starts, before its attachments are prepared (an audio worker can take a
+    while), and the runner binds the same request again when its turn starts. A stop delivered
+    in between belongs to that request, so the runner's binding keeps it: the turn ends at its
+    first iteration, before any provider call, as any stopped turn does."""
+
+    def set_active_request(self, channel_id, request_id, cancel_event=None):
+        carried = (self.active_requests.get(channel_id) == request_id
+                   and self._cancel_request_ids.get(channel_id) == request_id
+                   and self.is_cancelled(channel_id))
+        event = super().set_active_request(channel_id, request_id, cancel_event)
+        if carried:
+            event.set()
+        return event
+
+
 class _ReadyPolicy(BuiltinToolPolicy):
     """Use actual owners and the same live switches at offer and dispatch."""
 
@@ -374,18 +391,26 @@ class EngineServices:
     async def _run_turn(self, message, content, image_blocks):
         d = self.deps
         cid, uid = message.conversation_id, message.owner_id
+        # 1.11.0: a request stopped before its turn starts (while its attachments were prepared,
+        # say) runs no model-backed history work (compaction): the runner ends it at its first
+        # iteration, as any stopped turn, from the history as it stands.
+        stopped = (d.channel_state.active_requests.get(cid) == message.request_id
+                   and d.channel_state.is_cancelled(cid))
         trace = d.turn_recorder._new_context_trace()
         if trace is None:
             prompt = d.prompt_builder.build_full_prompt(
                 conversation_id=cid, user_id=uid, query=content)
-            history = await d.sessions.get_task_history(cid, max_messages=160, current_query=content)
+            history = (d.sessions.get_history(cid)[-1:] if stopped else
+                       await d.sessions.get_task_history(cid, max_messages=160,
+                                                         current_query=content))
         else:
             with trace.phase("system_prompt"):
                 prompt = d.prompt_builder.build_full_prompt(
                     conversation_id=cid, user_id=uid, query=content, trace=trace)
             with trace.phase("history"):
-                history = await d.sessions.get_task_history(
-                    cid, max_messages=160, current_query=content, trace=trace)
+                history = (d.sessions.get_history(cid)[-1:] if stopped else
+                           await d.sessions.get_task_history(
+                               cid, max_messages=160, current_query=content, trace=trace))
         if image_blocks and history and history[-1]["role"] == "user":
             text = history[-1]["content"]
             history[-1] = {"role": "user", "content": list(image_blocks) + [
@@ -441,9 +466,14 @@ class EngineServices:
             saved = response if tools else response[:CHAT_RESPONSE_MAX_CHARS]
         elif (d.turn_store is not None
               and d.turn_store.turn_status_sync(message.turn_key) == "SUSPENDED"):
-            note = f" after using tools ({', '.join(tools[:5])})" if tools else ""
-            saved = ("[Previous request was interrupted by a model-capacity "
-                     f"outage{note}. Its work is PRESERVED and resumable.]")
+            # Odin 4.32.0 (#786): the note names the resume paths that exist under the
+            # resume settings the runner was attached with.
+            from types import SimpleNamespace
+
+            from ..discord.intake_pipeline import preserved_turn_marker
+
+            saved = preserved_turn_marker(list(tools), SimpleNamespace(
+                resume_settings=getattr(self.runner, "_resume_settings", None)))
         elif tools:
             saved = (f"[Previous request used tools ({', '.join(tools[:5])}) "
                      "but encountered an error. The user may ask to retry.]")
@@ -556,7 +586,7 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
     register_user_presets({name: preset.model_dump()
                            for name, preset in cfg.personality.user_presets.items()})
     paths.create_private()
-    state = channel_state or getattr(runtime, "channel_state", None) or ChannelStateRegistry()
+    state = channel_state or getattr(runtime, "channel_state", None) or DesktopChannelState()
     reflector = getattr(runtime, "reflector", None) or ConversationReflector(
         str(paths.data_dir / "learned.json"), max_entries=cfg.learning.max_entries,
         consolidation_target=cfg.learning.consolidation_target,
@@ -638,6 +668,17 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         lambda agent_ids: executor._ensure_process_registry().reap_agent_jobs(agent_ids)
     )
     loops = getattr(runtime, "loop_manager", None) or LoopManager(agents_enabled=True)
+    from ..audio.store import configure_audio_store
+
+    try:
+        # Odin 4.33.0: upload clips kept for re-listening (attachments.retention_hours, read
+        # live), private to the profile, under its data directory.
+        configure_audio_store(
+            paths.data_dir, retention_seconds=cfg.attachments.retention_hours * 3600,
+            live_retention=lambda: get_config().attachments.retention_hours * 3600,
+        )
+    except (ValueError, OSError):
+        log.warning("Audio retention unavailable; uploads will be usable for one turn only")
     trajectories = getattr(runtime, "trajectory_saver", None) or TrajectorySaver(str(paths.data_dir / "trajectories"))
     agent_trajectories = getattr(runtime, "agent_trajectory_saver", None) or AgentTrajectorySaver(
         str(paths.data_dir / "agent_trajectories"))
@@ -830,7 +871,14 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
     prompt = PromptBuilder(get_config=get_config, context_loader=context, reflector=reflector,
         skill_manager=skills, tool_executor=executor, channel_state=state,
         get_codex_client=lambda: gateway.codex_client, host_registry=hosts, host_access_manager=access)
+    def audio_provider() -> str | None:
+        # Odin 4.33.0: the serving provider gates listening (Codex only), read per call.
+        serving = gateway.capture_serving_identity()
+        return serving.provider if serving.client is not None else None
+
+    executor.audio_provider = audio_provider
     catalog = _ReadyCatalog(policy=policy, get_config=get_config, skill_manager=skills,
+        get_audio_provider=audio_provider,
         get_mcp_definitions=mcp.get_tool_definitions if mcp else None,
         computer_available=lambda: bool(getattr(owners.get("computer"),
                                                 "published_available", False)),

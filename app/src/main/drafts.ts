@@ -8,6 +8,8 @@ const MAX_DRAFTS = 500
 export class DraftStore {
   private drafts: Record<string, string>
   private timer: NodeJS.Timeout | null = null
+  /** Conversations deleted this session: a late write for one is ignored. */
+  private readonly gone = new Set<string>()
 
   constructor(
     private readonly path: string,
@@ -22,12 +24,19 @@ export class DraftStore {
 
   /** Saves soon; a burst of keystrokes becomes one write. An empty draft is removed. */
   set(conversationId: string, text: string): void {
+    if (this.gone.has(conversationId)) return
     const value = text.slice(0, MAX_DRAFT_CHARS)
     delete this.drafts[conversationId] // re-inserting keeps the most recently edited last
     if (value) this.drafts[conversationId] = value
     const ids = Object.keys(this.drafts)
     for (const id of ids.slice(0, Math.max(0, ids.length - MAX_DRAFTS))) delete this.drafts[id]
     this.schedule()
+  }
+
+  /** Its conversation was deleted: its draft is removed from the file, and nothing writes it back. */
+  forget(conversationId: string): void {
+    this.set(conversationId, '')
+    this.gone.add(conversationId)
   }
 
   /** Writes now, for example before the app exits. */

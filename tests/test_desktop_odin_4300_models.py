@@ -6,11 +6,12 @@ form (Desktop's Config has no Discord section and its served built-ins are the d
 catalogue under the agent-axis policy), next to the Desktop surfaces Odin does not have: the
 projected catalogue the app's model pickers read, and models.main.set.
 
-Odin 4.30.0 also supersedes four of tests/test_desktop_odin_4250_cases.py's list cases: the
-one-order check runs here with the 4.30.0 order; Odin's own 4.30.0 floor and hint-catalogue
-cases run in tests/test_desktop_odin_4300_context_budget.py and
-tests/test_desktop_odin_4300_model_hints.py, and his legacy-defaults case in
-tests/test_desktop_odin_4300_agent_tool_policy_branch_coverage.py.
+Odin 4.30.0 also supersedes four of tests/test_desktop_odin_4250_cases.py's list cases; Odin
+4.31.0 (PR #797, Desktop 1.11.0) puts gpt-6.3-astra first, which supersedes this file's one-order
+and rendered-catalogue cases and changes its allowlist case. Their 4.31.0 versions run in
+tests/test_desktop_odin_4340_models.py; Odin's own floor and hint-catalogue cases run in
+tests/test_desktop_odin_4340_context_budget.py and tests/test_desktop_odin_4340_model_hints.py,
+and his legacy-defaults case in tests/test_desktop_odin_4340_agent_tool_policy_branch_coverage.py.
 """
 from __future__ import annotations
 
@@ -33,10 +34,8 @@ from src.config.schema import (
 from src.desktop.openrouter_admin import _project_model_catalogue
 from src.discord.native_tools.agents_tasks import _spawn_pair_error
 from src.llm.context_budget import resolve_context_budget
-from src.tools.agent_tool_policy import agent_allowlist_entries, apply_agent_axis_policy
 from src.tools.defs.agents import SPAWN_MODEL_DESCRIPTIONS
 from src.tools.model_hints import seed_entry
-from src.tools.registry import get_documentation_tool_definitions
 from src.web.api import llm_admin
 from tests import test_desktop_model_settings as model_settings
 
@@ -44,10 +43,6 @@ service = model_settings.service
 
 ASTRA, SOL = "gpt-6.2-astra", "gpt-6.2-sol"
 NEW = (ASTRA, SOL)
-ORDER = [
-    ASTRA, SOL, "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna",
-    "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
-]
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -60,23 +55,6 @@ def _raw_catalogue(config):
     return llm_admin._model_catalogue(
         SimpleNamespace(config=config), codex_configured=True, ollama_configured=False,
     )
-
-
-def _rendered_spawn(agents):
-    # Desktop's served built-ins: the documentation catalogue under the agent-axis policy.
-    config = Config(openai_codex={"enabled": True}, agents=agents)
-    definitions = apply_agent_axis_policy(get_documentation_tool_definitions(), config)
-    return next(d for d in definitions if d["name"] == "spawn_agent")
-
-
-def test_every_codex_model_list_shares_one_order_with_gpt_6_2_first():
-    config = Config()
-    raw = _raw_catalogue(config)
-    assert [row["ref"] for row in raw["codex"]] == ORDER
-    assert [row["ref"] for row in _project_model_catalogue(config, raw)["codex"]] == ORDER
-    assert [model for model, _description in SPAWN_MODEL_DESCRIPTIONS] == ORDER
-    empty = SimpleNamespace(agents=SimpleNamespace(auto_model_allowlist=[]))
-    assert agent_allowlist_entries(empty) == ORDER
 
 
 @pytest.mark.parametrize("model", NEW)
@@ -106,29 +84,6 @@ def test_a_none_pair_for_gpt_6_2_never_loads(model):
         Config(llm_provider={"model": model}, openai_codex={"reasoning_effort": "none"})
     assert Config(llm_provider={"model": model},
                   openai_codex={"reasoning_effort": "max"}).llm_provider.model == model
-
-
-def test_rendered_auto_catalogue_offers_gpt_6_2_first_with_their_seed_hints():
-    spawn = _rendered_spawn({"model": "auto"})
-    model = spawn["input_schema"]["properties"]["model"]
-    assert model["enum"][:3] == [ASTRA, SOL, "gpt-6-astra"]
-    for name in NEW:
-        entry = seed_entry(name)
-        assert f"{name} = {entry['property_hint']}" in model["description"]
-        assert f"{name} ({entry['clause_hint']})" in spawn["description"]
-    # The clause lists them in the same order as the enum.
-    assert spawn["description"].index(f"{ASTRA} (") < spawn["description"].index(
-        f"{SOL} (") < spawn["description"].index("gpt-6-astra (")
-
-
-def test_explicit_allowlist_without_gpt_6_2_does_not_advertise_them():
-    allowlist = ["gpt-6.1-sol", "gpt-6-luna"]
-    spawn = _rendered_spawn({"model": "auto", "auto_model_allowlist": allowlist})
-    model = spawn["input_schema"]["properties"]["model"]
-    assert model["enum"] == ["gpt-6.1-sol", "gpt-6-luna"]
-    for name in NEW:
-        assert name not in model["description"]
-        assert name not in spawn["description"]
 
 
 @pytest.mark.parametrize("model", NEW)

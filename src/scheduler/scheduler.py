@@ -148,6 +148,16 @@ MAX_BACKOFF_SECONDS = 3600  # cap at 1 hour
 DEFAULT_FAILURE_ALERT_THRESHOLD = 3  # alert after N consecutive failures
 
 
+def _failure_text(error: BaseException) -> str:
+    """Describe a failed run; never blank, since a blank error reads as success.
+
+    Some exceptions carry no message at all: an aiohttp total timeout raises a
+    bare ``TimeoutError`` whose ``str()`` is ``''``. Its class name stands in.
+    """
+    text = str(error)
+    return text if text.strip() else type(error).__name__
+
+
 class NonRetryableScheduleError(RuntimeError):
     """A failed scheduled effect that automation must never replay."""
 
@@ -2001,7 +2011,7 @@ class Scheduler:
                 ),
                 duration_ms=duration_ms,
                 **({"run_binding": schedule["run_binding"]} if self.desktop_recovery else {}),
-                error=str(e),
+                error=_failure_text(e),
                 retry_attempt=(
                     retry_attempt if retry_attempt and schedule.get("max_retries", 0) > 0 else 0
                 ),
@@ -2048,7 +2058,7 @@ class Scheduler:
                 ),
                 duration_ms=duration_ms,
                 **({"run_binding": schedule["run_binding"]} if self.desktop_recovery else {}),
-                error=str(e),
+                error=_failure_text(e),
                 retry_attempt=retry_attempt if schedule.get("max_retries", 0) > 0 else 0,
             )
 
@@ -2067,7 +2077,7 @@ class Scheduler:
         """Track failure and schedule retry if within limits."""
         now = datetime.now(UTC)
         schedule["consecutive_failures"] = schedule.get("consecutive_failures", 0) + 1
-        schedule["last_error"] = str(error)[:500]
+        schedule["last_error"] = _failure_text(error)[:500]
         schedule["last_error_at"] = now.isoformat()
         if self.desktop_recovery:
             schedule["settlement"] = (

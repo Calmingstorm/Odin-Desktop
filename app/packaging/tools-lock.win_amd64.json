@@ -13,8 +13,17 @@
     "support_decision": "Private disposable phase-4 candidate only. Public phase-5 release blocked pending explicit reviewed acceptance or supplier replacement. GitHub prerelease=false is not production support.",
     "signature_status": "Native Authenticode publisher verification remains required; archive digest is integrity, not authenticity.",
     "closure_policy": "Only ssh and ssh-keygen clients, imported libcrypto.dll and LICENSE/NOTICE. No server, agent, scripts, services, ACL installers, PKCS11 or hardware-key helpers. Audit system DLL imports against Win11 baseline.",
-    "executables": ["ssh.exe", "ssh-keygen.exe"],
-    "files": ["ssh.exe", "ssh-keygen.exe", "libcrypto.dll", "LICENSE.txt", "NOTICE.txt"],
+    "executables": [
+      "ssh.exe",
+      "ssh-keygen.exe"
+    ],
+    "files": [
+      "ssh.exe",
+      "ssh-keygen.exe",
+      "libcrypto.dll",
+      "LICENSE.txt",
+      "NOTICE.txt"
+    ],
     "closure_sha256": "e0f92bec5b51f2012af6ff6b0bf62ecaca0cc17b9e89129244eced4ae8cd2b5e"
   },
   "curl": {
@@ -38,10 +47,68 @@
       "verified_archive_sha256": "f38b0ac2e3a280fd414b607c874a21e6dd4d1ed0e2ae622afbf0020917446561"
     },
     "closure_policy": "curl.exe statically links third-party libraries; imported API sets/system DLLs require Win11 baseline audit. No unused libcurl DLL, trurl, wcurl, headers or libraries. Ship pinned CA and all supplier dependency notices.",
-    "executables": ["curl.exe"],
-    "files": ["bin/curl.exe", "bin/curl-ca-bundle.crt", "COPYING.txt", "BUILD-MANIFEST.txt", "BUILD-HASHES.txt", "README.txt", "dep/brotli/LICENSE.txt", "dep/certdata/LICENSE.url", "dep/libpsl/COPYING.txt", "dep/libressl/COPYING.txt", "dep/libssh2/COPYING.txt", "dep/nghttp2/COPYING.txt", "dep/nghttp3/COPYING.txt", "dep/ngtcp2/COPYING.txt", "dep/psl/LICENSE.txt", "dep/trurl/COPYING.txt", "dep/zlibng/LICENSE.md", "dep/zstd/LICENSE.txt"],
+    "executables": [
+      "curl.exe"
+    ],
+    "files": [
+      "bin/curl.exe",
+      "bin/curl-ca-bundle.crt",
+      "COPYING.txt",
+      "BUILD-MANIFEST.txt",
+      "BUILD-HASHES.txt",
+      "README.txt",
+      "dep/brotli/LICENSE.txt",
+      "dep/certdata/LICENSE.url",
+      "dep/libpsl/COPYING.txt",
+      "dep/libressl/COPYING.txt",
+      "dep/libssh2/COPYING.txt",
+      "dep/nghttp2/COPYING.txt",
+      "dep/nghttp3/COPYING.txt",
+      "dep/ngtcp2/COPYING.txt",
+      "dep/psl/LICENSE.txt",
+      "dep/trurl/COPYING.txt",
+      "dep/zlibng/LICENSE.md",
+      "dep/zstd/LICENSE.txt"
+    ],
     "closure_sha256": "f4c4fcc999102606e77c29774d3f44fe70ea0327f03415128920139a4a257fa5",
-    "ca_bundle": {"path": "curl-ca-bundle.crt", "size": 188900, "sha256": "1fdcf2a55c9806c4c1e8391cb283871ee3b209d68a2879ce4c0898d949de2545"}
+    "ca_bundle": {
+      "path": "curl-ca-bundle.crt",
+      "size": 188900,
+      "sha256": "1fdcf2a55c9806c4c1e8391cb283871ee3b209d68a2879ce4c0898d949de2545"
+    }
   },
-  "closure_inventory_format": "sorted source-relative file records path,size,sha256; json sort_keys=True separators=(',',':')"
+  "closure_inventory_format": "sorted source-relative file records path,size,sha256; json sort_keys=True separators=(',',':')",
+  "ffmpeg": {
+    "version": "7.1.6",
+    "source": "build",
+    "build_env": "ODIN_FFMPEG_WINDOWS_BUILD",
+    "recipe": "app/packaging/ffmpeg",
+    "target": "windows-x64",
+    "license": "LGPL-2.1-or-later AND MinGW-w64 runtime and GCC runtime library notices",
+    "provenance": "Built from the pinned FFmpeg 7.1.6 release (SHA-256 and the FFmpeg release signature, signer FCF986EA15E6E293A5644F10B4322F04D67658D8, verified before extraction) by app/packaging/ffmpeg/build-windows.sh: a digest-pinned Debian builder, a dated Debian snapshot and exact MinGW packages. Rebuilds are byte-identical, so the executables are pinned here; the CI build must reproduce them.",
+    "closure_policy": "ffmpeg.exe and ffprobe.exe, one minimal LGPL configuration (fd and pipe protocols only, no network, no autodetected libraries), importing KERNEL32, bcrypt and msvcrt only, plus the build's notices and manifest. The audio worker runs them in a per-run AppContainer and Job (src/desktop/platform/windows_audio.py).",
+    "executables": [
+      "ffmpeg.exe",
+      "ffprobe.exe"
+    ],
+    "files": [
+      "ffmpeg.exe",
+      "ffprobe.exe",
+      "COPYING.LGPLv2.1",
+      "COPYING.gcc-runtime",
+      "COPYING.mingw-w64",
+      "NOTICE",
+      "manifest.json"
+    ],
+    "sha256": {
+      "ffmpeg.exe": "b6a01839ea088420056b86b05410a9172fa47368a33f0d2e06aa13550b68179c",
+      "ffprobe.exe": "c357f612621bf078d37768e463f4ce772f155280e761a4f3c4fd4665af23529e"
+    },
+    "notice_sha256": {
+      "COPYING.LGPLv2.1": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+      "COPYING.gcc-runtime": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a",
+      "COPYING.mingw-w64": "f27a58667538b6913ea23cb9e07e270922761ebf7c22d94bda7f819aaf08ea08",
+      "NOTICE": "c4ec3a5694529675bf1b9606369f04cdfc99f452ddfff06bc18cb307e5fde13b"
+    }
+  }
 }

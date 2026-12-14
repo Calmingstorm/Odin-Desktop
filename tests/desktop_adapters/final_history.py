@@ -23,9 +23,6 @@ SELECTIONS = {
     "test_evaluative_discipline_prompt": [
         "test_system_prompt_and_workspace_share_runtime_install_root"
     ],
-    "test_loop_error_sanitization": [
-        "TestLoopManagerErrorTextSanitized.test_history_and_channel_posts_carry_no_markup"
-    ],
     "test_scheduler_agents_reliability": [
         "test_shutdown_cancels_and_awaits_loop_tasks",
         "test_stop_waits_until_inflight_iteration_is_cancelled_and_settled",
@@ -39,6 +36,9 @@ REPLACEMENT_SUITES = [
     "test_codex_55_retirement",
     "test_handlers_files_docs",
     "test_legacy_constants_contract",
+    # Desktop 1.11.0: Odin 4.32.0 (PR #823) changed this suite's one selected case; its 4.34.0
+    # version runs in tests/test_desktop_odin_4340_loop_error_sanitization.py.
+    "test_loop_error_sanitization",
     "test_pr356_environment_compatibility",
 ]
 

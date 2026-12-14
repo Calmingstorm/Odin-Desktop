@@ -755,12 +755,22 @@
         "covered": 7,
         "missing": 0,
         "total": 7
+      },
+      "app/src/main/microphone.ts": {
+        "covered": 19,
+        "missing": 0,
+        "total": 19
+      },
+      "app/src/renderer/src/stores/recorder.ts": {
+        "covered": 85,
+        "missing": 2,
+        "total": 87
       }
     },
     "total": {
-      "covered": 8507,
-      "missing": 333,
-      "total": 8840
+      "covered": 8611,
+      "missing": 335,
+      "total": 8946
     }
   },
   "exceptions": {},
@@ -826,6 +836,46 @@
         "missing": 2,
         "total": 40
       },
+      "src/audio/__init__.py": {
+        "covered": 144,
+        "missing": 1,
+        "total": 145
+      },
+      "src/audio/_capability.py": {
+        "covered": 107,
+        "missing": 16,
+        "total": 123
+      },
+      "src/audio/_worker.py": {
+        "covered": 119,
+        "missing": 7,
+        "total": 126
+      },
+      "src/audio/checkpoint.py": {
+        "covered": 165,
+        "missing": 4,
+        "total": 169
+      },
+      "src/audio/delivery.py": {
+        "covered": 58,
+        "missing": 0,
+        "total": 58
+      },
+      "src/audio/listener.py": {
+        "covered": 270,
+        "missing": 0,
+        "total": 270
+      },
+      "src/audio/prepare.py": {
+        "covered": 225,
+        "missing": 211,
+        "total": 436
+      },
+      "src/audio/store.py": {
+        "covered": 182,
+        "missing": 2,
+        "total": 184
+      },
       "src/audit/__init__.py": {
         "covered": 3,
         "missing": 0,
@@ -835,6 +885,11 @@
         "covered": 33,
         "missing": 0,
         "total": 33
+      },
+      "src/audit/keyword.py": {
+        "covered": 11,
+        "missing": 0,
+        "total": 11
       },
       "src/audit/logger.py": {
         "covered": 595,
@@ -1321,6 +1376,11 @@
         "missing": 3,
         "total": 252
       },
+      "src/desktop/audio_intake.py": {
+        "covered": 46,
+        "missing": 1,
+        "total": 47
+      },
       "src/desktop/authority.py": {
         "covered": 147,
         "missing": 7,
@@ -1495,6 +1555,11 @@
         "covered": 13,
         "missing": 0,
         "total": 13
+      },
+      "src/desktop/platform/media_files.py": {
+        "covered": 6,
+        "missing": 0,
+        "total": 6
       },
       "src/desktop/profile.py": {
         "covered": 9,
@@ -2391,6 +2456,16 @@
         "missing": 0,
         "total": 0
       },
+      "src/tools/handlers/audio_source.py": {
+        "covered": 158,
+        "missing": 2,
+        "total": 160
+      },
+      "src/tools/handlers/binary_regular.py": {
+        "covered": 76,
+        "missing": 5,
+        "total": 81
+      },
       "src/tools/handlers/browser_web.py": {
         "covered": 51,
         "missing": 27,
@@ -2853,9 +2928,9 @@
       }
     },
     "total": {
-      "covered": 64667,
-      "missing": 9940,
-      "total": 74607
+      "covered": 66234,
+      "missing": 10189,
+      "total": 76423
     }
   },
   "schema_version": 1,
@@ -2878,6 +2953,7 @@
     "app/src/main/index.ts",
     "app/src/main/ipc.ts",
     "app/src/main/lifecycle.ts",
+    "app/src/main/microphone.ts",
     "app/src/main/native-notifications.ts",
     "app/src/main/notifications.ts",
     "app/src/main/odin-import.ts",
@@ -2989,6 +3065,7 @@
     "app/src/renderer/src/stores/hosts.ts",
     "app/src/renderer/src/stores/locks.ts",
     "app/src/renderer/src/stores/management.ts",
+    "app/src/renderer/src/stores/recorder.ts",
     "app/src/renderer/src/stores/records.ts",
     "app/src/renderer/src/stores/schedules.ts",
     "app/src/renderer/src/stores/settings.ts",
@@ -3016,6 +3093,7 @@
     "src/desktop/__init__.py",
     "src/desktop/artifacts.py",
     "src/desktop/attachments.py",
+    "src/desktop/audio_intake.py",
     "src/desktop/authority.py",
     "src/desktop/browser_runtime.py",
     "src/desktop/capabilities.py",
@@ -3053,6 +3131,7 @@
     "src/desktop/platform/linux_ipc.py",
     "src/desktop/platform/locks.py",
     "src/desktop/platform/macos.py",
+    "src/desktop/platform/macos_audio.py",
     "src/desktop/platform/macos_desktop.py",
     "src/desktop/platform/macos_files.py",
     "src/desktop/platform/macos_ipc.py",
@@ -3064,9 +3143,13 @@
     "src/desktop/platform/macos_shell.py",
     "src/desktop/platform/macos_storage.py",
     "src/desktop/platform/macos_supervisor_worker.py",
+    "src/desktop/platform/media_files.py",
     "src/desktop/platform/variants.py",
     "src/desktop/platform/win32.py",
     "src/desktop/platform/windows.py",
+    "src/desktop/platform/windows_audio.py",
+    "src/desktop/platform/windows_audio_source.py",
+    "src/desktop/platform/windows_audio_store.py",
     "src/desktop/platform/windows_authority.py",
     "src/desktop/platform/windows_desktop.py",
     "src/desktop/platform/windows_dirfd.py",
@@ -3132,6 +3215,21 @@
         "covered": 37,
         "missing": 2,
         "total": 39
+      },
+      "src/desktop/platform/windows_audio.py": {
+        "covered": 314,
+        "missing": 39,
+        "total": 353
+      },
+      "src/desktop/platform/windows_audio_source.py": {
+        "covered": 59,
+        "missing": 0,
+        "total": 59
+      },
+      "src/desktop/platform/windows_audio_store.py": {
+        "covered": 24,
+        "missing": 2,
+        "total": 26
       },
       "src/desktop/platform/windows_authority.py": {
         "covered": 133,
@@ -3240,9 +3338,9 @@
       }
     },
     "total": {
-      "covered": 3502,
-      "missing": 350,
-      "total": 3852
+      "covered": 3899,
+      "missing": 391,
+      "total": 4290
     }
   },
   "macos": {
@@ -3256,6 +3354,11 @@
         "covered": 43,
         "missing": 3,
         "total": 46
+      },
+      "src/desktop/platform/macos_audio.py": {
+        "covered": 133,
+        "missing": 25,
+        "total": 158
       },
       "src/desktop/platform/macos_desktop.py": {
         "covered": 46,
@@ -3314,9 +3417,9 @@
       }
     },
     "total": {
-      "covered": 1499,
-      "missing": 132,
-      "total": 1631
+      "covered": 1632,
+      "missing": 157,
+      "total": 1789
     }
   }
 }

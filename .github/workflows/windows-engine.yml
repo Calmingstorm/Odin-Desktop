@@ -9,9 +9,29 @@ permissions:
   contents: read
 
 jobs:
+  ffmpeg-windows:
+    if: github.repository == 'Calmingstorm/Odin-Desktop'
+    name: FFmpeg for Windows (pinned release, MinGW cross-build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # app/packaging/ffmpeg: the pinned FFmpeg release, its signature checked before extraction, built with the
+      # digest-pinned MinGW builder. The tools lane accepts only the executables tools-lock.win_amd64.json pins.
+      - name: Build the audio worker's FFmpeg from the verified release
+        run: app/packaging/ffmpeg/build-windows.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ffmpeg-windows-x64
+          path: app/packaging/ffmpeg/out/windows-x64
+          if-no-files-found: error
+          retention-days: 7
   windows-runtime:
     if: github.repository == 'Calmingstorm/Odin-Desktop'
     name: windows staged runtime (Server 2025)
+    needs: ffmpeg-windows
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -42,8 +62,15 @@ jobs:
         run: |
           .venv\Scripts\python.exe -m unittest discover -s app/packaging/tests -p "test_windows_*.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: The FFmpeg build from this run (pinned in the tools lock)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ffmpeg-windows-x64
+          path: ${{ runner.temp }}/ffmpeg-windows-x64
       - name: Stage immutable Windows runtime from the clean revision
         shell: pwsh
+        env:
+          ODIN_FFMPEG_WINDOWS_BUILD: ${{ runner.temp }}/ffmpeg-windows-x64
         run: |
           .venv\Scripts\python.exe app/packaging/build-runtime.py --platform win32 --provenance release `
             --stage "$env:RUNNER_TEMP\odin-runtime-resources" --cache "$env:RUNNER_TEMP\odin-runtime-inputs" `
@@ -70,6 +97,7 @@ jobs:
   windows-installer:
     if: github.repository == 'Calmingstorm/Odin-Desktop'
     name: windows installer (Server 2025)
+    needs: ffmpeg-windows
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -95,9 +123,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node node_modules/electron/install.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: The FFmpeg build from this run (pinned in the tools lock)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ffmpeg-windows-x64
+          path: ${{ runner.temp }}/ffmpeg-windows-x64
       - name: Build the per-user installer with packaging/build-windows.mjs
         shell: pwsh
         working-directory: app
+        env:
+          ODIN_FFMPEG_WINDOWS_BUILD: ${{ runner.temp }}/ffmpeg-windows-x64
         run: |
           node packaging/build-windows.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

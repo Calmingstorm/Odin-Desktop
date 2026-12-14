@@ -17,7 +17,8 @@ const m = vi.hoisted(() => ({
   theme: null as any, power: null as any, ipc: null as any, screen: null as any,
   menu: vi.fn(), menuSet: vi.fn(), clipboard: vi.fn(), open: vi.fn(), openPath: vi.fn(), reveal: vi.fn(),
   errorBox: vi.fn(), pick: vi.fn(), save: vi.fn(), autostart: vi.fn(), enabled: vi.fn(),
-  monitorClose: vi.fn(), hookRemove: vi.fn(), sessionEnd: null as any
+  monitorClose: vi.fn(), hookRemove: vi.fn(), sessionEnd: null as any,
+  mediaStatus: vi.fn(), mediaAsk: vi.fn()
 }))
 vi.mock('electron', () => ({
   get app() { return m.app },
@@ -26,6 +27,7 @@ vi.mock('electron', () => ({
     webContents = Object.assign(new EventEmitter(), {
       id: 8, mainFrame: { url: 'app://odin/index.html', processId: 2, routingId: 3 },
       crashed: false, isCrashed() { return this.crashed }, send: vi.fn(),
+      destroyed: false, isDestroyed() { return this.destroyed },
       capturePage: vi.fn(async () => ({ toPNG: () => Buffer.from('mock PNG') })),
       executeJavaScript: vi.fn(async (script: string) => {
         if (script.includes('conv-title')) return 'Fixture';
@@ -55,7 +57,8 @@ vi.mock('electron', () => ({
   Menu: { buildFromTemplate: m.menu, setApplicationMenu: m.menuSet },
   clipboard: { writeText: m.clipboard },
   shell: { openExternal: m.open, openPath: m.openPath, showItemInFolder: m.reveal },
-  dialog: { showErrorBox: m.errorBox, showOpenDialog: m.pick, showSaveDialog: m.save }, Notification: class {}
+  dialog: { showErrorBox: m.errorBox, showOpenDialog: m.pick, showSaveDialog: m.save }, Notification: class {},
+  systemPreferences: { getMediaAccessStatus: m.mediaStatus, askForMediaAccess: m.mediaAsk }
 }))
 vi.mock('node:fs', () => ({ readFileSync: m.read, writeFileSync: m.write, mkdirSync: vi.fn(), readlinkSync: () => 'isolated-pid-ns' }))
 vi.mock('../src/main/security', () => m.security)
@@ -84,7 +87,7 @@ vi.mock('../src/main/core-supervisor', () => ({ CoreSupervisor: class extends Ev
   pid = 101; current = 'running'; start = vi.fn(); stop = vi.fn(async () => 'exited');
   constructor(public options: any) { super(); m.supervisors.push(this) }
 } }))
-vi.mock('../src/main/drafts', () => ({ DraftStore: class { flush = vi.fn(); get = vi.fn(); set = vi.fn() } }))
+vi.mock('../src/main/drafts', () => ({ DraftStore: class { flush = vi.fn(); get = vi.fn(); set = vi.fn(); forget = vi.fn() } }))
 vi.mock('../src/main/attachments', () => ({ AttachmentManager: class extends EventEmitter {
   constructor(public broker: any, public limits: any) { super() }
 } }))
@@ -141,6 +144,7 @@ beforeEach(() => {
   m.pick.mockResolvedValue({ canceled: false, filePaths: ['/mock/a'] });
   m.save.mockResolvedValue({ canceled: false, filePath: '/mock/saved' });
   m.menu.mockImplementation(template => template); m.enabled.mockReturnValue(false);
+  m.mediaStatus.mockReturnValue('not-determined'); m.mediaAsk.mockResolvedValue(true);
   vi.stubGlobal('__dirname', '/mock/main');
   Object.defineProperty(process, 'resourcesPath', { configurable: true, get: () => '/mock/resources' });
   vi.spyOn(process, 'argv', 'get').mockReturnValue(['node', 'fixture']);
@@ -157,6 +161,53 @@ async function flush() { for (let i = 0; i < 15; i++) await Promise.resolve() }
 const prevent = () => ({ preventDefault: vi.fn() })
 
 describe('inert main-process lifecycle wiring', () => {
+  it('arms the microphone through the platform prompt and releases it when the window hides', async () => {
+    const { win, deps } = await boot()
+    // Linux and Windows have no media prompt; macOS asks the system once.
+    expect(await deps.armMicrophone()).toEqual({ ok: true, result: { granted: true } })
+    expect(m.mediaStatus).not.toHaveBeenCalled()
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      Object.defineProperty(process, 'platform', { configurable: true, value: 'darwin' })
+      expect(await deps.armMicrophone()).toEqual({ ok: true, result: { granted: true } })
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+    expect(m.mediaStatus).toHaveBeenCalledWith('microphone')
+    expect(m.mediaAsk).toHaveBeenCalledWith('microphone')
+    // A hidden window never keeps the microphone: the renderer is told to stop recording, and nothing stays armed.
+    const microphone = await import('../src/main/microphone')
+    const audio = { mediaTypes: ['audio'], requestingUrl: 'app://odin/index.html', isMainFrame: true }
+    const app = (url: string): boolean => url.startsWith('app://odin/')
+    win.emit('hide')
+    expect(win.webContents.send).toHaveBeenCalledWith(IPC.recordingStop)
+    expect(microphone.microphoneRequest('media', audio, app)).toBe(false)
+    // A grant belongs to the page that asked: a new page, or a renderer that went away, takes it with it.
+    for (const ends of [
+      () => win.webContents.emit('did-start-navigation', {}, '', false, true),
+      () => win.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    ]) {
+      expect(await deps.armMicrophone()).toEqual({ ok: true, result: { granted: true } })
+      ends()
+      expect(microphone.microphoneRequest('media', audio, app)).toBe(false)
+    }
+    // A sub frame's navigation leaves the page's grant alone.
+    expect(await deps.armMicrophone()).toEqual({ ok: true, result: { granted: true } })
+    win.webContents.emit('did-start-navigation', {}, '', false, false)
+    expect(microphone.microphoneRequest('media', audio, app)).toBe(true)
+    // A window hidden while it goes away (Exit) never sends to a page that is gone, and never throws.
+    win.webContents.send.mockClear()
+    win.webContents.destroyed = true
+    expect(() => win.emit('hide')).not.toThrow()
+    win.webContents.destroyed = false
+    win.destroyed = true
+    expect(() => win.emit('hide')).not.toThrow()
+    win.destroyed = false
+    win.webContents.send.mockImplementationOnce(() => { throw new Error('Render frame was disposed') })
+    expect(() => win.emit('hide')).not.toThrow()
+    expect(win.webContents.send).toHaveBeenCalledOnce()
+    expect(microphone.microphoneRequest('media', audio, app)).toBe(false)
+  })
   it('rejects false persistence receipts without adopting notification or native theme changes', async () => {
     const { deps, win } = await boot()
     const previous = structuredClone(deps.getSettings())
@@ -482,6 +533,8 @@ describe('inert main-process lifecycle wiring', () => {
       ['artifact.unavailable', { ref: 'gone' }], ['conversation.deleted', { conversation_id: 'c1' }]
     ] as const) broker.emit('event', { type, payload, seq: 3, at: new Date().toISOString() });
     expect(deps.artifacts.forget).toHaveBeenCalledWith('gone'); expect(deps.getSettings().notifications.muted).toEqual([]);
+    // A deleted conversation's saved draft goes with it.
+    expect(deps.drafts.forget).toHaveBeenCalledWith('c1');
     expect(tray.setTooltip).toHaveBeenLastCalledWith('Odin: 3 unread messages');
     broker.emit('receipt', { id: 'receipt' }); expect(win.webContents.send).toHaveBeenCalledWith(IPC.receipt, { id: 'receipt', projected: true });
     broker.emit('reset', { reason: 'gap' }); broker.emit('core-changed'); broker.emit('state');

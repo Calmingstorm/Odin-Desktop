@@ -13,6 +13,11 @@ import { assertAdvancedInventory, advancedPresentation } from './advanced-captur
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 interface SmokeMessage { id: string; role: string; text: string; request_id?: string; attachments?: unknown[]; artifacts?: unknown[] }
 
+// The engine's sentence for a request the provider rejects (src/error_presentation.py
+// LLM_CONFIG_TEXT, Odin 4.32.0).
+const PROVIDER_CONFIG_FAILURE = "I couldn't complete that because of a problem with my configuration. " +
+  'The operator needs to check my settings.'
+
 // Structured members edit their enclosing schema record, not invented scalar leaves.
 export function renderedSettingPath(id: string, ownerId: string | null): string {
   const prefix = 'settings-curated-'
@@ -679,7 +684,10 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     await until(async () => (await snapshot()).messages.some((m) => m.role === 'assistant' && m.request_id === failedRequest), 'guarded provider error committed')
     const failure = (await snapshot()).messages.find((m) => m.role === 'assistant' && m.request_id === failedRequest && /fail|error|couldn't|unable/i.test(m.text))
     assert(failure, 'HTTP provider failure must commit its actual guarded error reply')
-    await until(() => run(`(() => { const body = document.getElementById(${JSON.stringify(`m-${failure.id}`)})?.innerText ?? ''; return body.includes('LLM API error') && body.includes('canned_failure'); })()`), 'exact committed provider error rendered')
+    // Odin 4.32.0: a rejected request reads as the neutral configuration sentence; the
+    // provider's own code stays in the log, never in the reply.
+    assert.equal(failure.text, PROVIDER_CONFIG_FAILURE, 'guarded provider error is the neutral sentence')
+    await until(() => run(`(() => { const body = document.getElementById(${JSON.stringify(`m-${failure.id}`)})?.innerText ?? ''; return body.includes(${JSON.stringify(PROVIDER_CONFIG_FAILURE)}) && !body.includes('canned_failure') && !body.includes('LLM API error'); })()`), 'exact committed provider error rendered')
     evidence.guardedProviderError = failure
     // The fresh management lane separately asserts the missing-provider notice.
     // Do not relabel this engine-owned guarded reply as a notice.

@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, screen, shell } from 'electron'
+import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, screen, shell, systemPreferences } from 'electron'
 import { IPC, type AppState, type Appearance, type CoreEvent, type LinkState, type NotificationSettings, type Settings } from '../shared/api'
 import { AppearanceController, loadAppearance } from './appearance'
 import { ArtifactStore, safeFileName } from './artifacts'
@@ -16,6 +16,7 @@ import { CoreSupervisor } from './core-supervisor'
 import { DisplayProfileStore } from './display-profile'
 import { DraftStore } from './drafts'
 import { registerIpc } from './ipc'
+import { armMicrophone, disarmMicrophone } from './microphone'
 import { DeviceLoginBoundary } from './device-login'
 import { decideSecondInstance, decideWindowClose, EarlyRequests, parseLaunchFlags, showWhenReady, StartVisibility, type LifecycleState } from './lifecycle'
 import { ConversationIndex, Notifier, loadSettings, mergeSettings, setMuted, type NotificationIntent } from './notifications'
@@ -212,6 +213,7 @@ function run(early: EarlyRequests): void {
       case 'conversation.deleted': {
         const id = String(p.conversation_id)
         conversations.remove(id, event.seq)
+        drafts.forget(id)
         if (notificationSettings.muted.includes(id)) {
           notificationSettings = setMuted(notificationSettings, id, false)
           savePersisted()
@@ -491,6 +493,13 @@ function run(early: EarlyRequests): void {
       drafts,
       displayProfile,
       attachments,
+      armMicrophone: () => armMicrophone({
+        platform: process.platform,
+        now: Date.now,
+        mediaAccess: process.platform === 'darwin'
+          ? { status: () => systemPreferences.getMediaAccessStatus('microphone'), ask: () => systemPreferences.askForMediaAccess('microphone') }
+          : undefined
+      }),
       pickFiles: async () => {
         const chosen = win
           ? await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], title: 'Attach files' })
@@ -589,6 +598,18 @@ function run(early: EarlyRequests): void {
     }
     screen.on('display-removed', repairWindow)
     screen.on('display-metrics-changed', displayMetricsChanged)
+    // A hidden window never keeps the microphone: the recording stops (its take stays as a draft) and nothing is armed.
+    win.on('hide', () => {
+      disarmMicrophone()
+      // A window going away (Exit, a crash) may hide after its page is gone: nothing is recording then, and a send
+      // would throw in the main process, where an uncaught error can hold the app open behind an error dialog.
+      if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
+      try {
+        win.webContents.send(IPC.recordingStop)
+      } catch {
+        /* the page went away between the check and the send */
+      }
+    })
     win.on('close', (event) => {
       windowState?.flush()
       const decision = decideWindowClose(lifecycle)
@@ -621,13 +642,17 @@ function run(early: EarlyRequests): void {
       drainNotificationTarget()
     })
     win.webContents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => {
-      if (mainFrame) notificationRouteReady = false
+      if (!mainFrame) return
+      notificationRouteReady = false
+      // A microphone grant belongs to the page that asked for it.
+      disarmMicrophone()
     })
     // The window background already matches the theme, so showing it before the first paint
     // is safe.
     showWhenReady(win, () => visibility.wanted && !lifecycle.quitting && deferredExit === null)
     win.webContents.on('render-process-gone', (_event, details) => {
       notificationRouteReady = false
+      disarmMicrophone()
       process.stderr.write(`renderer ended reason=${details.reason}; core remains supervised\n`)
     })
     void win.loadURL(`${APP_ORIGIN}/index.html`)

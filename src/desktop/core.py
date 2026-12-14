@@ -5,6 +5,8 @@ import asyncio
 import contextvars
 import inspect
 import json
+import re
+import shutil
 import time
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
@@ -416,7 +418,9 @@ class CoreService:
                 resume_ttl_hours=self.config.turn_state.resume_ttl_hours,
                 launch_auto_resume=self.requests.launch_auto_resume,
                 release_workload=release_resumed_workload)
-            self.engine.runner._on_turn_suspended = self.resume_manager.on_turn_suspended
+            # Odin 4.31.0 (#786): the suspension callback AND the resume settings, so a
+            # suspension notice states what will really happen to the turn.
+            self.engine.runner.attach_turn_resume(self.resume_manager)
         self.controls = ControlService(
             self.store, self.events, self.requests, deps.channel_state,
             authority=self.authority, permissions=self.permissions,
@@ -461,6 +465,9 @@ class CoreService:
         self.phase = "ready"
         async with self._serial:
             self.commands.prune(time.time() - RECEIPT_RETENTION)
+            # 1.11.0: uploads never sent (removed, or left when the app closed, such as a
+            # recording kept on hide) go once their time is up, at start and every hour.
+            self.attachments.expire()
             await self._status_event()
             await self._flush_publications()
         # Before any client: knowledge stored without full-text rows becomes findable.
@@ -754,7 +761,8 @@ class CoreService:
             await asyncio.gather(startup, parent_loss, return_exceptions=True)
 
     async def _prune_receipts(self) -> None:
-        """Serialize periodic retention with admission, and fail closed on storage loss."""
+        """Serialize periodic retention (receipts, and uploads never sent) with admission, and
+        fail closed on storage loss."""
         try:
             while self.lifetime.admitting:
                 await asyncio.sleep(RECEIPT_PRUNE_INTERVAL)
@@ -762,6 +770,7 @@ class CoreService:
                     if not self.lifetime.admitting:
                         return
                     self.commands.prune(time.time() - RECEIPT_RETENTION)
+                    self.attachments.expire()
         except JournalStorageError:
             self.lifetime.request_stop("storage_unavailable")
 
@@ -899,6 +908,44 @@ class CoreService:
     async def _after_command_commit(self, method, params, result):
         if method == "submission.send" and result.get("ok") and self.lifetime.admitting:
             await self.requests.after_commit()
+        if method == "conversations.delete" and result.get("ok"):
+            await self._retire_conversation_files(params.get("id"))
+
+    async def _retire_conversation_files(self, conversation_id) -> None:
+        """1.11.0: a deleted conversation's local copies of its attachments go too, once the
+        delete has committed: the clips kept to listen again and its attachment workspace (the
+        transport copy went with the delete itself). Deletion refuses while the conversation
+        has work running, so no request still uses either. A failure leaves them to expiry."""
+        if not isinstance(conversation_id, str) or not re.fullmatch(
+                r"[a-zA-Z0-9_-]{1,200}", conversation_id):
+            return
+        from ..audio.store import delete_message_clips
+        from ..discord.attachments import AttachmentProcessor
+
+        message_ids = [row[0] for row in self.store.connection.execute(
+            "SELECT message_id FROM desktop_requests WHERE conversation_id=?",
+            (conversation_id,))]
+        workspace = (AttachmentProcessor(
+            temp_dir=self.engine.deps.get_config().attachments.temp_directory).temp_dir
+            / conversation_id)
+
+        def retire():
+            try:
+                delete_message_clips(message_ids)
+            except ValueError:
+                pass  # no clip store: listening is off
+            try:
+                shutil.rmtree(workspace)
+            except FileNotFoundError:
+                pass
+
+        try:
+            await asyncio.to_thread(retire)
+        except OSError:
+            from ..odin_log import get_logger
+
+            get_logger("desktop.core").warning(
+                "A deleted conversation's local attachment copies were left to expiry")
 
     async def _dispatch(self, connection, request: dict, *, committed=None) -> dict | None:
         async with self._serial:

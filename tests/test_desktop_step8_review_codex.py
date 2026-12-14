@@ -32,11 +32,11 @@ def test_whole_source_corpus_and_reverse_replay_are_pinned():
         "test_emitted_replayed_matrix": ["builtin-" + name for name in sorted(candidate.REMOVED)],
     }}
     assert record["original_matrix_cases"] == 147
-    assert record["matrix_cases"] == 143
+    assert record["matrix_cases"] == 144
     assert record["retained_original_executions"] == 287
     assert record["retired_original_executions"] == 10
-    assert record["added_executions"] == 2
-    assert record["builtin_fixture_count"] == record["documentation_catalog_count"] == 63
+    assert record["added_executions"] == 4
+    assert record["builtin_fixture_count"] == record["documentation_catalog_count"] == 64
     assert record["missing_from_documentation"] == record["missing_from_frozen_inputs"] == []
     assert record["missing_schema_case_labels"] == []
     print("CODEX_CANDIDATE_EVIDENCE", json.dumps(record, sort_keys=True))

@@ -38,6 +38,15 @@ CORPUS_EXCLUSIONS = {
             "source_path": "tests/characterization/test_executor_dispatch_parity.py",
             "source_sha256": "652656e3e628455a90975498315f7fe4fcc329cac940e0e5ff34ac60bea43a29",
         },
+        {
+            "case": "TestDispatchTable.test_table_keys_match_executor_routed",
+            "reviewer": "Claude, Odin Desktop 1.11.0 carry of Odin 4.31.0-4.34.0 (PR #835)",
+            "reason": "Odin 4.33.0 (PR #835) routes analyze_audio through the executor, after the "
+                      "frozen routed set; this case's Desktop form, with analyze_audio, runs in "
+                      "tests/test_desktop_odin_4340_executor_dispatch.py",
+            "source_path": "tests/characterization/test_executor_dispatch_parity.py",
+            "source_sha256": "652656e3e628455a90975498315f7fe4fcc329cac940e0e5ff34ac60bea43a29",
+        },
     ],
 }
 

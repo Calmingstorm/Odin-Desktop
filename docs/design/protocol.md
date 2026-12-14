@@ -141,7 +141,7 @@ end-of-file.
 | `messages.list` | `{conversation_id, before?, limit}` | `{items, has_more, watermark}`. Committed messages only, newest last. `limit` is at most 100. Used for older pages; the current state comes from `conversation.snapshot`. |
 | `conversation.snapshot` | `{conversation_id, limit?}` | The conversation's authoritative state at `watermark`: see **Snapshots** below. |
 | `submission.send` | `{client_submission_id, conversation_id, text}` | `{disposition, request_id?, message_id?}`, where disposition is `accepted` or `rejected`. Sending the same `client_submission_id` again returns the original answer and never admits a second request. |
-| `control.stop` | `{control_command_id, conversation_id, request_id, generation}` | `{disposition}`: `requested`, `not_running` or `stale_binding`. Settlement arrives as events. |
+| `control.stop` | `{control_command_id, conversation_id, request_id, generation}` | `{disposition}`: `requested`, `not_running` or `stale_binding`. Settlement arrives as events. A running request takes a stop from the moment it starts, while its attachments are prepared too (1.11.0); stopped before its turn starts, it sends nothing to the model, not even a history summary. |
 | `control.steer` | `{control_command_id, conversation_id, request_id, generation, text}` | `{disposition, sequence?}`: `queued`, `closed` or `stale_binding` |
 | `runtime.shutdown` | `{reason}` | `{disposition: "accepted"}`. The core then stops admitting work, settles or cancels it, persists, and exits. Pending or unknown work is reported as events, and again at the next start. |
 
@@ -211,10 +211,16 @@ second policy layer.
 | `attachments.begin` | `{client_attachment_id, conversation_id, name, size, mime}` | `{upload_id, chunk_bytes, expires_at}`, or `too_large` / `unsupported_type` before any byte moves |
 | `attachments.chunk` | `{upload_id, offset, data_b64}` | `{received}` (total bytes so far). Chunks arrive in order; a repeated `offset` is idempotent. |
 | `attachments.commit` | `{upload_id, sha256}` | `{attachment: {ref, name, mime, size, preview_ref?}}`. A digest mismatch is `bad_request`, and nothing is kept. |
-| `attachments.cancel` | `{upload_id}` | `{disposition: "cancelled"}` |
+| `attachments.cancel` | `{upload_id}` | `{disposition: "cancelled"}`. Also discards a committed upload no message has taken (the app sends it when an attachment is removed before Send); one a message took is `busy`. |
+
+An upload no message takes expires at its `expires_at` (24 hours); the core deletes such uploads when it starts and
+every hour. One a message took is kept with its conversation until the conversation is deleted.
 
 `submission.send` gains `attachments: [{ref, add_to_knowledge}]`, and its `text` may be empty when attachments are
-present (as on Discord). Ingesting into knowledge happens only when the user chose it for that attachment; it is never
+present (as on Discord). A bare resume command (`resume` or `continue`) with attachments while stopped work is
+preserved is refused (`bad_request`, 1.11.0): a resume continues that work as it was and takes no new content. The
+refusal is recorded under its `client_submission_id`, so sending the same submission again returns the same refusal
+(and a different submission under that ID is `id_conflict`), even after the work was resumed. Ingesting into knowledge happens only when the user chose it for that attachment; it is never
 automatic. The committed user message lists them as
 `attachments: [{ref, name, mime, size}]`.
 

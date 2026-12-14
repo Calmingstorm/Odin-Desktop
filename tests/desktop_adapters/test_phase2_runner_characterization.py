@@ -38,6 +38,7 @@ from src.discord.response_guards import (
     _TOOL_UNAVAIL_RETRY_MSG,
 )
 from src.discord.tool_loop import ToolLoopRunner
+from src.error_presentation import INTERNAL_ERROR_TEXT
 from src.llm.types import LLMResponse, ToolCall
 from src.permissions.manager import PermissionManager
 from src.tools.result_validator import ToolResult
@@ -398,7 +399,9 @@ async def test_error_persists_sanitized_marker_not_raw_error_and_names_tools(gra
     responses.append(RuntimeError("fixture provider failure"))
     row = await run(graph, responses)
     assert row["state"] == "failed"
-    assert "fixture provider failure" in answer(graph)
+    # Odin 4.32.0 (PR #823), carried: the user sees a neutral sentence; the detail stays in
+    # the journal.
+    assert answer(graph) == INTERNAL_ERROR_TEXT
     saved = graph.engine.deps.sessions.get_history(graph.cid)[-1]["content"]
     if after_tools:
         assert saved == ("[Previous request used tools (parse_time) but encountered an error. "

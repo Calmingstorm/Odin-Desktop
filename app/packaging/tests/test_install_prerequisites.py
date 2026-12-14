@@ -79,6 +79,9 @@ class InstallPrerequisiteBehaviour(unittest.TestCase):
         builder = Path(qualify.__file__).parents[1] / 'electron-builder.yml'
         text = builder.read_text()
         self.assertIn('    - --deb-pre-depends\n    - python3\n', text)
+        # Audio input's system tools are recommended, never required: without them audio stays off.
+        self.assertIn('  recommends:\n    - ffmpeg (>= 7:6.1)\n    - bubblewrap (>= 0.8.0)\n'
+                      '    - util-linux\n', text)
         self.assertNotIn('python3-minimal', text)
 
     def test_real_distro_staging_excludes_host_configuration_and_site_packages(self):

@@ -1,0 +1,4 @@
+*.asc -text
+COPYING.LGPLv2.1 -text
+*.sh text eol=lf
+Dockerfile text eol=lf

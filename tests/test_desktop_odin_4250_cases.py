@@ -13,10 +13,11 @@ own names, and the frozen ones leave their selections: test_floors_match_probe_e
 (tests/test_agent_tool_policy_branch_coverage.py) and
 test_catalogue_integrity_preserves_authored_and_derived_hint_inventory (tests/test_model_hints.py).
 Odin 4.30.0 (PR #776, Desktop 1.10.0) puts gpt-6.2-astra and gpt-6.2-sol first, which
-supersedes those three and this file's one-order check; their 4.30.0 versions run in
-tests/test_desktop_odin_4300_context_budget.py, tests/test_desktop_odin_4300_model_hints.py,
-tests/test_desktop_odin_4300_agent_tool_policy_branch_coverage.py and
-tests/test_desktop_odin_4300_models.py.
+supersedes those three and this file's one-order check, and Odin 4.31.0 (PR #797, Desktop
+1.11.0) puts gpt-6.3-astra before them; their latest versions run in
+tests/test_desktop_odin_4340_context_budget.py, tests/test_desktop_odin_4340_model_hints.py,
+tests/test_desktop_odin_4340_agent_tool_policy_branch_coverage.py and
+tests/test_desktop_odin_4340_models.py.
 """
 from __future__ import annotations
 

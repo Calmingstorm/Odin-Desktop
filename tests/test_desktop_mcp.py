@@ -513,9 +513,15 @@ async def test_publication_limits_block_whole_server_without_truncation(harness)
     assert len(service.get_tool_definitions()) == 2  # retained save/admission semantics
     await service.handle("mcp.refresh_tools", {"name": "stub"})
     assert not service.get_tool_definitions()
-    for bad in (0, 257, True):
+    # Odin 4.34.0 (PR #837), carried: the ceilings are 256 per server and 512 in total.
+    for field, bad in (("max_published_tools_global", 0), ("max_published_tools_global", 513),
+                       ("max_published_tools_global", True),
+                       ("max_published_tools_per_server", 0),
+                       ("max_published_tools_per_server", 257)):
         with pytest.raises(MethodError):
-            await service.handle("mcp.set_limits", {"max_published_tools_global": bad})
+            await service.handle("mcp.set_limits", {field: bad})
+    await service.handle("mcp.set_limits", {"max_published_tools_per_server": 256,
+                                            "max_published_tools_global": 512})
 
 
 async def test_server_claims_and_credentials_never_mint_authority(harness):

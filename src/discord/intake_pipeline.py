@@ -48,6 +48,56 @@ def _require_phase2_admission() -> None:
     )
 
 
+def with_current_media(
+    history: list[dict[str, str]], message_id: str, text: str, blocks: list[dict],
+) -> list[dict]:
+    """Project only the identified current user row as multimodal.
+
+    The tool loop marks the last row as the current request. Keep the identified
+    row there even if history projection put other rows after it or omitted it.
+    Never modify a different user's historical message or pass IDs to the LLM.
+    """
+    if not blocks:
+        return history
+    prior: list[dict] = []
+    for row in history:
+        if row.get("message_id") == message_id and row["role"] == "user":
+            text = row["content"]
+        else:
+            prior.append(row)
+    return [*prior, {"role": "user", "content": [*blocks, {"type": "text", "text": text}]}]
+
+
+def _voice_only_failure(typed: str, number_of_files: int, reasons: list[str]) -> str | None:
+    """Only failed voice notes can leave a spoken request with nothing to act on."""
+    if typed.strip() or not reasons or len(reasons) != number_of_files:
+        return None
+    return "Could not process the audio. " + " ".join(dict.fromkeys(reasons))
+
+
+def preserved_turn_marker(tools_used: list[str], turn_resume) -> str:
+    """The history note left for a turn a capacity outage preserved.
+
+    It names the resume paths that really exist: with automatic resume off
+    (the manager's own setting) it does not claim the turn resumes by itself.
+    With it on, the long-standing text is unchanged.
+    """
+    tools_note = f" after using tools ({', '.join(tools_used[:5])})" if tools_used else ""
+    try:
+        auto_resume = bool(turn_resume.resume_settings()[0])
+    except Exception:
+        auto_resume = True
+    paths = (
+        "it auto-resumes when capacity returns, or the user can say 'resume'."
+        if auto_resume
+        else "automatic resume is off, so the user can say 'resume' to continue it."
+    )
+    return (
+        "[Previous request was interrupted by a model-capacity "
+        f"outage{tools_note}. Its work is PRESERVED and resumable — {paths}]"
+    )
+
+
 @dataclass(frozen=True)
 class MessageIntakeDeps:
     """Dependencies of retained attachment processing, not a transport gateway."""

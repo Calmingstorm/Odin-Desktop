@@ -359,3 +359,58 @@ async def test_periodic_prune_storage_failure_stops_admission_and_cleans_task(
         await service.close()
         os.close(read_fd)
         os.close(write_fd)
+
+
+@pytest.mark.asyncio
+async def test_uploads_never_sent_go_once_their_time_is_up_at_start_and_every_hour(
+        tmp_path, monkeypatch):
+    # 1.11.0: a removed attachment, or a recording kept on hide and never sent, expires with the
+    # transport's 24 hours; one a message took stays with its conversation.
+    from tests.test_desktop_attachment_knowledge import upload
+
+    monkeypatch.setattr(core, "RECEIPT_PRUNE_INTERVAL", 0.01)
+    paths, socket_path, token_file = profile(tmp_path)
+    read_fd, write_fd = os.pipe()
+    service, writer = core.CoreService(paths, socket_path, token_file), None
+
+    def states():
+        return dict(service.store.connection.execute(
+            "SELECT name,state FROM desktop_uploads").fetchall())
+
+    try:
+        await service.start(read_fd)
+        reader, writer, _ = await connect(socket_path)
+        cid = (await request(reader, writer, "conversations.create", {}))["result"][
+            "conversation"]["id"]
+        sent = await upload(reader, writer, cid, "sent.txt", b"kept with its message")
+        await upload(reader, writer, cid, "left.txt", b"never sent")
+        await upload(reader, writer, cid, "fresh.txt", b"still in its time")
+        with service.store.transaction() as db:
+            service.attachments.adopt_for_submission(db, cid, "request-a", "message-a",
+                                                     [{"ref": sent}])
+            db.execute("UPDATE desktop_uploads SET expires_at=0 "
+                       "WHERE name IN ('sent.txt','left.txt')")
+        writer.close()
+        await writer.wait_closed()
+        writer = None
+        await service.close()
+        # At start.
+        service = core.CoreService(paths, socket_path, token_file)
+        await service.start(read_fd)
+        assert states() == {"sent.txt": "committed", "left.txt": "expired",
+                            "fresh.txt": "committed"}
+        # Every hour after.
+        later = service.attachments.clock() + 24 * 60 * 60 + 1
+        service.attachments.clock = lambda: later
+        async with asyncio.timeout(2):
+            while states()["fresh.txt"] != "expired":
+                await asyncio.sleep(0.01)
+        assert states()["sent.txt"] == "committed"
+    finally:
+        if writer is not None:
+            writer.close()
+            await writer.wait_closed()
+        await service.close()
+        os.close(read_fd)
+        os.close(write_fd)
+

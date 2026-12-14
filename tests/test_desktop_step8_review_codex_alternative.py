@@ -58,9 +58,10 @@ def test_current_documentation_and_reference_producers_preserve_real_catalog_gap
     assert [t["name"] for t in reference] == [t["name"] for t in docs]
     assert [t["input_schema"] for t in reference] == [t["input_schema"] for t in docs]
     names = {t["name"] for t in docs}
-    assert len(names) == 63 and len(frozen_inputs()) == 67
+    # Desktop 1.11.0 carries Odin 4.33.0 (PR #835): analyze_audio joins the catalog.
+    assert len(names) == 64 and len(frozen_inputs()) == 67
     assert frozen_inputs() - names == REMOVED
-    assert names - frozen_inputs() == {"read_conversation"}
+    assert names - frozen_inputs() == {"read_conversation", "analyze_audio"}
     # The real producers have no reference-only retired-name union.
     assert names.isdisjoint(REMOVED)
     assert get_tool_definitions() == []

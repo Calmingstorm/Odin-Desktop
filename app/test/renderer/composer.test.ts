@@ -291,6 +291,26 @@ describe('review round 2: drafts and attachment places', () => {
   })
 })
 
+describe('a voice note that cannot be kept', () => {
+  it('says why and attaches nothing, whether the bridge refuses it or fails', async () => {
+    const take = new Blob([new Uint8Array(8)], { type: 'audio/webm' })
+    failBytes = true
+    await composer.addVoiceNote('c1', take, 3)
+    expect(composer.attachmentsFor('c1')).toEqual([])
+    expect(composer.composer.errors.at(-1)).toMatch(/^Couldn't keep Voice note .+\.webm\.$/)
+    failBytes = false
+    throwBytes = true
+    await composer.addVoiceNote('c1', take, 3)
+    expect(composer.attachmentsFor('c1')).toEqual([])
+    expect(composer.composer.errors.at(-1)).toBe("Couldn't attach the voice note.")
+    // Its place is given back: a later note still fits.
+    throwBytes = false
+    perTurn = 1
+    await composer.addVoiceNote('c1', take, 3)
+    expect(composer.attachmentsFor('c1')).toHaveLength(1)
+  })
+})
+
 describe('review round 3: a paste that fails part-way gives its places back', () => {
   const image = (name: string, readable = true): File => {
     const file = new File([new Uint8Array(4)], name, { type: 'image/png' })
