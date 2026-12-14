@@ -601,7 +601,14 @@ function run(early: EarlyRequests): void {
     // A hidden window never keeps the microphone: the recording stops (its take stays as a draft) and nothing is armed.
     win.on('hide', () => {
       disarmMicrophone()
-      win?.webContents.send(IPC.recordingStop)
+      // A window going away (Exit, a crash) may hide after its page is gone: nothing is recording then, and a send
+      // would throw in the main process, where an uncaught error can hold the app open behind an error dialog.
+      if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
+      try {
+        win.webContents.send(IPC.recordingStop)
+      } catch {
+        /* the page went away between the check and the send */
+      }
     })
     win.on('close', (event) => {
       windowState?.flush()

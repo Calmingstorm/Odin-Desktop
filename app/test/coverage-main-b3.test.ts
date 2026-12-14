@@ -27,6 +27,7 @@ vi.mock('electron', () => ({
     webContents = Object.assign(new EventEmitter(), {
       id: 8, mainFrame: { url: 'app://odin/index.html', processId: 2, routingId: 3 },
       crashed: false, isCrashed() { return this.crashed }, send: vi.fn(),
+      destroyed: false, isDestroyed() { return this.destroyed },
       capturePage: vi.fn(async () => ({ toPNG: () => Buffer.from('mock PNG') })),
       executeJavaScript: vi.fn(async (script: string) => {
         if (script.includes('conv-title')) return 'Fixture';
@@ -194,6 +195,18 @@ describe('inert main-process lifecycle wiring', () => {
     expect(await deps.armMicrophone()).toEqual({ ok: true, result: { granted: true } })
     win.webContents.emit('did-start-navigation', {}, '', false, false)
     expect(microphone.microphoneRequest('media', audio, app)).toBe(true)
+    // A window hidden while it goes away (Exit) never sends to a page that is gone, and never throws.
+    win.webContents.send.mockClear()
+    win.webContents.destroyed = true
+    expect(() => win.emit('hide')).not.toThrow()
+    win.webContents.destroyed = false
+    win.destroyed = true
+    expect(() => win.emit('hide')).not.toThrow()
+    win.destroyed = false
+    win.webContents.send.mockImplementationOnce(() => { throw new Error('Render frame was disposed') })
+    expect(() => win.emit('hide')).not.toThrow()
+    expect(win.webContents.send).toHaveBeenCalledOnce()
+    expect(microphone.microphoneRequest('media', audio, app)).toBe(false)
   })
   it('rejects false persistence receipts without adopting notification or native theme changes', async () => {
     const { deps, win } = await boot()
