@@ -1376,6 +1376,11 @@
         "missing": 3,
         "total": 252
       },
+      "src/desktop/audio_intake.py": {
+        "covered": 46,
+        "missing": 1,
+        "total": 47
+      },
       "src/desktop/authority.py": {
         "covered": 147,
         "missing": 7,
@@ -2923,9 +2928,9 @@
       }
     },
     "total": {
-      "covered": 66188,
-      "missing": 10188,
-      "total": 76376
+      "covered": 66234,
+      "missing": 10189,
+      "total": 76423
     }
   },
   "schema_version": 1,
@@ -3088,6 +3093,7 @@
     "src/desktop/__init__.py",
     "src/desktop/artifacts.py",
     "src/desktop/attachments.py",
+    "src/desktop/audio_intake.py",
     "src/desktop/authority.py",
     "src/desktop/browser_runtime.py",
     "src/desktop/capabilities.py",
