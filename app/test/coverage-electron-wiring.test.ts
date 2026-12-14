@@ -116,6 +116,14 @@ describe('Electron policy wiring without a desktop', () => {
       cancel()
       expect(mocks.removeListener).toHaveBeenCalledWith(channel, handler)
     }
+    const stopped = vi.fn()
+    const cancelStop = api.onRecordingStop(stopped)
+    const [stopChannel, stopHandler] = mocks.on.mock.calls.at(-1)!
+    expect(stopChannel).toBe(IPC.recordingStop)
+    stopHandler({})
+    expect(stopped).toHaveBeenCalledWith()
+    cancelStop()
+    expect(mocks.removeListener).toHaveBeenCalledWith(stopChannel, stopHandler)
     expect(mocks.send).toHaveBeenCalledWith(IPC.notificationRouteReady)
     mocks.filePath.mockReturnValue('')
     expect(await api.attachFiles([{ name: 'virtual' }])).toMatchObject({ ok: true, result: { staged: [] } })

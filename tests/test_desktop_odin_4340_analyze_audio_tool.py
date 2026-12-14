@@ -19,8 +19,14 @@ from tests.test_analyze_audio_tool import *  # noqa: F403 - Odin's cases, helper
 
 pytestmark = pytest.mark.usefixtures("audio_worker_available")
 
-# The cases that dispatch through the executor or build Odin's Config, run here instead.
+# The cases that dispatch through the executor or build Odin's Config, run here instead. Four of
+# them assert only a refusal (invalid arguments, bad responses, safe errors, scoped errors), which
+# Odin's bare executor would give for the wrong reason on Desktop (not ready), so they run here too.
 ADAPTED = {
+    "test_invalid_arguments_fail_before_io",
+    "test_url_bad_response",
+    "test_url_safe_errors_do_not_echo_source",
+    "test_scoped_errors_and_live_gate_after_read",
     "test_stale_or_unauthorized_dispatch_fails_before_io",
     "test_https_returns_receipt_and_typed_evidence",
     "test_filled_strict_arguments_reach_handler",

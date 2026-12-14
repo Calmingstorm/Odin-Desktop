@@ -446,15 +446,18 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         # tests/test_desktop_odin_4250_cases.py.
         " or (test_context_budget and test_floors_match_probe_evidence)"
         # Odin 4.31.0-4.34.0, Desktop 1.11.0: his new files' cases that build the Discord bot,
-        # web chat, a bare tool loop or loop start, or an executor or catalog with no readiness.
+        # web chat, a bare tool loop or loop start, or an executor or catalog with no readiness
+        # (and four that would pass for that wrong reason).
         " or (test_analyze_audio_tool and "
         "(test_catalog_live_gate_and_reservation_even_with_warm_cache or "
         "test_filled_strict_arguments_reach_handler or "
         "test_host_uses_requester_lease_and_live_host_scope or "
         "test_https_returns_receipt_and_typed_evidence or "
+        "test_invalid_arguments_fail_before_io or "
         "test_omitted_extract_audio_ignores_filled_track or "
-        "test_scoped_clip_and_retained_reads or "
-        "test_stale_or_unauthorized_dispatch_fails_before_io)) or (test_audio_capability and "
+        "test_scoped_clip_and_retained_reads or test_scoped_errors_and_live_gate_after_read "
+        "or test_stale_or_unauthorized_dispatch_fails_before_io or test_url_bad_response or "
+        "test_url_safe_errors_do_not_echo_source)) or (test_audio_capability and "
         "test_same_gate_drives_startup_catalogue_and_discord_voice) or "
         "(test_audio_checkpoint and "
         "test_real_resume_reauthorizes_before_reading_scoped_original) or "

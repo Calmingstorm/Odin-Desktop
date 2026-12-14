@@ -17,7 +17,8 @@ const m = vi.hoisted(() => ({
   theme: null as any, power: null as any, ipc: null as any, screen: null as any,
   menu: vi.fn(), menuSet: vi.fn(), clipboard: vi.fn(), open: vi.fn(), openPath: vi.fn(), reveal: vi.fn(),
   errorBox: vi.fn(), pick: vi.fn(), save: vi.fn(), autostart: vi.fn(), enabled: vi.fn(),
-  monitorClose: vi.fn(), hookRemove: vi.fn(), sessionEnd: null as any
+  monitorClose: vi.fn(), hookRemove: vi.fn(), sessionEnd: null as any,
+  mediaStatus: vi.fn(), mediaAsk: vi.fn()
 }))
 vi.mock('electron', () => ({
   get app() { return m.app },
@@ -55,7 +56,8 @@ vi.mock('electron', () => ({
   Menu: { buildFromTemplate: m.menu, setApplicationMenu: m.menuSet },
   clipboard: { writeText: m.clipboard },
   shell: { openExternal: m.open, openPath: m.openPath, showItemInFolder: m.reveal },
-  dialog: { showErrorBox: m.errorBox, showOpenDialog: m.pick, showSaveDialog: m.save }, Notification: class {}
+  dialog: { showErrorBox: m.errorBox, showOpenDialog: m.pick, showSaveDialog: m.save }, Notification: class {},
+  systemPreferences: { getMediaAccessStatus: m.mediaStatus, askForMediaAccess: m.mediaAsk }
 }))
 vi.mock('node:fs', () => ({ readFileSync: m.read, writeFileSync: m.write, mkdirSync: vi.fn(), readlinkSync: () => 'isolated-pid-ns' }))
 vi.mock('../src/main/security', () => m.security)
@@ -141,6 +143,7 @@ beforeEach(() => {
   m.pick.mockResolvedValue({ canceled: false, filePaths: ['/mock/a'] });
   m.save.mockResolvedValue({ canceled: false, filePath: '/mock/saved' });
   m.menu.mockImplementation(template => template); m.enabled.mockReturnValue(false);
+  m.mediaStatus.mockReturnValue('not-determined'); m.mediaAsk.mockResolvedValue(true);
   vi.stubGlobal('__dirname', '/mock/main');
   Object.defineProperty(process, 'resourcesPath', { configurable: true, get: () => '/mock/resources' });
   vi.spyOn(process, 'argv', 'get').mockReturnValue(['node', 'fixture']);
@@ -157,6 +160,24 @@ async function flush() { for (let i = 0; i < 15; i++) await Promise.resolve() }
 const prevent = () => ({ preventDefault: vi.fn() })
 
 describe('inert main-process lifecycle wiring', () => {
+  it('arms the microphone through the platform prompt and releases it when the window hides', async () => {
+    const { win, deps } = await boot()
+    // Linux and Windows have no media prompt; macOS asks the system once.
+    expect(await deps.armMicrophone()).toEqual({ ok: true, result: { granted: true } })
+    expect(m.mediaStatus).not.toHaveBeenCalled()
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      Object.defineProperty(process, 'platform', { configurable: true, value: 'darwin' })
+      expect(await deps.armMicrophone()).toEqual({ ok: true, result: { granted: true } })
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+    expect(m.mediaStatus).toHaveBeenCalledWith('microphone')
+    expect(m.mediaAsk).toHaveBeenCalledWith('microphone')
+    // A hidden window never keeps the microphone: the renderer is told to stop recording.
+    win.emit('hide')
+    expect(win.webContents.send).toHaveBeenCalledWith(IPC.recordingStop)
+  })
   it('rejects false persistence receipts without adopting notification or native theme changes', async () => {
     const { deps, win } = await boot()
     const previous = structuredClone(deps.getSettings())
