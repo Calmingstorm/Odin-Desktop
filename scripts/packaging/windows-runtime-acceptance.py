@@ -598,9 +598,15 @@ def wrong_host_server(work: Path):
 
     class Quiet(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            body = b"fixture"
             self.send_response(200)
+            # A length, so a client that trusts it reads the body without waiting for the close:
+            # the server ends without a TLS close_notify, which OpenSSL 3 clients such as curl
+            # 7.81 report as error 56.
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
             self.end_headers()
-            self.wfile.write(b"fixture")
+            self.wfile.write(body)
 
         def log_message(self, *args):
             pass
