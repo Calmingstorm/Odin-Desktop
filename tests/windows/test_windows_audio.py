@@ -101,12 +101,14 @@ def test_it_cannot_read_the_users_files_or_start_a_process(tmp_path):
 
 
 def test_output_past_its_cap_stops_the_run():
-    big = SYSTEM / "shell32.dll"
+    # findstr echoes its input line by line: long lines make few large writes, so the cap is
+    # passed in a handful of writes whatever the disk (a binary `type` made many tiny ones).
+    data = (b"x" * 8000 + b"\r\n") * 160
     code, tripped, size, _output, _diagnostics = launch(
-        "cmd.exe", ["/d", "/c", "type", str(big)], cap=256 * 1024)
+        "findstr.exe", ["^"], data=data, cap=256 * 1024)
     assert tripped is True
     assert code in (w.OUTPUT_LIMIT, 0)
-    assert size < big.stat().st_size
+    assert size < len(data)
 
 
 def test_a_stop_and_the_deadline_end_the_run_and_leave_no_profile():

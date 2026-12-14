@@ -17,6 +17,7 @@ import os
 import platform
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 PACKAGING = Path(__file__).resolve().parents[1]
@@ -37,13 +38,21 @@ def _compiler() -> str:
                           check=True).stdout.splitlines()[0]
 
 
-def _build_ffmpeg() -> tuple[Path, dict]:
-    out = FFMPEG / "out" / TARGET
-    # Never ship an earlier build: the recipe writes a fresh one, and only that is checked.
-    if out.exists():
-        shutil.rmtree(out)
+def _build_ffmpeg(work: Path) -> tuple[Path, dict]:
+    """Run the recipe in a private copy under ``work``: staging never writes into the
+    checkout (a worktree stage's provenance covers every .json under app/packaging), and
+    an earlier build can never be shipped."""
+    recipe = work / "ffmpeg"
+    recipe.mkdir()
+    for path in FFMPEG.iterdir():
+        if path.is_file() and not path.is_symlink():
+            shutil.copy2(path, recipe / path.name)
+    if (FFMPEG / "source").is_dir():
+        # The recipe checks a cached tarball's digest before it uses it.
+        shutil.copytree(FFMPEG / "source", recipe / "source", symlinks=False)
+    out = recipe / "out" / TARGET
     env = {**os.environ, "JOBS": os.environ.get("JOBS", str(os.cpu_count() or 4))}
-    subprocess.run([str(FFMPEG / "build-macos.sh")], check=True, env=env)
+    subprocess.run([str(recipe / "build-macos.sh")], check=True, env=env)
     manifest = json.loads((out / "manifest.json").read_text())
     if manifest.get("target") != TARGET or manifest.get("version") != VERSION:
         raise ValueError("The FFmpeg build is not the pinned release for this target")
@@ -59,8 +68,9 @@ def _build_ffmpeg() -> tuple[Path, dict]:
 
 
 def stage_media(bundle_root: Path, cache_dir: Path) -> dict:
-    """Build ``bundle_root/odin-media-supervisor`` and ``bundle_root/ffmpeg`` (resources/runtime)."""
-    del cache_dir  # each stage builds from source; the recipe keeps its own verified source cache
+    """Build ``bundle_root/odin-media-supervisor`` and ``bundle_root/ffmpeg``
+    (resources/runtime)."""
+    del cache_dir  # each stage builds from source; the recipe checks any cached tarball
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise ValueError("The media lane builds on Apple silicon only")
     root = Path(bundle_root)
@@ -72,14 +82,15 @@ def stage_media(bundle_root: Path, cache_dir: Path) -> dict:
     subprocess.run([str(MEDIA / "build.sh"), str(supervisor)], check=True)
     if not supervisor.is_file() or supervisor.stat().st_mode & 0o111 == 0:
         raise ValueError("The media supervisor build left no executable")
-    out, manifest = _build_ffmpeg()
-    folder.mkdir()
-    for name in EXECUTABLES:
-        shutil.copyfile(out / name, folder / name)
-        (folder / name).chmod(0o755)
-    for name in [*manifest["licenses"], "manifest.json"]:
-        shutil.copyfile(out / name, folder / name)
-        (folder / name).chmod(0o644)
+    with tempfile.TemporaryDirectory(prefix="odin-media-recipe-") as temporary:
+        out, manifest = _build_ffmpeg(Path(temporary))
+        folder.mkdir()
+        for name in EXECUTABLES:
+            shutil.copyfile(out / name, folder / name)
+            (folder / name).chmod(0o755)
+        for name in [*manifest["licenses"], "manifest.json"]:
+            shutil.copyfile(out / name, folder / name)
+            (folder / name).chmod(0o644)
     return {
         "name": "media",
         "supervisor": {

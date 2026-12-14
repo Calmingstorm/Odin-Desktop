@@ -5,6 +5,8 @@ analyze_audio, so its handler-table case is retired there; this is that case's 4
 """
 from types import SimpleNamespace
 
+import pytest
+
 from src.config.schema import ToolsConfig
 from src.tools import ToolResult
 from src.tools.builtin_policy import BuiltinToolPolicy
@@ -47,6 +49,7 @@ async def test_only_analyze_audio_may_return_a_structured_result(monkeypatch):
     assert not getattr(result, "ok", False)
 
 
+@pytest.mark.usefixtures("audio_worker_available")  # routing, not this host's audio sandbox
 async def test_a_revoked_audio_host_reads_as_revoked_not_as_unavailable(monkeypatch):
     executor = _ready_executor("analyze_audio")
 

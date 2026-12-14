@@ -23,6 +23,8 @@ def _builds(tmp_path, monkeypatch, *, manifest_change=None, tamper=None):
     recipe = tmp_path / "ffmpeg"
     recipe.mkdir()
     (recipe / "build.py").write_text("# recipe stand-in\n")
+    (recipe / "source").mkdir()
+    (recipe / "source" / "ffmpeg-7.1.6.tar.xz").write_bytes(b"cached")
     monkeypatch.setattr(macos_media, "FFMPEG", recipe)
     calls = []
 
@@ -32,7 +34,11 @@ def _builds(tmp_path, monkeypatch, *, manifest_change=None, tamper=None):
             Path(argv[1]).write_bytes(b"supervisor")
             Path(argv[1]).chmod(0o755)
             return
-        out = recipe / "out" / "macos-arm64"
+        # The recipe runs from a private copy, never from the checkout's folder.
+        ran = Path(argv[0]).parent
+        assert ran != recipe and (ran / "build.py").read_text() == "# recipe stand-in\n"
+        assert (ran / "source" / "ffmpeg-7.1.6.tar.xz").read_bytes() == b"cached"
+        out = ran / "out" / "macos-arm64"
         out.mkdir(parents=True)
         files = {"ffmpeg": b"ffmpeg binary", "ffprobe": b"ffprobe binary",
                  "NOTICE": b"notice", "COPYING.LGPLv2.1": b"lgpl"}
@@ -66,12 +72,16 @@ def test_it_stages_the_supervisor_and_the_checked_ffmpeg_build_and_records_them(
     calls = _builds(tmp_path, monkeypatch)
     runtime = tmp_path / "runtime"
     runtime.mkdir()
-    # A stale build left from before is never shipped: the recipe writes a fresh one.
+    # A stale build left in the checkout is never shipped, and staging writes nothing there.
     stale = macos_media.FFMPEG / "out" / "macos-arm64"
     stale.mkdir(parents=True)
     (stale / "ffmpeg").write_bytes(b"old")
     record = macos_media.stage_media(runtime, tmp_path)
     assert [Path(call[0]).name for call in calls] == ["build.sh", "build-macos.sh"]
+    assert (runtime / "ffmpeg" / "ffmpeg").read_bytes() == b"ffmpeg binary"
+    assert [path.name for path in stale.iterdir()] == ["ffmpeg"]
+    assert (stale / "ffmpeg").read_bytes() == b"old"
+    assert not Path(calls[1][0]).exists()  # the private copy is gone with its build
     assert (runtime / "odin-media-supervisor").read_bytes() == b"supervisor"
     assert sorted(path.name for path in (runtime / "ffmpeg").iterdir()) == [
         "COPYING.LGPLv2.1", "NOTICE", "ffmpeg", "ffprobe", "manifest.json"]
