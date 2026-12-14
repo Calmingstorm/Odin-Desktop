@@ -19,7 +19,7 @@ import { odin } from './bridge'
 import { images } from './artifacts'
 import { isUnavailable, resultMessage } from './capability'
 import { NAV } from './settings-form'
-import { forgetConversation } from './stores/composer'
+import { forgetConversation, sendUnanswered, settleHeld } from './stores/composer'
 import { forgetRecording } from './stores/recorder'
 import type {
   Appearance,
@@ -1021,6 +1021,20 @@ export function isResumeCommand(text: string): boolean {
   return ['resume', 'continue'].includes(text.trim().toLowerCase().replace(/[!.]+$/, ''))
 }
 
+/**
+ * Stopped work the core would resume for a bare resume command: a request whose newest generation here ended suspended
+ * or interrupted and is not running or queued again. Older requests count too; the core decides either way.
+ */
+function hasStoppedWork(view: ConversationView): boolean {
+  const newest = new Map<string, TerminalOutcome>()
+  for (const outcome of view.recent) {
+    const seen = newest.get(outcome.request_id)
+    if (!seen || outcome.generation >= seen.generation) newest.set(outcome.request_id, outcome)
+  }
+  const active = new Set([...(view.running ? [view.running.request_id] : []), ...view.queued.map((q) => q.request_id)])
+  return [...newest.values()].some((o) => !active.has(o.request_id) && (o.outcome === 'suspended' || o.outcome === 'interrupted'))
+}
+
 export async function send(
   text: string,
   mode: ComposerMode,
@@ -1044,9 +1058,9 @@ export async function send(
   }
   // A resume continues the stopped request as it was, so it takes no attachments: they stay in the tray, never
   // dropped (a recording has no other copy). The core refuses the same combination.
-  if (attachments.length && isResumeCommand(text) &&
-      view.recent.some((o) => o.outcome === 'suspended' || o.outcome === 'interrupted')) {
-    note(`“${text.trim()}” resumes the stopped request as it was, so it can't take attachments. Use Resume on that request, or send your attachments with other words.`)
+  if (attachments.length && isResumeCommand(text) && hasStoppedWork(view)) {
+    const how = resumeTarget(view) ? 'Use Resume on that request, or send your attachments with other words.' : 'Send it alone to resume that request, or send your attachments with other words.'
+    note(`“${text.trim()}” resumes the stopped request as it was, so it can't take attachments. ${how}`)
     return false
   }
 
@@ -1073,6 +1087,8 @@ export async function send(
   if (isUnknownOutcome(result.error)) {
     // The core may have admitted it. Keep it visible; the same ID is reconciled when the receipt arrives.
     pending.status = 'awaiting-receipt'
+    // The box keeps what it sent until the receipt or the committed message says how it went.
+    sendUnanswered(pending.client_submission_id)
     return true
   }
   removePending(pending.client_submission_id)
@@ -1285,6 +1301,7 @@ export function applyReceipt(receipt: LateReceipt): void {
       // A typed resume is admitted under the ORIGINAL request/message IDs. No new user message will arrive
       // with this submission ID. Admission itself settles the optimistic bubble, just as a direct answer does.
       removePending(receipt.id)
+      settleHeld(receipt.id, true)
       return
     }
     if (!settled.ok && isUnknownOutcome(settled.error)) {
@@ -1292,6 +1309,8 @@ export function applyReceipt(receipt: LateReceipt): void {
       return
     }
     removePending(receipt.id)
+    // Not admitted: what it held comes back to the tray.
+    settleHeld(receipt.id, false)
     note(settled.ok ? `Not sent: ${(settled.result as { disposition?: string }).disposition}` : `Not sent: ${settled.error.message}`)
     return
   }
@@ -1359,6 +1378,8 @@ function settleCommittedSubmission(message: Message): void {
   if ((message.role === 'user' || message.role === 'notice') && message.client_submission_id) {
     removePending(message.client_submission_id)
   }
+  // Its message is committed: the attachments it held went with it.
+  if (message.role === 'user' && message.client_submission_id) settleHeld(message.client_submission_id, true)
 }
 
 /** Conversation records only move forward in revision, and a deleted one never comes back. */

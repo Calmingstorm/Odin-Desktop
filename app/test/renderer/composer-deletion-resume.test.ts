@@ -6,7 +6,10 @@ type Composer = typeof import('../../src/renderer/src/stores/composer')
 
 // The main process's saved drafts, as its store keeps them (test/drafts.test.ts covers the store itself).
 let drafts: Map<string, string>
-let submits: unknown[] = []
+let submits: Array<{ client_submission_id: string; text: string }> = []
+// What the next submit answers; null: accepted.
+let answers: unknown[] = []
+const lost = { ok: false, error: { code: 'no_receipt', message: 'No receipt', disposition: 'outcome_unknown' } }
 let store: Store
 let composer: Composer
 
@@ -17,6 +20,7 @@ beforeEach(async () => {
   vi.resetModules()
   vi.useFakeTimers()
   submits = []
+  answers = []
   drafts = new Map()
   vi.stubGlobal('window', { odin: {
     status: async () => ({ ok: true, result: { limits: { attachments_per_turn: 10 } } }),
@@ -31,9 +35,9 @@ beforeEach(async () => {
     attachBytes: async (p: { name: string; mime: string; data: Uint8Array }) =>
       ({ ok: true, result: { id: 'a1', name: p.name, mime: p.mime, size: p.data.length } }),
     uploadAttachment: async () => ({ ok: true, result: { ref: 'f_a1' } }),
-    submit: async (p: unknown) => {
+    submit: async (p: { client_submission_id: string; text: string }) => {
       submits.push(p)
-      return { ok: true, result: { disposition: 'accepted', request_id: 'r_new', message_id: 'm_new', generation: 1 } }
+      return answers.shift() ?? { ok: true, result: { disposition: 'accepted', request_id: 'r_new', message_id: 'm_new', generation: 1 } }
     }
   } })
   store = await import('../../src/renderer/src/store')
@@ -115,5 +119,100 @@ describe("a deleted conversation's draft", () => {
     await loading
     expect(composer.composer.drafts.c1).toBeUndefined()
     expect(await composer.loadDraft('c1')).toBe('')
+  })
+})
+
+function openWith(recent: Array<[string, number, 'suspended' | 'interrupted' | 'completed']>, running: [string, number] | null = null): void {
+  open([])
+  const view = store.state.views.c1 as unknown as { recent: unknown[]; running: unknown }
+  view.recent = recent.map(([request_id, generation, outcome]) => ({ request_id, generation, outcome, unknown_effects: 0, at: '' }))
+  view.running = running && { request_id: running[0], generation: running[1] }
+}
+
+const send = (): Promise<boolean> => composer.sendBox('c1', (body, refs) => store.send(body, 'queue', refs))
+const refused = (id: string) => store.applyReceipt({ id, settled: { ok: false,
+  error: { code: 'bad_request', message: 'That resumes stopped work.', disposition: 'rejected' } } })
+
+describe('a resume word, by the newest generation of each request', () => {
+  it('is sent when the stopped request has run again since, or is running again', async () => {
+    openWith([['r0', 1, 'suspended'], ['r0', 2, 'completed']])
+    await stageNote()
+    composer.edit('continue')
+    expect(await send()).toBe(true)
+    openWith([['r1', 1, 'interrupted']], ['r1', 2])
+    await stageNote()
+    composer.edit('continue')
+    expect(await send()).toBe(true)
+    expect(submits).toHaveLength(2)
+  })
+
+  it('without a Resume control, says to send the word alone', async () => {
+    openWith([['r0', 1, 'suspended'], ['r1', 1, 'completed']])
+    expect(store.resumeTarget(store.state.views.c1)).toBeNull()
+    await stageNote()
+    composer.edit('resume')
+    expect(await send()).toBe(false)
+    expect(submits).toEqual([])
+    expect(store.state.notice).toMatch(/can't take attachments\. Send it alone to resume that request/)
+  })
+})
+
+describe('a send whose answer is lost', () => {
+  async function sendLost(caption: string): Promise<string> {
+    openWith([['r0', 1, 'completed']])
+    await stageNote()
+    composer.edit(caption)
+    answers.push(lost)
+    expect(await send()).toBe(true)
+    const id = submits.at(-1)!.client_submission_id
+    // Held for it: still in the tray, not offered to another send, the box free for new words.
+    const [note] = composer.attachmentsFor('c1')
+    expect(note?.held).toBe(id)
+    expect(composer.readyAttachments('c1')).toEqual([])
+    expect(composer.box.text).toBe('')
+    return id
+  }
+
+  it('gets its note and caption back when the core refuses it', async () => {
+    const id = await sendLost('continue')
+    refused(id)
+    const [note] = composer.attachmentsFor('c1')
+    expect(note?.held).toBeUndefined()
+    expect(note?.previewUrl).toBeTruthy()
+    expect(composer.readyAttachments('c1')).toHaveLength(1)
+    expect(composer.box.text).toBe('continue')
+    expect(store.state.notice).toMatch(/^Not sent: That resumes stopped work\./)
+    // Sent again under a new ID, only by asking.
+    expect(submits).toHaveLength(1)
+  })
+
+  it('keeps words typed since when it is refused', async () => {
+    const id = await sendLost('continue')
+    composer.edit('newer words')
+    refused(id)
+    expect(composer.attachmentsFor('c1')[0]?.held).toBeUndefined()
+    expect(composer.box.text).toBe('newer words')
+  })
+
+  it('lets its note go once it is accepted, by receipt or by its committed message', async () => {
+    const id = await sendLost('a caption')
+    store.applyReceipt({ id, settled: { ok: true, result: { disposition: 'accepted', request_id: 'r1', message_id: 'm1' } } })
+    expect(composer.attachmentsFor('c1')).toEqual([])
+    const next = await sendLost('another')
+    store.applyEvent({ type: 'message.committed', seq: 5, at: '', cursor: '5', entity: { kind: 'message', id: 'm2' },
+      payload: { conversation_id: 'c1', message: { id: 'm2', role: 'user', text: 'another', request_id: 'r2', client_submission_id: next } } })
+    expect(composer.attachmentsFor('c1')).toEqual([])
+    expect(composer.box.text).toBe('')
+  })
+
+  it('brings nothing back to a conversation deleted meanwhile', async () => {
+    const id = await sendLost('continue')
+    store.state.activeId = 'c2' // deleted from elsewhere (deleting the open one also opens a new one)
+    deleted('c1')
+    refused(id)
+    expect(composer.attachmentsFor('c1')).toEqual([])
+    expect(composer.composer.drafts.c1).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(drafts.has('c1')).toBe(false)
   })
 })

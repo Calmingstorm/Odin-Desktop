@@ -85,7 +85,7 @@ const canSend = computed(
     recorder.phase === 'idle' &&
     !uploading.value &&
     !failedAttachment.value &&
-    (text.value.trim().length > 0 || attachments.value.length > 0)
+    (text.value.trim().length > 0 || attachments.value.some((a) => !a.held))
 )
 const buttonLabel = computed(() => (running.value ? (mode.value === 'steer' ? 'Steer' : 'Queue') : 'Send'))
 const placeholder = computed(() =>

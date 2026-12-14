@@ -21,6 +21,8 @@ export interface ComposerAttachment {
   voiceNote?: boolean
   /** The voice note's length, in whole seconds. */
   seconds?: number
+  /** Sent with a submission whose answer hasn't come back: kept, and not sent again, until it settles. */
+  held?: string
 }
 
 /** How many attachments one message may carry, as the core announces it; null until known. */
@@ -205,6 +207,8 @@ export function forgetConversation(conversationId: string): void {
     // The main process forgets the saved draft on the deletion as well.
   }
   reserved.delete(conversationId)
+  // What its unanswered sends held went with the tray.
+  for (const [submissionId, record] of held) if (record.conversationId === conversationId) held.delete(submissionId)
 }
 
 function start(conversationId: string, staged: StagedAttachment, previewUrl?: string,
@@ -303,7 +307,7 @@ function remove(conversationId: string, id: string): void {
 export type OutgoingAttachment = { ref: string; add_to_knowledge: boolean; voice_note?: boolean }
 
 export function readyAttachments(conversationId: string): OutgoingAttachment[] | null {
-  const list = attachmentsFor(conversationId)
+  const list = attachmentsFor(conversationId).filter((a) => !a.held)
   if (list.some((a) => a.status !== 'ready' || !a.ref)) return null
   return list.map((a) => ({ ref: a.ref as string, add_to_knowledge: a.addToKnowledge, ...(a.voiceNote ? { voice_note: true } : {}) }))
 }
@@ -358,6 +362,14 @@ export async function runBoxCommand<T>(run: () => Promise<T>): Promise<T> {
  * Sends the box's text and attachments to the conversation it belongs to, which must be the open one. Afterwards
  * only what was sent goes: the draft if it is still the text that was sent, and the attachments sent with it.
  */
+/** The box's send in flight, so a reply that never comes back can be tied to what it sent. */
+let sending: { submissionId: string | null } | null = null
+
+/** The store's word that the box's send went out but its answer hasn't come back (a lost reply). */
+export function sendUnanswered(submissionId: string): void {
+  if (sending) sending.submissionId = submissionId
+}
+
 export async function sendBox(
   openConversation: string | null,
   deliver: (text: string, attachments: OutgoingAttachment[]) => Promise<boolean>
@@ -367,12 +379,56 @@ export async function sendBox(
   const refs = readyAttachments(conversationId)
   if (refs === null) return false
   const revision = draftRevision(conversationId)
-  const sentIds = attachmentsFor(conversationId).map((a) => a.id)
-  const accepted = await deliver(box.text.trim(), refs)
+  const text = box.text.trim()
+  const sentIds = attachmentsFor(conversationId).filter((a) => !a.held).map((a) => a.id)
+  const attempt: { submissionId: string | null } = { submissionId: null }
+  sending = attempt
+  let accepted: boolean
+  try {
+    accepted = await deliver(text, refs)
+  } finally {
+    if (sending === attempt) sending = null
+  }
   if (!accepted) return false
   clearSubmitted(conversationId, revision)
-  removeSent(conversationId, sentIds)
+  const unanswered = attempt.submissionId
+  if (unanswered !== null && sentIds.length) {
+    // Its answer hasn't come back (a lost reply): the attachments stay, held for that submission, until the core's
+    // answer settles them. They go once it is accepted, and come back with the caption if it is refused.
+    hold(conversationId, unanswered, sentIds, text)
+  } else {
+    removeSent(conversationId, sentIds)
+  }
   return true
+}
+
+/** Submissions sent without a known answer, and what they hold. */
+const held = new Map<string, { conversationId: string; ids: string[]; text: string; revision: number }>()
+
+function hold(conversationId: string, submissionId: string, ids: string[], text: string): void {
+  for (const item of attachmentsFor(conversationId)) if (ids.includes(item.id)) item.held = submissionId
+  held.set(submissionId, { conversationId, ids, text, revision: draftRevision(conversationId) })
+}
+
+/**
+ * A held submission's answer arrived. Accepted, its attachments go, as after any send. Refused, they come back to the
+ * tray, and so does its caption, unless the box was written in since; nothing returns to a deleted conversation.
+ */
+export function settleHeld(submissionId: string, accepted: boolean): void {
+  const record = held.get(submissionId)
+  if (!record) return
+  held.delete(submissionId)
+  const { conversationId, ids, text, revision } = record
+  if (gone.has(conversationId)) return
+  if (accepted) {
+    removeSent(conversationId, ids.filter((id) => attachmentsFor(conversationId).some((a) => a.id === id && a.held === submissionId)))
+    return
+  }
+  for (const item of attachmentsFor(conversationId)) if (item.held === submissionId) delete item.held
+  if (text && draftRevision(conversationId) === revision) {
+    saveDraft(conversationId, text)
+    if (box.owner === conversationId && !box.text) box.text = text
+  }
 }
 
 /** After a send, removes exactly the attachments that went with it; any added since stay. */
