@@ -357,7 +357,7 @@
     "src/desktop/platform/variants.py": "74ee2d28741461819d0137b8530a0684bd2da98d7c260b2f2fc7d2548024e0c5",
     "src/desktop/platform/win32.py": "4ec82dd8b1e7ff83cd5b6ddfda677d37dda0f1608a6c74e45e5491da1e3ee7f6",
     "src/desktop/platform/windows.py": "f67817adfb34e20e1a6dda8a077d451ce564640ea1aa0a72071c691cf572c407",
-    "src/desktop/platform/windows_audio.py": "cc1e9d9491432dbd6b2bb3431df19a2c6c1f3b0a32bed52d06df3b4a4310bb3d",
+    "src/desktop/platform/windows_audio.py": "1646fb552a580b47042b341fcad1c63daf3e43f958a46335b69ba7660a3a3efd",
     "src/desktop/platform/windows_audio_source.py": "45b6714613d90e85f69b9da44c32d4045a6cef778a763f4a5d3ec717f5cc4be0",
     "src/desktop/platform/windows_audio_store.py": "850a4741d94a2396fcf303597850e52197a4ce89c65b8842242e21c4c0a875df",
     "src/desktop/platform/windows_authority.py": "be9d6ec71d128b18a0b416efcbf2407ea3682a8025d2f22c6d3325ecf31fb3cd",
