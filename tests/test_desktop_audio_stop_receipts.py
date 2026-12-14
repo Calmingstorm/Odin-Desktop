@@ -691,3 +691,42 @@ def test_a_text_only_restore_keeps_whether_its_send_was_unconfirmed(in_flight, s
     # The recording's own length comes from the original receipt, not the restored range.
     assert item["duration_s"] == 1201.0 and next_start == 1199.0
 
+
+async def test_retiring_a_deleted_conversations_files_is_careful_and_never_raises(
+        tmp_path, monkeypatch, caplog):
+    async def steps(ctx):
+        import shutil
+
+        from src.audio import store as clip_store
+        from src.discord.attachments import AttachmentProcessor
+
+        root = AttachmentProcessor(
+            temp_dir=ctx.core.engine.deps.get_config().attachments.temp_directory).temp_dir
+        root.mkdir(parents=True, exist_ok=True)
+        # Only a conversation's own identity is ever a path.
+        (root.parent / "elsewhere").mkdir(exist_ok=True)
+        for identity in (None, "../elsewhere", ""):
+            await ctx.core._retire_conversation_files(identity)
+        assert (root.parent / "elsewhere").is_dir()
+        # No clip store (listening off): the workspace still goes.
+        (root / "c_gone").mkdir()
+        (root / "c_gone" / "note.webm").write_bytes(b"x")
+
+        def unavailable(_message_ids):
+            raise ValueError("Audio storage is unavailable.")
+
+        monkeypatch.setattr(clip_store, "delete_message_clips", unavailable)
+        await ctx.core._retire_conversation_files("c_gone")
+        assert not (root / "c_gone").exists()
+        # A removal that fails is left to expiry, said once in the log, and never raised.
+        (root / "c_stuck").mkdir()
+
+        def refuse(_path):
+            raise PermissionError("in use")
+
+        monkeypatch.setattr(shutil, "rmtree", refuse)
+        with caplog.at_level("WARNING"):
+            await ctx.core._retire_conversation_files("c_stuck")
+        assert "left to expiry" in caplog.text and (root / "c_stuck").is_dir()
+    await run(tmp_path, monkeypatch, steps)
+
