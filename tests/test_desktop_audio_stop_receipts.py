@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import os
 import sqlite3
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -651,6 +652,95 @@ async def test_deleting_a_conversation_removes_its_clips_and_workspace_and_no_ot
         assert (await request(ctx.reader, ctx.writer, "conversations.delete",
                               {"id": empty["id"], "expected_rev": empty["rev"]}))["ok"]
     await run(tmp_path, monkeypatch, steps)
+
+
+def clip_messages(paths):
+    with sqlite3.connect(paths.data_dir / "audio-uploads" / "clips.sqlite3") as db:
+        return sorted(row[0] for row in db.execute("SELECT message_id FROM clips"))
+
+
+@pytest.mark.parametrize("kind", ["voice note", "video"])
+async def test_a_stopped_request_settles_only_once_its_clip_is_written_so_delete_removes_it(
+        tmp_path, monkeypatch, kind):
+    from src.audio import store
+    from src.discord.attachments import AttachmentProcessor
+
+    entered, release = threading.Event(), threading.Event()
+    real = store.store_clip
+
+    def held(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, "store_clip", held)
+    monkeypatch.setattr(audio_intake, "_audio_only", lambda data, stop: False)
+
+    async def steps(ctx):
+        cfg = ctx.core.engine.deps.get_config().attachments
+        workspace = AttachmentProcessor(temp_dir=cfg.temp_directory).temp_dir / ctx.cid
+        video = b"\x1aE\xdf\xa3 a video"
+        item = (await attach(ctx, "Voice note.webm", voice=True) if kind == "voice note" else
+                await attach(ctx, "movie.webm", video, "application/octet-stream"))
+        rid = await send(ctx, "held", "", [item])
+        assert await asyncio.to_thread(entered.wait, 5)
+        stop = await request(ctx.reader, ctx.writer, "control.stop", {
+            "control_command_id": "stop-1", "conversation_id": ctx.cid,
+            "request_id": rid, "generation": 1})
+        assert stop["result"] == {"disposition": "requested"}
+        # The write still under way holds the request, so its conversation can't go under it.
+        await asyncio.sleep(0.3)
+        assert state(ctx.core, rid) == "stop_requested"
+        rev = ctx.core.conversations.get(ctx.cid)["rev"]
+        busy = await request(ctx.reader, ctx.writer, "conversations.delete",
+                             {"id": ctx.cid, "expected_rev": rev})
+        assert busy["error"]["code"] == "busy"
+        release.set()  # the write ends on its own, not on any Delete
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "cancelled" and ctx.provider.calls == 0
+        message = ctx.core.requests.get_request(rid)["message_id"]
+        assert clip_messages(ctx.paths) == [message]
+        rev = ctx.core.conversations.get(ctx.cid)["rev"]
+        deleted = await request(ctx.reader, ctx.writer, "conversations.delete",
+                                {"id": ctx.cid, "expected_rev": rev})
+        assert deleted["ok"], deleted
+        assert clip_messages(ctx.paths) == [] and not workspace.exists()
+    try:
+        await run(tmp_path, monkeypatch, steps)
+    finally:
+        release.set()
+
+
+async def test_a_cancelled_clip_write_is_waited_out_when_cancelled_again_or_failing(monkeypatch):
+    from src.audio import store
+
+    started, release = threading.Event(), threading.Event()
+    finished = []
+
+    def slow(data, *, fail=False):
+        started.set()
+        assert release.wait(5)
+        finished.append(fail)
+        if fail:
+            raise sqlite3.OperationalError("database is locked")
+        return "clip-1"
+
+    monkeypatch.setattr(store, "store_clip", slow)
+    for fail in (False, True):
+        started.clear()
+        release.clear()
+        task = asyncio.create_task(store.store_clip_settled(b"x", fail=fail))
+        assert await asyncio.to_thread(started.wait, 5)
+        for _ in range(2):
+            task.cancel()
+            await asyncio.sleep(0.05)
+            assert not task.done()
+        release.set()
+        # The cancellation goes on once the write has ended, whatever it ended in.
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert finished == [False, True]
+    assert await store.store_clip_settled(b"x") == "clip-1"
 
 
 def restored_text_only(*, in_flight, receipt):

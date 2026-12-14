@@ -228,15 +228,15 @@ async def upload(
     extract_audio: bool = False,
 ) -> dict:
     """Claim a scoped original before the caller consumes its staged upload."""
-    from .store import store_clip
+    from .store import store_clip_settled
 
     if len(data) > 50 * 1024 * 1024:
         raise ValueError("Audio upload exceeds 50 MiB. Send a smaller export.")
     item = await evidence(data, filename=filename, media_type=media_type, voice=voice,
                           owner=user_id, question=question, extract_audio=extract_audio)
     try:
-        clip = await asyncio.to_thread(
-            store_clip, data, filename=display_label(filename), media_type=media_type,
+        clip = await store_clip_settled(
+            data, filename=display_label(filename), media_type=media_type,
             user_id=user_id, channel_id=channel_id, credential=credential,
             message_id=message_id, index=index,
         )

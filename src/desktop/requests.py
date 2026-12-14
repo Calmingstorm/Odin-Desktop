@@ -448,7 +448,12 @@ class RequestService:
             if old is not None:
                 if old[0] != binding:
                     raise ConversationError("id_conflict", "Submission ID is already bound")
-                return json.loads(old[1])
+                answer = json.loads(old[1])
+                if "refused" in answer:
+                    refused = answer["refused"]
+                    raise ConversationError(refused["code"], refused["message"],
+                                            refused.get("disposition", "rejected"))
+                return answer
             self.conversations.get(cid)
             if type(text) is not str or type(attachments) is not list:
                 raise ConversationError("bad_request", "Invalid text or attachments")
@@ -504,7 +509,10 @@ class RequestService:
                 if old is not None:
                     if old[0] != binding:
                         raise ConversationError("id_conflict", "Submission ID is already bound")
-                    return {"ok": True, "result": json.loads(old[1])}
+                    answer = json.loads(old[1])
+                    if "refused" in answer:
+                        return {"ok": False, "error": answer["refused"]}
+                    return {"ok": True, "result": answer}
                 self.conversations.get(cid)
                 if type(text) is not str or type(attachments) is not list:
                     raise ConversationError("bad_request", "Invalid text or attachments")
@@ -519,11 +527,16 @@ class RequestService:
                 if attachments:
                     # 1.11.0: a resume continues the preserved work as it was, so it takes no
                     # new content; refused rather than resumed with the attachments dropped
-                    # (a recording has no other copy) or turned into fresh execution.
-                    raise ConversationError(
+                    # (a recording has no other copy) or turned into fresh execution. The
+                    # refusal is this submission's answer: its ID gets it again, whatever came
+                    # after.
+                    refused = ConversationError(
                         "bad_request", f"“{text.strip()}” resumes the stopped request as it was, "
-                        "so it can't take attachments. Use Resume on that request, or send your "
-                        "attachments with other words.")
+                        "so it can't take attachments. Send it alone to resume that request, or "
+                        "send your attachments with other words.").response()
+                    db.execute("INSERT INTO desktop_submissions VALUES (?,?,?)",
+                               (sid, binding, canonical_json({"refused": refused["error"]})))
+                    return refused
                 row = dict(row)
                 pending = {"disposition": "outcome_unknown", "request_id": row["request_id"],
                            "message_id": row["message_id"]}

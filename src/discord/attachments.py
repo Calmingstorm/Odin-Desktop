@@ -464,13 +464,13 @@ class AttachmentProcessor:
         self, data: bytes, filename: str, channel_id: str, index: int, media_type: str,
         audio: ChatAudioIntake, text_parts: list[str], result: AttachmentResult,
     ) -> None:
-        from ..audio.store import store_clip
+        from ..audio.store import store_clip_settled
 
         if not media_type.startswith("video/"):
             media_type = "application/octet-stream"
         try:
-            clip = await asyncio.to_thread(
-                store_clip, data, filename=filename, media_type=media_type,
+            clip = await store_clip_settled(
+                data, filename=filename, media_type=media_type,
                 user_id=audio.user_id, channel_id=channel_id, credential=audio.credential,
                 message_id=audio.source_message_id, index=index,
             )

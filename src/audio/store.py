@@ -6,6 +6,7 @@ reference is not authorization. This store does not probe or decode media.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -224,6 +225,28 @@ def delete_message_clips(message_ids: list[str]) -> int:
                 f"DELETE FROM clips WHERE message_id IN ({','.join('?' * len(batch))})", batch,
             ).rowcount
     return removed
+
+
+async def store_clip_settled(data: bytes, **kwargs) -> str:
+    """Desktop 1.11.0: store_clip on a worker thread that is waited for even when its caller is
+    cancelled (as preparation drains its worker), so a stopped request's clip is committed or
+    failed before the request settles, never after its conversation's deletion."""
+    pending = asyncio.ensure_future(asyncio.to_thread(store_clip, data, **kwargs))
+    try:
+        return await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        # The write settles first, whatever it ends in and however often the caller is cancelled
+        # meanwhile; then the cancellation goes on.
+        while not pending.done():
+            try:
+                await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not pending.cancelled():
+            pending.exception()
+        raise
 
 
 def store_clip(

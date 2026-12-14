@@ -6,9 +6,11 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from src.desktop.conversations import ConversationError
 from src.llm.errors import LLMCapacityError
 from src.llm.recovery import RecoveryPolicy
 from src.llm.types import LLMResponse
+from src.permissions.manager import PermissionManager
 from src.tools.effect_classifier import ToolEffectClass
 from src.turn_state.store import OpState, TurnKey, TurnStatus
 from tests.test_desktop_core_lifecycle import connect, profile, request
@@ -265,12 +267,13 @@ async def test_trigger_never_adopts_new_attachments_into_preserved_request(tmp_p
             pytest.fail("Bare resume must not adopt or process new attachment content")
 
         monkeypatch.setattr(core.attachments, "adopt_for_submission", forbidden)
-        answer = await request(reader, writer, "submission.send", {
-            "client_submission_id": "with-attachment", "conversation_id": cid,
-            "text": text, "attachments": [{"ref": "not-adopted"}]})
+        refused = {"client_submission_id": "with-attachment", "conversation_id": cid,
+                   "text": text, "attachments": [{"ref": "not-adopted"}]}
+        answer = await request(reader, writer, "submission.send", refused)
         assert answer["ok"] is False and answer["error"]["code"] == "bad_request"
         assert "can't take attachments" in answer["error"]["message"]
-        assert "Use Resume on that request" in answer["error"]["message"]
+        assert "Send it alone to resume that request" in answer["error"]["message"]
+        first = answer["error"]
         await settled(core)
         assert core.requests.get_request(rid)["attachments"] == original
         assert core.requests.get_request(rid)["state"] == "suspended"
@@ -282,6 +285,24 @@ async def test_trigger_never_adopts_new_attachments_into_preserved_request(tmp_p
         assert answer["result"]["disposition"] == "accepted"
         await settled(core)
         assert core.requests.get_request(rid)["generation"] == 2
+        # The refusal is that submission's answer: its ID gets it again after the resume (on
+        # both of the core's submission paths), and binds nothing else.
+        again = await request(reader, writer, "submission.send", refused)
+        assert again["ok"] is False and again["error"] == first
+        owner = core.authority.authenticate_local(peer_uid=core.authority.owner_uid)
+        token = PermissionManager.set_request_owner(owner)
+        try:
+            with pytest.raises(ConversationError) as replayed:
+                core.requests.submit(refused)
+        finally:
+            PermissionManager.reset_request_owner(token)
+        assert replayed.value.code == "bad_request"
+        assert "can't take attachments" in replayed.value.message
+        other = await request(reader, writer, "submission.send", {**refused, "text": "other"})
+        assert other["error"]["code"] == "id_conflict"
+        await settled(core)
+        assert core.requests.get_request(rid)["generation"] == 2
+        assert len([m for m in messages(core, cid) if m["role"] == "user"]) == 1
 
 
 @pytest.mark.asyncio
