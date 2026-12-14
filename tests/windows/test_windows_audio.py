@@ -244,6 +244,25 @@ def test_inside_an_outer_job_like_the_engines_a_worker_that_never_joins_is_ended
     assert ends == [[True, w.STOPPED]] and seconds < 30
 
 
+def test_a_worker_slow_to_exit_is_ended_again_and_every_wait_is_bounded(monkeypatch):
+    real, timed_out = w._k32, []
+
+    def wait(handle, milliseconds):
+        # The first bounded wait for the ended worker runs out.
+        if milliseconds == w._EXIT_WAIT_MS and not timed_out:
+            timed_out.append(milliseconds)
+            return w.WAIT_TIMEOUT
+        return real.WaitForSingleObject(handle, milliseconds)
+
+    kernel = _Kernel32(real, AssignProcessToJobObject=lambda job, process: False,
+                       WaitForSingleObject=wait)
+    monkeypatch.setattr(w, "_k32", kernel)
+    with pytest.raises(w._SetupError, match="placing the worker in its Job"):
+        launch("cmd.exe", FOREVER)
+    assert timed_out == [w._EXIT_WAIT_MS]
+    assert kernel.ends() == [(True, w.STOPPED)]
+
+
 def test_a_watch_that_cannot_start_ends_the_worker_and_finishes_cleanup(monkeypatch):
     kernel = _Kernel32(w._k32)
     monkeypatch.setattr(w, "_k32", kernel)
