@@ -74,8 +74,9 @@
     refused with the way out (Resume, or other words), and the attachments stay. The refusal stays that message's
     answer if it is sent again.
   - A message whose reply was lost keeps its attachments in the tray, marked as sent and waiting, until the answer
-    arrives: they go once it is accepted, and come back with the caption if it is refused (unless you typed
-    something new since). They are never sent twice, and you can still remove them.
+    arrives: they go once it is accepted, and come back with the caption if it is refused (unless you typed or
+    deleted something since). They are never sent twice, and you can still remove them. While a message is on its
+    way, Send waits for it, also after you leave the chat and come back.
 
 ## [1.10.0]
 

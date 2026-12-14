@@ -126,8 +126,9 @@ alone), or send them with other words.
 If a message's reply is lost (the app reconnects before the core answers), its
 attachments stay in the tray, marked as sent and waiting for the answer, and are
 not sent again. They go once the core says it accepted the message, and come back,
-with your caption, if it refused it; a caption you have typed since is kept. You
-can still remove them while they wait.
+with your caption, if it refused it; what you have typed or deleted since is kept.
+You can still remove them while they wait. While a message is on its way, Send
+waits for it, also after you leave the chat and come back, so nothing goes twice.
 
 ## Read, copy and save results
 
