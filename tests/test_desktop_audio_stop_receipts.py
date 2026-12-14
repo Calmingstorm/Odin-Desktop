@@ -31,6 +31,9 @@ from tests.test_desktop_core_lifecycle import connect, profile, request
 from tests.test_desktop_request_core import settled
 
 WEBM = b"\x1aE\xdf\xa3 stand-in recorder webm"
+# These test routing with stand-in audio, not the host's sandboxed worker (as Odin's routing tests):
+# resuming restores audio only while the worker's check passes.
+pytestmark = pytest.mark.usefixtures("audio_worker_available")
 
 
 class Listening:
