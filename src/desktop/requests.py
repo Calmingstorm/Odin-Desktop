@@ -34,8 +34,28 @@ _execution = ContextVar("desktop_engine_execution", default=None)
 
 # Suspended requests whose audio receipts are held for a later generation, at most.
 _HELD_RECEIPTS = 256
-# Odin's receipt for an original attachment names its message and position (src/audio upload).
+# Odin's receipt for an original attachment names its message and position (src/audio upload),
+# and a part shorter than its recording says where listening continues (src/audio evidence).
 _ORIGINAL_AUDIO = re.compile(r"; message=(?P<message>[^;\]]*); item=(?P<item>\d+);")
+_CONTINUES = re.compile(r"; deferred to [^;\]]*, continue with start_s=(?P<start>\d+(?:\.\d+)?) ")
+
+
+def _project(entry, evidence) -> None:
+    """A receipt entry's status from its audio as it stands: heard (and where listening
+    continues), kept to listen to later, or a send whose delivery is unknown. Anything else keeps
+    what the entry already says, such as a preparation failure or an earlier confirmed send."""
+    item, _key, next_start = entry
+    if evidence.delivered:
+        item["status"] = "sent"
+        item.pop("reason", None)
+        if next_start is not None:
+            item["deferred_start_s"] = next_start
+    elif evidence.in_flight:
+        item["status"] = "unknown"
+        item.pop("reason", None)
+    elif evidence.observation.startswith("[Audio deferred:"):
+        item["status"] = "deferred"
+        item.pop("reason", None)
 
 
 def _audio_evidence(value, found=None, depth=0):
@@ -159,6 +179,7 @@ class RequestService:
         self._closed = False
         self._session_epochs = {}
         self._held_receipts = {}
+        self._turn_handles = {}
         runner = getattr(engine, "runner", None)
         if runner is not None:
             runner._record_tool_detail = self.record_tool_detail
@@ -783,6 +804,13 @@ class RequestService:
 
     async def admit_turn(self, message, *, system_prompt, tools, session_snapshot):
         self.assert_request(message)
+        handle = await self._admit_turn(message, system_prompt=system_prompt, tools=tools,
+                                        session_snapshot=session_snapshot)
+        # Its execution reads the handle's cancellation when no ledger records the outcome.
+        self._turn_handles[(message.request_id, message.generation)] = handle
+        return handle
+
+    async def _admit_turn(self, message, *, system_prompt, tools, session_snapshot):
         store = self.engine.deps.turn_store
         handle = TurnDurability.disabled()
         if store is None:
@@ -956,8 +984,13 @@ class RequestService:
             failure_notice = False
             ledger = self.engine.deps.turn_store
             status = ledger.turn_status_sync(message.turn_key) if ledger is not None else None
+            # Without a ledger status (durability off or not admitted), the turn's own handle
+            # says whether it was stopped; a stopped turn is never completed.
+            handle = (st.durability if st is not None else
+                      self._turn_handles.get((message.request_id, message.generation)))
+            stopped = status is None and bool(getattr(handle, "cancelled", False))
             outcome = ("suspended" if status == TurnStatus.SUSPENDED else
-                       "cancelled" if status == TurnStatus.TERMINAL_CANCELLED else
+                       "cancelled" if status == TurnStatus.TERMINAL_CANCELLED or stopped else
                        "failed" if result[2] else "completed")
             # Publication and session-cache failure cannot erase a completed
             # effect or reopen its execution identity.
@@ -1002,6 +1035,7 @@ class RequestService:
                         "Request failure notice could not be published: %s",
                         type(publication_error).__name__)
         finally:
+            self._turn_handles.pop((message.request_id, message.generation), None)
             if bound:
                 # The runner clears its own binding when its turn ends; an execution that ended
                 # before or without it (a refusal, a failure) clears this one, if still its own.
@@ -1091,33 +1125,37 @@ class RequestService:
         return text_parts, media, receipts, voice_failures, retained, len(streams)
 
     def _settle_audio_receipts(self, message, receipts, st, outcome) -> None:
-        """Each audio attachment's status (sent, deferred or unavailable), metadata only: the
-        app shows it on the attachment while it runs. Listener text never leaves the engine.
+        """Each audio attachment's status (sent, deferred, unknown or unavailable), metadata
+        only: the app shows it on the attachment while it runs. Listener text never leaves the
+        engine. A send whose outcome the transport could not confirm is unknown, never "not heard"
+        (it is not sent again either).
 
         A suspended request's audio is neither heard yet nor known not to be: nothing is
         published, and its receipts are held until a later generation settles the request. A
-        resumed generation updates them with what its restored audio delivered, matched by each
-        piece's evidence key, which survives the checkpoint; nothing is replayed to get a
-        receipt. Resumed after a restart, its receipts come from the restored audio itself."""
+        resumed generation reprojects each held piece its restored audio carries, matched by the
+        evidence key, which survives the checkpoint; nothing is replayed to get a receipt.
+        Resumed after a restart, its receipts come from the restored audio itself."""
         rid = message.request_id
         if st is None:
-            entries = [(receipt.public(), receipt.item.key if receipt.item is not None else "",
-                        # Where listening continues, should a later generation deliver it.
-                        receipt.item.prepared.end_s if receipt.item is not None
-                        and receipt.item.prepared.deferred else None)
-                       for receipt in receipts]
+            entries = []
+            for receipt in receipts:
+                item = receipt.item
+                entry = (receipt.public(), item.key if item is not None else "",
+                         # Where listening continues, should this or a later generation deliver it.
+                         item.prepared.end_s if item is not None and item.prepared.deferred
+                         else None)
+                if item is not None:
+                    _project(entry, item)
+                entries.append(entry)
         else:
             restored = _audio_evidence(st.messages)
             entries = self._held_receipts.pop(rid, None)
             if entries is None:
                 entries = self._restored_receipts(message, restored)
-            for item, key, next_start in entries:
-                evidence = restored.get(key) if key else None
-                if evidence is not None and evidence.delivered and item["status"] != "sent":
-                    item["status"] = "sent"
-                    item.pop("reason", None)
-                    if next_start is not None:
-                        item["deferred_start_s"] = next_start
+            for entry in entries:
+                evidence = restored.get(entry[1]) if entry[1] else None
+                if evidence is not None:
+                    _project(entry, evidence)
         if not entries:
             return
         if outcome == "suspended":
@@ -1134,7 +1172,8 @@ class RequestService:
     def _restored_receipts(message, restored):
         """A resumed request's receipts when its first generation's are not held (the core
         restarted meanwhile): one for each restored piece of its own attachments, which Odin's
-        receipt names by message and position."""
+        receipt names by message and position. A restored part is prepared to exactly its
+        original range, so where listening continues comes from the original receipt."""
         from ..audio import display_label
         from ..discord.attachments import AudioAttachmentReceipt
 
@@ -1147,9 +1186,9 @@ class RequestService:
                 continue
             index = int(match["item"])
             name = names[index] if index < len(names) else ""
-            prepared = evidence.prepared
+            continued = _CONTINUES.search(evidence.receipt)
             found.append((index, AudioAttachmentReceipt(index, name, item=evidence).public(), key,
-                          prepared.end_s if prepared.deferred else None))
+                          float(continued["start"]) if continued else None))
         return [(item, key, next_start) for _, item, key, next_start in sorted(
             found, key=lambda entry: entry[0])]
 

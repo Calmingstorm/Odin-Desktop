@@ -59,12 +59,16 @@ class Listening:
         if filename in self.refuse:
             raise ValueError("Audio is unsupported, damaged, encrypted, or exceeded worker limits.")
         end = 1.5 if end_s is None else end_s
-        part = Prepared(data, "audio/webm", start_s, end, 1.5, "unchanged")
+        # A long recording: its first part only, deferred (as Odin's listener cuts one).
+        long = filename.startswith("long")
+        total, deferred = (4.0 if long else 1.5), long and end_s is None
+        part = Prepared(data, "audio/webm", start_s, end, total, "unchanged", deferred=deferred)
         digest = hashlib.sha256(data).hexdigest()
         identity = (digest, part.start_s, part.end_s, track, sample_rate_hz, question, voice)
+        rest = f"; deferred to {total}s, continue with start_s={end} and sha256" if deferred else ""
         return audio.AudioEvidence(
-            part, f"[Audio: {filename}; prepared {start_s}–{end}s of 1.5s; unchanged; "
-                  f"sha256={digest}]", question, voice, owner,
+            part, f"[Audio: {filename}; prepared {start_s}–{end}s of {total}s; unchanged; "
+                  f"sha256={digest}{rest}]", question, voice, owner,
             fingerprint=hashlib.sha256(repr(identity).encode()).hexdigest(), sha256=digest,
             clip=clip, extract_audio=extract_audio)
 
@@ -75,6 +79,9 @@ class Serving:
 
     def __init__(self, provider):
         self.provider, self.audio, self.texts, self.outage = provider, [], [], False
+        # "unconfirmed": the send's outcome is unknown, as the transport leaves a timed-out send;
+        # "defer": the first audio waits for a later request, as the listener defers one.
+        self.mode = "deliver"
         provider.chat_with_tools = self.respond
 
     async def respond(self, **kwargs):
@@ -89,9 +96,17 @@ class Serving:
                 elif block.get("type") == "text":
                     self.texts.append(block["text"])
         self.audio.append(heard)
+        if self.mode == "unconfirmed":
+            for item in heard:
+                item.in_flight = True
         if self.outage:
             raise LLMCapacityError("Temporary test capacity", provider="codex", model="test")
-        for item in heard:
+        for position, item in enumerate(heard):
+            if self.mode == "unconfirmed":
+                continue
+            if self.mode == "defer" and position == 0:
+                item.observation = "[Audio deferred: over this request's audio budget]"
+                continue
             item.deliver(native=True)
         return LLMResponse(text="Received the request.")
 
@@ -206,6 +221,65 @@ async def test_stop_while_audio_is_prepared_ends_the_request_before_any_provider
         assert confirmed == "confirmed"
         # Nothing of the stopped request still owns the conversation's cancellation.
         assert ctx.core.engine.deps.channel_state.active_requests.get(ctx.cid) is None
+    await run(tmp_path, monkeypatch, steps)
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+async def test_a_stopped_request_runs_no_model_backed_history_work(tmp_path, monkeypatch, stopped):
+    # A conversation long enough to compact: stopped while its audio is prepared, the request
+    # reaches neither provider entry point (no compaction, no turn). Not stopped, the same history
+    # does compact, so the case cannot pass for want of history.
+    async def steps(ctx):
+        # Through the transcript, as Desktop seeds a conversation's model context from it.
+        for index in range(130):
+            ctx.core.requests.transcript.commit(
+                ctx.cid, "user" if index % 2 == 0 else "assistant",
+                f"An earlier message, number {index}.")
+        summaries = []
+
+        async def chat(*args, **kwargs):
+            summaries.append(kwargs.get("system") or args)
+            return "- Earlier messages: ordinary conversation."
+
+        ctx.provider.chat = chat
+        entered, release = asyncio.Event(), asyncio.Event()
+        if stopped:
+            ctx.listening.hold = (entered, release)
+        rid = await send(ctx, "long", "Listen.", [await attach(ctx, "Voice note.webm", voice=True)])
+        if stopped:
+            await asyncio.wait_for(entered.wait(), 5)
+            stop = await request(ctx.reader, ctx.writer, "control.stop", {
+                "control_command_id": "stop-long", "conversation_id": ctx.cid,
+                "request_id": rid, "generation": 1})
+            assert stop["result"] == {"disposition": "requested"}
+        await settled(ctx.core)
+        if stopped:
+            assert (summaries, ctx.provider.calls) == ([], 0)
+            assert state(ctx.core, rid) == "cancelled"
+            confirmed = ctx.core.store.connection.execute(
+                "SELECT disposition FROM desktop_controls WHERE control_command_id='stop-long'"
+            ).fetchone()[0]
+            assert confirmed == "confirmed"
+        else:
+            assert summaries and ctx.provider.calls == 1
+            assert state(ctx.core, rid) == "completed"
+    await run(tmp_path, monkeypatch, steps)
+
+
+async def test_with_turn_durability_off_a_stopped_request_is_cancelled_not_completed(
+        tmp_path, monkeypatch):
+    async def steps(ctx):
+        ctx.core.engine.deps.turn_store = None  # as a profile with turn durability off
+        entered, release = asyncio.Event(), asyncio.Event()
+        ctx.listening.hold = (entered, release)
+        rid = await send(ctx, "voice", "", [await attach(ctx, "Voice note.webm", voice=True)])
+        await asyncio.wait_for(entered.wait(), 5)
+        await request(ctx.reader, ctx.writer, "control.stop", {
+            "control_command_id": "stop-1", "conversation_id": ctx.cid, "request_id": rid,
+            "generation": 1})
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "cancelled" and ctx.provider.calls == 0
+        assert not ctx.core.requests._turn_handles
     await run(tmp_path, monkeypatch, steps)
 
 
@@ -429,8 +503,12 @@ def test_receipts_rebuilt_after_a_restart_take_only_this_messages_own_audio():
 
     message = SimpleNamespace(message_id="m_1", attachments=(
         {"name": "notes.txt"}, {"name": "song.webm"}))
-    own = evidence("k-own", receipt="[Audio: song.webm; author=o; message=m_1; item=1; clip=c]",
-                   delivered=True, deferred=True)
+    # A part restored to exactly its original range is not deferred itself: where listening
+    # continues comes from the original receipt, never from a fractional end.
+    own = evidence("k-own", receipt=(
+        "[Audio: song.webm; prepared 0.0–1.5s of 4.0s; unchanged; sha256=ab; deferred to 4.0s, "
+        "continue with start_s=1.5 and sha256; author=o; message=m_1; item=1; clip=c]"),
+        delivered=True)
     restored = {
         "k-own": own,
         # Another message's audio, and a clip a tool listened to: neither is this message's.
@@ -440,4 +518,75 @@ def test_receipts_rebuilt_after_a_restart_take_only_this_messages_own_audio():
     rebuilt = RequestService._restored_receipts(message, restored)
     assert [(item["index"], item["filename"], item["status"], key, next_start)
             for item, key, next_start in rebuilt] == [(1, "song.webm", "sent", "k-own", 1.5)]
+    covered = evidence("k-frame", receipt=(
+        "[Audio: song.webm; prepared 0.0–1.49s of 1.5s; unchanged; sha256=ab; covered to 1.5s "
+        "within one frame; author=o; message=m_1; item=1; clip=c]"), delivered=True)
+    ((item, _key, next_start),) = RequestService._restored_receipts(message, {"k": covered})
+    assert next_start is None and item["status"] == "sent"
+
+
+async def test_a_send_whose_delivery_is_unknown_says_so_and_is_never_sent_again(tmp_path,
+                                                                                 monkeypatch):
+    async def steps(ctx):
+        ctx.serving.mode = "unconfirmed"
+        fresh = await send(ctx, "fresh", "", [await attach(ctx, "song.webm")])
+        await settled(ctx.core)
+        assert receipts(ctx.core, fresh) == [[(0, "unknown")]]
+        # Held through a suspension: the resumed request is told delivery is unknown and gets no
+        # audio again; its receipt still says unknown, never "not heard".
+        ctx.serving.outage = True
+        held = await send(ctx, "held", "Listen.", [await attach(ctx, "again.webm")])
+        await settled(ctx.core)
+        assert state(ctx.core, held) == "suspended" and receipts(ctx.core, held) == []
+        ctx.serving.outage, ctx.serving.mode = False, "deliver"
+        recover_capacity(ctx.core)
+        resumed = await request(ctx.reader, ctx.writer, "control.resume", {
+            "control_command_id": "resume-1", "conversation_id": ctx.cid, "request_id": held,
+            "generation": 1})
+        assert resumed["result"] == {"disposition": "admitted"}
+        await settled(ctx.core)
+        assert state(ctx.core, held) == "completed" and ctx.serving.audio[-1] == []
+        assert any("prior audio delivery is unknown" in text for text in ctx.serving.texts)
+        assert receipts(ctx.core, held) == [[(0, "unknown")]]
+    await run(tmp_path, monkeypatch, steps)
+
+
+async def test_a_piece_the_resumed_request_defers_is_kept_to_listen_to_later(tmp_path,
+                                                                              monkeypatch):
+    async def steps(ctx):
+        ctx.serving.outage = True
+        rid = await send(ctx, "deferred", "Listen.",
+                         [await attach(ctx, "first.webm"), await attach(ctx, "second.webm")])
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "suspended"
+        ctx.serving.outage, ctx.serving.mode = False, "defer"
+        recover_capacity(ctx.core)
+        await request(ctx.reader, ctx.writer, "control.resume", {
+            "control_command_id": "resume-1", "conversation_id": ctx.cid, "request_id": rid,
+            "generation": 1})
+        await settled(ctx.core)
+        assert receipts(ctx.core, rid) == [[(0, "deferred"), (1, "sent")]]
+    await run(tmp_path, monkeypatch, steps)
+
+
+@pytest.mark.parametrize("restart", [False, True])
+async def test_where_listening_continues_survives_a_resume(tmp_path, monkeypatch, restart):
+    async def steps(ctx):
+        ctx.serving.outage = True
+        rid = await send(ctx, "long", "Listen.", [await attach(ctx, "long.webm")])
+        await settled(ctx.core)
+        if restart:
+            ctx.core.requests._held_receipts.clear()  # as a core started again would hold
+        ctx.serving.outage = False
+        recover_capacity(ctx.core)
+        await request(ctx.reader, ctx.writer, "control.resume", {
+            "control_command_id": "resume-1", "conversation_id": ctx.cid, "request_id": rid,
+            "generation": 1})
+        await settled(ctx.core)
+        # The restored part is exactly its first range (not deferred itself); the original
+        # receipt still says where listening continues.
+        assert [item.prepared.deferred for item in ctx.serving.audio[-1]] == [False]
+        (final,) = published(ctx.core, rid)
+        assert [(r["status"], r.get("deferred_start_s")) for r in final] == [("sent", 1.5)]
+    await run(tmp_path, monkeypatch, steps)
 

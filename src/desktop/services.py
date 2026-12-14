@@ -391,18 +391,26 @@ class EngineServices:
     async def _run_turn(self, message, content, image_blocks):
         d = self.deps
         cid, uid = message.conversation_id, message.owner_id
+        # 1.11.0: a request stopped before its turn starts (while its attachments were prepared,
+        # say) runs no model-backed history work (compaction): the runner ends it at its first
+        # iteration, as any stopped turn, from the history as it stands.
+        stopped = (d.channel_state.active_requests.get(cid) == message.request_id
+                   and d.channel_state.is_cancelled(cid))
         trace = d.turn_recorder._new_context_trace()
         if trace is None:
             prompt = d.prompt_builder.build_full_prompt(
                 conversation_id=cid, user_id=uid, query=content)
-            history = await d.sessions.get_task_history(cid, max_messages=160, current_query=content)
+            history = (d.sessions.get_history(cid)[-1:] if stopped else
+                       await d.sessions.get_task_history(cid, max_messages=160,
+                                                         current_query=content))
         else:
             with trace.phase("system_prompt"):
                 prompt = d.prompt_builder.build_full_prompt(
                     conversation_id=cid, user_id=uid, query=content, trace=trace)
             with trace.phase("history"):
-                history = await d.sessions.get_task_history(
-                    cid, max_messages=160, current_query=content, trace=trace)
+                history = (d.sessions.get_history(cid)[-1:] if stopped else
+                           await d.sessions.get_task_history(
+                               cid, max_messages=160, current_query=content, trace=trace))
         if image_blocks and history and history[-1]["role"] == "user":
             text = history[-1]["content"]
             history[-1] = {"role": "user", "content": list(image_blocks) + [
