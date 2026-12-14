@@ -11,8 +11,8 @@
   range, to a recording you attached, a file on a managed host or a public HTTPS link. `gpt-6.3-astra` hears audio
   directly; another Codex model gets notes from a separate `gpt-6.3-astra` listening request and keeps its place.
   Each audio attachment says how it was heard, while the app stays open: heard, heard to a point (the rest can
-  follow), kept to listen to later, or not heard and why. A request held through a model outage shows it once a
-  resume settles it. With a provider that cannot listen, audio goes as an ordinary file, as before, and
+  follow), kept to listen to later, delivery unknown (a send whose outcome was lost; it is never sent twice), or not
+  heard and why. A request held through a model outage shows it once a resume settles it. With a provider that cannot listen, audio goes as an ordinary file, as before, and
   `analyze_audio` is not offered.
 - **A record button.** The microphone button beside Attach records one voice note at a time, up to 19 minutes 40
   seconds. The take goes to the tray of the conversation it started in, where you can play it back or remove it
@@ -61,8 +61,9 @@
     back the same is refused, so a save can't leave Odin unable to start.
   - Fetching a URL also refuses multicast and reserved addresses.
 - **Fixes in Desktop:**
-  - Stop reaches a request from the moment it starts, also while its attachments are being prepared: it ends before
-    any model request. It used to answer that the request wasn't running, and the request went on.
+  - Stop reaches a request from the moment it starts, also while its attachments are being prepared: stopped before
+    its turn starts, it sends nothing to the model (not even a history summary). It used to answer that the request
+    wasn't running, and the request went on. A stopped request is recorded as stopped even with turn durability off.
   - Removing an attachment before sending discards its upload, and an upload that is never sent (left when the app
     closed, say) is deleted after 24 hours. Both used to stay in the profile.
 

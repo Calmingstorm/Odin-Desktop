@@ -82,8 +82,9 @@ kept so he can listen to its sound when you ask.
 The microphone is used only while recording: **Done**, **Discard**, switching
 conversations and closing the window all release it. Each audio attachment of a
 message you send says how it was heard: **heard**, **heard to** a point (the rest can
-follow), **kept to listen to later**, or **not heard** and why. The labels show while
-the app stays open. A request held through a model outage shows them once a resume
+follow), **kept to listen to later**, **delivery unknown** (the send's outcome was lost
+on the way; Odin is told and never sends it twice), or **not heard** and why. The labels
+show while the app stays open. A request held through a model outage shows them once a resume
 settles it. Ask Odin to listen to a file
 again, a file on a managed host or a public HTTPS link, and he uses `analyze_audio`.
 With a provider that cannot listen, audio is an ordinary file and that tool is not
