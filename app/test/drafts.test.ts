@@ -29,6 +29,20 @@ describe('draft store', () => {
     expect(reopened.get('c3')).toBe('')
   })
 
+  it('forgets a deleted conversation\'s draft, and a late write for it never brings it back', () => {
+    const { drafts, path } = store()
+    drafts.set('c1', 'private caption')
+    drafts.set('c2', 'unrelated')
+    drafts.flush()
+    drafts.forget('c1')
+    drafts.set('c1', 'a late save from the window')
+    drafts.flush()
+    const reopened = new DraftStore(path)
+    expect(reopened.get('c1')).toBe('')
+    expect(drafts.get('c1')).toBe('')
+    expect(reopened.get('c2')).toBe('unrelated')
+  })
+
   it('removes an emptied draft and caps a draft at 32,000 characters', () => {
     const { drafts, path } = store()
     drafts.set('c1', 'x'.repeat(40_000))

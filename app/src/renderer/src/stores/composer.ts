@@ -67,6 +67,9 @@ async function fitting<T>(conversationId: string, items: readonly T[]): Promise<
   return kept
 }
 
+/** Conversations deleted for good: nothing is staged, drafted or loaded for them again. */
+const gone = new Set<string>()
+
 export const composer = reactive({
   attachments: {} as Record<string, ComposerAttachment[] | undefined>,
   drafts: {} as Record<string, string | undefined>,
@@ -96,6 +99,7 @@ export async function loadDraft(conversationId: string): Promise<string> {
   if (known !== undefined) return known
   const loaded = await odin.getDraft(conversationId)
   const text = loaded.ok ? loaded.result.text : ''
+  if (gone.has(conversationId)) return '' // deleted while it loaded: nothing comes back
   composer.drafts[conversationId] ??= text
   return composer.drafts[conversationId] ?? ''
 }
@@ -110,6 +114,7 @@ export function draftRevision(conversationId: string): number {
 
 /** Keeps the draft in memory now and in the profile shortly after typing stops. */
 export function saveDraft(conversationId: string, text: string): void {
+  if (gone.has(conversationId)) return
   revisions.set(conversationId, draftRevision(conversationId) + 1)
   composer.drafts[conversationId] = text
   const pending = saveTimers.get(conversationId)
@@ -179,9 +184,6 @@ async function addBatch(conversationId: string, batch: Result<StagedBatch>, file
   }
 }
 
-/** Conversations deleted for good: nothing is staged into them again. */
-const gone = new Set<string>()
-
 /**
  * A conversation was deleted for good: its tray goes, with the window's copies of its files (each preview is revoked)
  * and what the main process still holds for them, and nothing staged for it later lands there. Switching, hiding and a
@@ -192,6 +194,16 @@ export function forgetConversation(conversationId: string): void {
   for (const item of composer.attachments[conversationId] ?? []) removeAttachment(conversationId, item.id)
   delete composer.attachments[conversationId]
   delete composer.drafts[conversationId]
+  // A draft save still waiting goes too, and the saved draft is cleared (the main process also forgets it on the
+  // deletion, and refuses any later write for it).
+  const pending = saveTimers.get(conversationId)
+  if (pending) clearTimeout(pending)
+  saveTimers.delete(conversationId)
+  try {
+    void odin.setDraft(conversationId, '').catch(() => undefined)
+  } catch {
+    // The main process forgets the saved draft on the deletion as well.
+  }
   reserved.delete(conversationId)
 }
 

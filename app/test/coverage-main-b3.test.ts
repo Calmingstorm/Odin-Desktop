@@ -86,7 +86,7 @@ vi.mock('../src/main/core-supervisor', () => ({ CoreSupervisor: class extends Ev
   pid = 101; current = 'running'; start = vi.fn(); stop = vi.fn(async () => 'exited');
   constructor(public options: any) { super(); m.supervisors.push(this) }
 } }))
-vi.mock('../src/main/drafts', () => ({ DraftStore: class { flush = vi.fn(); get = vi.fn(); set = vi.fn() } }))
+vi.mock('../src/main/drafts', () => ({ DraftStore: class { flush = vi.fn(); get = vi.fn(); set = vi.fn(); forget = vi.fn() } }))
 vi.mock('../src/main/attachments', () => ({ AttachmentManager: class extends EventEmitter {
   constructor(public broker: any, public limits: any) { super() }
 } }))
@@ -520,6 +520,8 @@ describe('inert main-process lifecycle wiring', () => {
       ['artifact.unavailable', { ref: 'gone' }], ['conversation.deleted', { conversation_id: 'c1' }]
     ] as const) broker.emit('event', { type, payload, seq: 3, at: new Date().toISOString() });
     expect(deps.artifacts.forget).toHaveBeenCalledWith('gone'); expect(deps.getSettings().notifications.muted).toEqual([]);
+    // A deleted conversation's saved draft goes with it.
+    expect(deps.drafts.forget).toHaveBeenCalledWith('c1');
     expect(tray.setTooltip).toHaveBeenLastCalledWith('Odin: 3 unread messages');
     broker.emit('receipt', { id: 'receipt' }); expect(win.webContents.send).toHaveBeenCalledWith(IPC.receipt, { id: 'receipt', projected: true });
     broker.emit('reset', { reason: 'gap' }); broker.emit('core-changed'); broker.emit('state');

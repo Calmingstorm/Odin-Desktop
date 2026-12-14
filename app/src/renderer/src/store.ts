@@ -832,9 +832,14 @@ export async function startThread(parentId: string, fromMessageId?: string): Pro
 function removeConversation(id: string, final = true): void {
   if (final) {
     deleted.add(id)
-    // Its unsent attachments and any recording for it go too (the core already deleted their uploads).
-    forgetConversation(id)
-    forgetRecording(id)
+    // Its unsent attachments, drafts and any recording for it go too (the core already deleted their uploads). A
+    // failure there never keeps the deleted conversation in the window.
+    try {
+      forgetConversation(id)
+      forgetRecording(id)
+    } catch {
+      /* best effort: the window still drops the conversation */
+    }
   }
   state.conversations = state.conversations.filter((c) => c.id !== id)
   // Nothing found in it can be shown or opened any more.
@@ -1011,6 +1016,11 @@ export async function loadOlder(conversationId: string): Promise<void> {
  * While a task runs, the composer instead steers it or queues a follow-up (explicit modes).
  * Attachments go only with a message: a steer carries text alone.
  */
+/** Odin's resume command: the bare word, with only trailing `!` or `.` (turn_resume.is_resume_trigger). */
+export function isResumeCommand(text: string): boolean {
+  return ['resume', 'continue'].includes(text.trim().toLowerCase().replace(/[!.]+$/, ''))
+}
+
 export async function send(
   text: string,
   mode: ComposerMode,
@@ -1031,6 +1041,13 @@ export async function send(
       return false
     }
     return steer(conversationId, running, text)
+  }
+  // A resume continues the stopped request as it was, so it takes no attachments: they stay in the tray, never
+  // dropped (a recording has no other copy). The core refuses the same combination.
+  if (attachments.length && isResumeCommand(text) &&
+      view.recent.some((o) => o.outcome === 'suspended' || o.outcome === 'interrupted')) {
+    note(`“${text.trim()}” resumes the stopped request as it was, so it can't take attachments. Use Resume on that request, or send your attachments with other words.`)
+    return false
   }
 
   // Sending ends a search jump: the view returns to the latest messages and follows the reply, as on Discord.

@@ -213,6 +213,7 @@ function run(early: EarlyRequests): void {
       case 'conversation.deleted': {
         const id = String(p.conversation_id)
         conversations.remove(id, event.seq)
+        drafts.forget(id)
         if (notificationSettings.muted.includes(id)) {
           notificationSettings = setMuted(notificationSettings, id, false)
           savePersisted()
