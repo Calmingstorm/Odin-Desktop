@@ -1,8 +1,9 @@
 // The one permission the app ever grants: the microphone, for a voice note the user starts with the record button.
 // The renderer arms it through IPC just before it asks for audio; the next audio-only capture request from the app's
 // own main frame within ARM_MS is granted, once. Every other permission, camera and screen included, stays denied, and
-// hiding the window disarms it (security.ts keeps the rest of the guards). On macOS the system's own microphone
-// consent comes first: without it nothing is armed.
+// hiding the window, or its page going away, disarms it (security.ts keeps the rest of the guards). On macOS the
+// system's own microphone consent comes first: without it nothing is armed, and an answer that arrives after a disarm
+// (or a newer arming) arms nothing.
 import type { Result } from '../shared/api'
 
 export const ARM_MS = 15_000
@@ -21,8 +22,11 @@ interface MediaRequestDetails {
 }
 
 let armedUntil = 0
+// Each arming's own number; a disarm moves it on too, so a consent answer that comes back late arms nothing.
+let generation = 0
 
 export async function armMicrophone(deps: MicrophoneDeps): Promise<Result<{ granted: boolean }>> {
+  const mine = ++generation
   armedUntil = 0
   if (deps.platform === 'darwin' && deps.mediaAccess) {
     let granted = deps.mediaAccess.status() === 'granted'
@@ -33,13 +37,14 @@ export async function armMicrophone(deps: MicrophoneDeps): Promise<Result<{ gran
         granted = false
       }
     }
-    if (!granted) return { ok: true, result: { granted: false } }
+    if (!granted || mine !== generation) return { ok: true, result: { granted: false } }
   }
   armedUntil = deps.now() + ARM_MS
   return { ok: true, result: { granted: true } }
 }
 
 export function disarmMicrophone(): void {
+  generation += 1
   armedUntil = 0
 }
 

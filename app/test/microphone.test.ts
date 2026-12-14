@@ -67,4 +67,24 @@ describe('microphone permission', () => {
     const consents = { status: () => 'not-determined', ask: async () => true }
     expect(await armMicrophone({ platform: 'darwin', now: clock, mediaAccess: consents })).toEqual({ ok: true, result: { granted: true } })
   })
+
+  it('a consent answer that arrives after a disarm or a newer arming arms nothing', async () => {
+    const pending: Array<(granted: boolean) => void> = []
+    const asking = { status: () => 'not-determined', ask: () => new Promise<boolean>((resolve) => pending.push(resolve)) }
+    // Hidden while the system asks: the late yes is stale.
+    const first = armMicrophone({ platform: 'darwin', now: clock, mediaAccess: asking })
+    disarmMicrophone()
+    pending[0]!(true)
+    expect(await first).toEqual({ ok: true, result: { granted: false } })
+    expect(microphoneRequest('media', audio, appUrl, clock)).toBe(false)
+    // Two armings in flight: only the newer one's answer counts.
+    const older = armMicrophone({ platform: 'darwin', now: clock, mediaAccess: asking })
+    const newer = armMicrophone({ platform: 'darwin', now: clock, mediaAccess: asking })
+    pending[2]!(true)
+    expect(await newer).toEqual({ ok: true, result: { granted: true } })
+    pending[1]!(true)
+    expect(await older).toEqual({ ok: true, result: { granted: false } })
+    expect(microphoneRequest('media', audio, appUrl, clock)).toBe(true)
+    expect(microphoneRequest('media', audio, appUrl, clock)).toBe(false)
+  })
 })

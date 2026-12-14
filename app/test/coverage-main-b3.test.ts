@@ -174,9 +174,26 @@ describe('inert main-process lifecycle wiring', () => {
     }
     expect(m.mediaStatus).toHaveBeenCalledWith('microphone')
     expect(m.mediaAsk).toHaveBeenCalledWith('microphone')
-    // A hidden window never keeps the microphone: the renderer is told to stop recording.
+    // A hidden window never keeps the microphone: the renderer is told to stop recording, and nothing stays armed.
+    const microphone = await import('../src/main/microphone')
+    const audio = { mediaTypes: ['audio'], requestingUrl: 'app://odin/index.html', isMainFrame: true }
+    const app = (url: string): boolean => url.startsWith('app://odin/')
     win.emit('hide')
     expect(win.webContents.send).toHaveBeenCalledWith(IPC.recordingStop)
+    expect(microphone.microphoneRequest('media', audio, app)).toBe(false)
+    // A grant belongs to the page that asked: a new page, or a renderer that went away, takes it with it.
+    for (const ends of [
+      () => win.webContents.emit('did-start-navigation', {}, '', false, true),
+      () => win.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    ]) {
+      expect(await deps.armMicrophone()).toEqual({ ok: true, result: { granted: true } })
+      ends()
+      expect(microphone.microphoneRequest('media', audio, app)).toBe(false)
+    }
+    // A sub frame's navigation leaves the page's grant alone.
+    expect(await deps.armMicrophone()).toEqual({ ok: true, result: { granted: true } })
+    win.webContents.emit('did-start-navigation', {}, '', false, false)
+    expect(microphone.microphoneRequest('media', audio, app)).toBe(true)
   })
   it('rejects false persistence receipts without adopting notification or native theme changes', async () => {
     const { deps, win } = await boot()

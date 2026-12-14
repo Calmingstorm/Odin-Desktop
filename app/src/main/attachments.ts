@@ -60,8 +60,13 @@ function failure(code: string, message: string): { ok: false; error: CoreError }
   return { ok: false, error: { code, message, disposition: 'not_dispatched' } }
 }
 
+/** How many committed uploads are remembered for a removal before Send; the oldest are forgotten first. */
+const COMMITTED_KEPT = 2_048
+
 export class AttachmentManager extends EventEmitter {
   private readonly entries = new Map<string, Entry>()
+  /** Uploads committed to the core but perhaps never sent, by attachment id: removing one discards it there. */
+  private readonly committed = new Map<string, string>()
 
   constructor(
     private readonly core: Requester,
@@ -147,7 +152,14 @@ export class AttachmentManager extends EventEmitter {
       if (entry.cancelled) return abandon(failure('cancelled', 'Attachment cancelled.'))
       const committed = await this.core.request('attachments.commit', { upload_id: uploadId, sha256: digest.digest('hex') })
       if (!committed.ok) return abandon(committed)
+      // Removed while the commit was on its way: the committed upload is discarded too.
+      if (entry.cancelled) return abandon(failure('cancelled', 'Attachment cancelled.'))
       this.entries.delete(id)
+      this.committed.set(id, uploadId)
+      for (const oldest of this.committed.keys()) {
+        if (this.committed.size <= COMMITTED_KEPT) break
+        this.committed.delete(oldest)
+      }
       return { ok: true, result: (committed.result as { attachment: AttachmentRef }).attachment }
     } catch {
       await cancelUpload()
@@ -163,12 +175,22 @@ export class AttachmentManager extends EventEmitter {
     return result
   }
 
-  /** Stops an upload between chunks, or drops an attachment that hasn't started. */
-  cancel(id: string): void {
+  /**
+   * Stops an upload between chunks, drops an attachment that hasn't started, or discards a committed upload that was
+   * never sent (the core refuses to discard one a message has taken, so a late call cannot remove a sent attachment).
+   */
+  async cancel(id: string): Promise<void> {
     const entry = this.entries.get(id)
-    if (!entry) return
-    if (entry.uploading) entry.cancelled = true
-    else this.entries.delete(id)
+    if (entry) {
+      if (entry.uploading) entry.cancelled = true
+      else this.entries.delete(id)
+      return
+    }
+    const uploadId = this.committed.get(id)
+    if (uploadId === undefined) return
+    this.committed.delete(id)
+    // Best-effort, as any cancel: an unreachable core expires an upload that was never sent.
+    try { await this.core.request('attachments.cancel', { upload_id: uploadId }) } catch { /* the core's expiry owns it */ }
   }
 
   private async *chunks(entry: Entry, size: number): AsyncGenerator<Buffer> {

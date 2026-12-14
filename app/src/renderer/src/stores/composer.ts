@@ -28,7 +28,12 @@ let perTurn: number | null = null
 
 async function perTurnLimit(): Promise<number | null> {
   if (perTurn !== null) return perTurn
-  const status = await odin.status()
+  let status: Awaited<ReturnType<typeof odin.status>>
+  try {
+    status = await odin.status()
+  } catch {
+    return null // unknown for now: the core still refuses a message with too many
+  }
   const announced = status.ok ? status.result.limits?.attachments_per_turn : undefined
   if (typeof announced === 'number' && announced > 0) perTurn = announced
   return perTurn
@@ -190,11 +195,31 @@ function stamp(at: Date): string {
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}.${two(at.getMinutes())}.${two(at.getSeconds())}`
 }
 
-/** A finished recording, attached to its conversation as a voice note. It plays from the window's own copy. */
+/**
+ * Holds a place in a conversation's tray for a recording about to start, so the finished take always fits. Returns
+ * null once the place is held, or why it can't be: the message already carries all the attachments Odin takes.
+ */
+export async function holdPlace(conversationId: string): Promise<string | null> {
+  const limit = await perTurnLimit()
+  const used = attachmentsFor(conversationId).length + (reserved.get(conversationId) ?? 0)
+  if (limit !== null && used >= limit) {
+    return `This message already has ${limit} attachment${limit === 1 ? '' : 's'}, the most Odin takes. Remove one to record a voice note.`
+  }
+  reserved.set(conversationId, (reserved.get(conversationId) ?? 0) + 1)
+  return null
+}
+
+/** Gives back a place holdPlace held, for a recording that ended without a note. */
+export function releasePlace(conversationId: string): void {
+  release(conversationId)
+}
+
+/**
+ * A finished recording, attached to its conversation as a voice note in the place held for it when it started (which
+ * is given back here, whatever happens). It plays from the window's own copy.
+ */
 export async function addVoiceNote(conversationId: string, take: Blob, seconds: number): Promise<void> {
   listen()
-  const kept = await fitting(conversationId, [take])
-  if (!kept.length) return
   const name = `Voice note ${stamp(new Date())}.webm`
   try {
     const staged = await odin.attachBytes({ name, mime: 'audio/webm', data: new Uint8Array(await take.arrayBuffer()) })

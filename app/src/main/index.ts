@@ -634,13 +634,17 @@ function run(early: EarlyRequests): void {
       drainNotificationTarget()
     })
     win.webContents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => {
-      if (mainFrame) notificationRouteReady = false
+      if (!mainFrame) return
+      notificationRouteReady = false
+      // A microphone grant belongs to the page that asked for it.
+      disarmMicrophone()
     })
     // The window background already matches the theme, so showing it before the first paint
     // is safe.
     showWhenReady(win, () => visibility.wanted && !lifecycle.quitting && deferredExit === null)
     win.webContents.on('render-process-gone', (_event, details) => {
       notificationRouteReady = false
+      disarmMicrophone()
       process.stderr.write(`renderer ended reason=${details.reason}; core remains supervised\n`)
     })
     void win.loadURL(`${APP_ORIGIN}/index.html`)

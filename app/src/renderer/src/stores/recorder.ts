@@ -1,10 +1,12 @@
 // The record button: one voice note at a time, from the microphone into the composer as an attachment marked as a
 // voice note, so Odin takes its speech as the message (as a Discord voice message). The microphone is held only while
 // recording: Done, Discard, switching conversations, hiding the window and a failure all release it, and a grant that
-// arrives after the start was cancelled is released unused.
+// arrives after the start was cancelled is released unused. Each take has its own microphone, encoder and buffer, and
+// ends once, by one path: whatever its old encoder or track reports afterwards changes nothing, in this take or the
+// next. Its place in the tray is held from the start, so a long recording is never lost to a full tray at Done.
 import { reactive } from 'vue'
 import { odin } from '../bridge'
-import { addVoiceNote } from './composer'
+import { addVoiceNote, holdPlace, releasePlace } from './composer'
 
 /** Odin listens to at most 1,199 seconds of one recording at a time; stop short of it so the take stays whole. */
 export const MAX_SECONDS = 1_180
@@ -17,11 +19,23 @@ export const recorder = reactive({
   error: ''
 })
 
-let stream: MediaStream | null = null
-let media: MediaRecorder | null = null
-let chunks: Blob[] = []
-let startedAt = 0
-let timer: ReturnType<typeof setInterval> | undefined
+/** One recording, from its start to its end. */
+interface Take {
+  conversationId: string
+  stream: MediaStream
+  media: MediaRecorder | null
+  chunks: Blob[]
+  startedAt: number
+  timer: ReturnType<typeof setInterval> | undefined
+  /** The take has ended: nothing it reports later is kept or acted on. */
+  over: boolean
+  /** It holds a place in its conversation's tray. */
+  placed: boolean
+  /** Ends the wait for the encoder's stop event, while one runs. */
+  stopped: () => void
+}
+
+let take: Take | null = null
 // Each start's own number: a start cancelled while it waits for the microphone drops what it is given.
 let attempt = 0
 let listening = false
@@ -34,11 +48,32 @@ function listen(): void {
   })
 }
 
-function release(): void {
-  for (const track of stream?.getTracks() ?? []) track.stop()
-  stream = null
-  if (timer !== undefined) clearInterval(timer)
-  timer = undefined
+/** Ends a take, once: the microphone is released and the timer stops. Returns what it recorded. */
+function retire(t: Take): Blob {
+  if (!t.over) {
+    t.over = true
+    for (const track of t.stream.getTracks()) track.stop()
+    if (t.timer !== undefined) clearInterval(t.timer)
+    t.timer = undefined
+  }
+  if (take === t) take = null
+  const recorded = new Blob(t.chunks, { type: 'audio/webm' })
+  t.chunks = []
+  return recorded
+}
+
+function unplace(t: Take): void {
+  if (!t.placed) return
+  t.placed = false
+  releasePlace(t.conversationId)
+}
+
+/** A take that failed: nothing of it is kept, and the reason is shown. */
+function fail(t: Take, message: string): void {
+  if (t.over) return
+  retire(t)
+  unplace(t)
+  Object.assign(recorder, { phase: 'idle', conversationId: null, elapsed: 0, error: message })
 }
 
 function microphoneError(error: unknown): string {
@@ -56,12 +91,22 @@ export async function startRecording(conversationId: string): Promise<void> {
   if (recorder.phase !== 'idle') return
   const mine = ++attempt
   Object.assign(recorder, { phase: 'starting', conversationId, elapsed: 0, error: '' })
-  const armed = await odin.armMicrophone()
-  if (mine !== attempt) return
-  if (!armed.ok || !armed.result.granted) {
-    Object.assign(recorder, { phase: 'idle', conversationId: null })
-    recorder.error = armed.ok ? 'Microphone access is off for Odin. Turn it on in your system settings to record.' : armed.error.message
+  const refused = await holdPlace(conversationId)
+  if (refused !== null) {
+    if (mine === attempt) Object.assign(recorder, { phase: 'idle', conversationId: null, error: refused })
     return
+  }
+  // From here the place is held: every way out before the take exists gives it back.
+  const giveUp = (error?: string): void => {
+    releasePlace(conversationId)
+    if (error === undefined) return
+    Object.assign(recorder, { phase: 'idle', conversationId: null, error })
+  }
+  if (mine !== attempt) return giveUp()
+  const armed = await odin.armMicrophone()
+  if (mine !== attempt) return giveUp()
+  if (!armed.ok || !armed.result.granted) {
+    return giveUp(armed.ok ? 'Microphone access is off for Odin. Turn it on in your system settings to record.' : armed.error.message)
   }
   let captured: MediaStream
   try {
@@ -70,75 +115,101 @@ export async function startRecording(conversationId: string): Promise<void> {
       video: false
     })
   } catch (error) {
-    if (mine === attempt) {
-      Object.assign(recorder, { phase: 'idle', conversationId: null })
-      recorder.error = microphoneError(error)
-    }
-    return
+    return giveUp(mine === attempt ? microphoneError(error) : undefined)
   }
   if (mine !== attempt) {
     for (const track of captured.getTracks()) track.stop()
-    return
+    return giveUp()
   }
-  stream = captured
+  const t: Take = {
+    conversationId, stream: captured, media: null, chunks: [], startedAt: 0, timer: undefined, over: false,
+    placed: true, stopped: () => {}
+  }
+  take = t
   let created: MediaRecorder
   try {
     const type = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm'
     created = new MediaRecorder(captured, { mimeType: type, audioBitsPerSecond: 48_000 })
   } catch {
-    release()
-    Object.assign(recorder, { phase: 'idle', conversationId: null })
-    recorder.error = "Recording isn't available here."
-    return
+    return fail(t, "Recording isn't available here.")
   }
-  media = created
-  chunks = []
+  t.media = created
+  // Every way the encoder can end is handled before it starts, for this take only.
   created.ondataavailable = (event: BlobEvent) => {
-    if (event.data.size) chunks.push(event.data)
+    if (!t.over && event.data.size) t.chunks.push(event.data)
+  }
+  created.onerror = () => fail(t, 'Recording stopped because the recorder failed; nothing was kept.')
+  created.onstop = () => {
+    t.stopped()
+    // A stop nobody asked for (the microphone went away): keep what was recorded, as Done does.
+    if (!t.over && take === t && recorder.phase === 'recording') void stopRecording(true)
   }
   // An unplugged microphone ends its track: keep what was recorded.
-  for (const track of captured.getAudioTracks()) track.onended = () => void stopRecording(true)
-  created.start(1_000)
-  startedAt = performance.now()
+  for (const track of captured.getAudioTracks()) {
+    track.onended = () => {
+      if (!t.over && take === t && recorder.phase === 'recording') void stopRecording(true)
+    }
+  }
+  try {
+    created.start(1_000)
+  } catch {
+    return fail(t, "Odin couldn't start recording.")
+  }
+  t.startedAt = performance.now()
   recorder.phase = 'recording'
-  timer = setInterval(() => {
-    recorder.elapsed = (performance.now() - startedAt) / 1_000
+  t.timer = setInterval(() => {
+    if (t.over) return
+    recorder.elapsed = (performance.now() - t.startedAt) / 1_000
     if (recorder.elapsed >= MAX_SECONDS) void stopRecording(true)
   }, 250)
 }
 
-/** Ends the recording: `keep` adds the take to its conversation's composer as a voice note; otherwise it is dropped. */
+/**
+ * Ends the recording: `keep` adds the take to its conversation's composer as a voice note; otherwise it is dropped.
+ * Saving lasts until the note is in the tray (or couldn't be put there), so nothing is sent without it.
+ */
 export async function stopRecording(keep: boolean): Promise<void> {
   if (recorder.phase === 'starting') {
     attempt += 1
     Object.assign(recorder, { phase: 'idle', conversationId: null, elapsed: 0 })
     return
   }
-  if (recorder.phase !== 'recording' || !media) return
+  const t = take
+  if (recorder.phase !== 'recording' || !t || t.over) return
   recorder.phase = 'saving'
-  const current = media
-  media = null
-  const seconds = (performance.now() - startedAt) / 1_000
-  // The recorder's last data comes before its stop event; a recorder that never reports stopping is not waited on.
-  await new Promise<void>((resolve) => {
-    const done = setTimeout(resolve, STOP_WAIT_MS)
-    current.onstop = () => {
-      clearTimeout(done)
-      resolve()
-    }
-    try {
-      current.stop()
-    } catch {
-      clearTimeout(done)
-      resolve()
-    }
-  })
-  release()
-  const take = new Blob(chunks, { type: 'audio/webm' })
-  chunks = []
-  const conversationId = recorder.conversationId
-  Object.assign(recorder, { phase: 'idle', conversationId: null, elapsed: 0 })
-  if (keep && conversationId && take.size) await addVoiceNote(conversationId, take, Math.max(1, Math.round(seconds)))
+  const media = t.media
+  t.media = null
+  const seconds = (performance.now() - t.startedAt) / 1_000
+  // The encoder's last data comes before its stop event; one that never reports stopping is not waited on.
+  if (media && media.state !== 'inactive') {
+    await new Promise<void>((resolve) => {
+      const done = setTimeout(resolve, STOP_WAIT_MS)
+      t.stopped = () => {
+        clearTimeout(done)
+        resolve()
+      }
+      try {
+        media.stop()
+      } catch {
+        clearTimeout(done)
+        resolve()
+      }
+    })
+  }
+  // It failed while stopping: that failure was reported, and nothing is kept.
+  if (t.over) return
+  const recorded = retire(t)
+  if (!keep || !recorded.size) {
+    unplace(t)
+    Object.assign(recorder, { phase: 'idle', conversationId: null, elapsed: 0 })
+    return
+  }
+  t.placed = false // the place goes with the note: addVoiceNote gives it back once the note is in the tray
+  try {
+    await addVoiceNote(t.conversationId, recorded, Math.max(1, Math.round(seconds)))
+  } finally {
+    Object.assign(recorder, { phase: 'idle', conversationId: null, elapsed: 0 })
+  }
 }
 
 /** m:ss for the timer and the voice note's label. */

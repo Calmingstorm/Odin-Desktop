@@ -287,7 +287,7 @@ export function registerIpc(deps: IpcDeps): void {
     deps.armMicrophone ? deps.armMicrophone() : { ok: true, result: { granted: false } })
   handle(IPC.uploadAttachment, uploadAttachmentSchema, (v) => deps.attachments.upload(v.id, v.conversation_id))
   handle(IPC.cancelAttachment, cancelAttachmentSchema, (v) => {
-    deps.attachments.cancel(v.id)
+    void deps.attachments.cancel(v.id)
     return { ok: true, result: { cancelled: true } }
   })
   handle(IPC.workList, workListSchema, async (v) => fromSettled(await deps.broker.request('work.list', v)))
