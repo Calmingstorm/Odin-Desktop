@@ -5,6 +5,8 @@ import asyncio
 import contextvars
 import inspect
 import json
+import re
+import shutil
 import time
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
@@ -906,6 +908,44 @@ class CoreService:
     async def _after_command_commit(self, method, params, result):
         if method == "submission.send" and result.get("ok") and self.lifetime.admitting:
             await self.requests.after_commit()
+        if method == "conversations.delete" and result.get("ok"):
+            await self._retire_conversation_files(params.get("id"))
+
+    async def _retire_conversation_files(self, conversation_id) -> None:
+        """1.11.0: a deleted conversation's local copies of its attachments go too, once the
+        delete has committed: the clips kept to listen again and its attachment workspace (the
+        transport copy went with the delete itself). Deletion refuses while the conversation
+        has work running, so no request still uses either. A failure leaves them to expiry."""
+        if not isinstance(conversation_id, str) or not re.fullmatch(
+                r"[a-zA-Z0-9_-]{1,200}", conversation_id):
+            return
+        from ..audio.store import delete_message_clips
+        from ..discord.attachments import AttachmentProcessor
+
+        message_ids = [row[0] for row in self.store.connection.execute(
+            "SELECT message_id FROM desktop_requests WHERE conversation_id=?",
+            (conversation_id,))]
+        workspace = (AttachmentProcessor(
+            temp_dir=self.engine.deps.get_config().attachments.temp_directory).temp_dir
+            / conversation_id)
+
+        def retire():
+            try:
+                delete_message_clips(message_ids)
+            except ValueError:
+                pass  # no clip store: listening is off
+            try:
+                shutil.rmtree(workspace)
+            except FileNotFoundError:
+                pass
+
+        try:
+            await asyncio.to_thread(retire)
+        except OSError:
+            from ..odin_log import get_logger
+
+            get_logger("desktop.core").warning(
+                "A deleted conversation's local attachment copies were left to expiry")
 
     async def _dispatch(self, connection, request: dict, *, committed=None) -> dict | None:
         async with self._serial:

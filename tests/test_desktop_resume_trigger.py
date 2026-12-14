@@ -251,7 +251,12 @@ async def test_lost_semantic_receipt_is_never_reexecuted_after_restart(tmp_path,
 
 
 @pytest.mark.asyncio
-async def test_trigger_never_adopts_new_attachments_into_preserved_request(tmp_path, monkeypatch):
+@pytest.mark.parametrize("text", ["continue", "Resume!", "  CONTINUE.  ", "resume..."])
+async def test_trigger_never_adopts_new_attachments_into_preserved_request(tmp_path, monkeypatch,
+                                                                            text):
+    # 1.11.0: a resume takes no new content, and the attachment is not dropped either: the
+    # submission is refused, with the way out, and the preserved work stays as it was (a voice
+    # note has no other copy). Neither resumed nor started fresh.
     async with running(profile(tmp_path)) as (core, provider, reader, writer):
         cid, rid = await suspend(core, provider, reader, writer)
         original = core.requests.get_request(rid)["attachments"]
@@ -262,12 +267,21 @@ async def test_trigger_never_adopts_new_attachments_into_preserved_request(tmp_p
         monkeypatch.setattr(core.attachments, "adopt_for_submission", forbidden)
         answer = await request(reader, writer, "submission.send", {
             "client_submission_id": "with-attachment", "conversation_id": cid,
-            "text": "continue", "attachments": [{"ref": "not-adopted"}]})
-        assert answer["result"]["disposition"] == "accepted"
+            "text": text, "attachments": [{"ref": "not-adopted"}]})
+        assert answer["ok"] is False and answer["error"]["code"] == "bad_request"
+        assert "can't take attachments" in answer["error"]["message"]
+        assert "Use Resume on that request" in answer["error"]["message"]
         await settled(core)
         assert core.requests.get_request(rid)["attachments"] == original
-        assert core.requests.get_request(rid)["generation"] == 2
+        assert core.requests.get_request(rid)["state"] == "suspended"
+        assert core.requests.get_request(rid)["generation"] == 1
         assert len([m for m in messages(core, cid) if m["role"] == "user"]) == 1
+        # The same words alone still resume it.
+        answer = await request(reader, writer, "submission.send", {
+            "client_submission_id": "alone", "conversation_id": cid, "text": text})
+        assert answer["result"]["disposition"] == "accepted"
+        await settled(core)
+        assert core.requests.get_request(rid)["generation"] == 2
 
 
 @pytest.mark.asyncio

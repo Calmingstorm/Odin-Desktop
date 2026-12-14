@@ -590,3 +590,104 @@ async def test_where_listening_continues_survives_a_resume(tmp_path, monkeypatch
         assert [(r["status"], r.get("deferred_start_s")) for r in final] == [("sent", 1.5)]
     await run(tmp_path, monkeypatch, steps)
 
+
+async def test_a_resume_word_takes_a_voice_note_only_as_a_new_message(tmp_path, monkeypatch):
+    async def steps(ctx):
+        # No preserved work: "continue" with a note is an ordinary message.
+        rid = await send(ctx, "plain", "continue",
+                         [await attach(ctx, "Voice note.webm", voice=True)])
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "completed" and receipts(ctx.core, rid) == [[(0, "sent")]]
+        # Preserved work: the bare word with a note is refused (core tests); other words with it
+        # are a new request that hears the note, and the preserved work waits.
+        ctx.serving.outage = True
+        held = await send(ctx, "held", "Listen.", [])
+        await settled(ctx.core)
+        assert state(ctx.core, held) == "suspended"
+        ctx.serving.outage = False
+        recover_capacity(ctx.core)
+        fresh = await send(ctx, "words", "continue please",
+                           [await attach(ctx, "Voice note 2.webm", voice=True)])
+        await settled(ctx.core)
+        assert fresh != held and receipts(ctx.core, fresh) == [[(0, "sent")]]
+        assert state(ctx.core, held) == "suspended"
+    await run(tmp_path, monkeypatch, steps)
+
+
+async def test_deleting_a_conversation_removes_its_clips_and_workspace_and_no_other(
+        tmp_path, monkeypatch):
+    async def steps(ctx):
+        from src.discord.attachments import AttachmentProcessor
+
+        cfg = ctx.core.engine.deps.get_config().attachments
+        root = AttachmentProcessor(temp_dir=cfg.temp_directory).temp_dir
+        other = (await request(ctx.reader, ctx.writer, "conversations.create", {}))[
+            "result"]["conversation"]["id"]
+        mine = await send(ctx, "mine", "", [await attach(ctx, "Voice note.webm", voice=True)])
+        await settled(ctx.core)
+        ctx.cid, kept_cid = other, ctx.cid
+        kept = await send(ctx, "kept", "", [await attach(ctx, "song.webm")])
+        await settled(ctx.core)
+        ctx.cid = kept_cid
+
+        def clips():
+            with sqlite3.connect(ctx.paths.data_dir / "audio-uploads" / "clips.sqlite3") as db:
+                return sorted(row[0] for row in db.execute("SELECT message_id FROM clips"))
+
+        def message_of(rid):
+            return ctx.core.requests.get_request(rid)["message_id"]
+
+        assert clips() == sorted([message_of(mine), message_of(kept)])
+        assert (root / ctx.cid).is_dir() and (root / other).is_dir()
+        conversation = ctx.core.conversations.get(ctx.cid)
+        deleted = await request(ctx.reader, ctx.writer, "conversations.delete",
+                                {"id": ctx.cid, "expected_rev": conversation["rev"]})
+        assert deleted["ok"], deleted
+        assert clips() == [message_of(kept)]
+        assert not (root / ctx.cid).exists() and (root / other).is_dir()
+        # A conversation that never kept a file deletes cleanly too.
+        empty = (await request(ctx.reader, ctx.writer, "conversations.create", {}))[
+            "result"]["conversation"]
+        assert (await request(ctx.reader, ctx.writer, "conversations.delete",
+                              {"id": empty["id"], "expected_rev": empty["rev"]}))["ok"]
+    await run(tmp_path, monkeypatch, steps)
+
+
+def restored_text_only(*, in_flight, receipt):
+    """A piece restored from a checkpoint as text only (its listener answered or failed), with
+    the record exactly as the checkpoint codec packs it."""
+    from src.audio import checkpoint
+
+    part = Prepared(b"", "audio/wav", 0.0, 1199.0, 1201.0, "unchanged", deferred=True)
+    item = audio.AudioEvidence(part, receipt, "", False, "owner", key="k1", fingerprint="a" * 64,
+                               sha256="b" * 64)
+    item.observation = "[Audio unavailable: the listener did not answer]"
+    item.in_flight = in_flight
+    record = checkpoint._pack(item, owner="owner", scope=checkpoint._scope_digest("credential"))
+    restored, gap = asyncio.run(checkpoint._restore(
+        record, owner="owner", channel="c1", credential="credential", allowed=lambda: True,
+        tool_origin=False))
+    assert gap == ""
+    return restored
+
+
+@pytest.mark.parametrize("in_flight,status", [(True, "unknown"), (False, "unavailable")])
+def test_a_text_only_restore_keeps_whether_its_send_was_unconfirmed(in_flight, status):
+    from src.desktop.requests import RequestService
+
+    receipt = ("[Audio: long.wav; prepared 0.0–1199.0s of 1201.0s; unchanged; sha256=" + "b" * 64
+               + "; deferred to 1201.0s, continue with start_s=1199.0 and sha256; author=o; "
+               "message=m_1; item=0; clip=c]")
+    restored = restored_text_only(in_flight=in_flight, receipt=receipt)
+    # A timed-out listen and a rejected one restore with the same text; only the flight state
+    # tells them apart, and it survives the restore.
+    assert restored.in_flight is in_flight and not restored.delivered
+    message = SimpleNamespace(message_id="m_1", attachments=({"name": "long.wav"},))
+    ((item, _key, next_start),) = RequestService._restored_receipts(message, {"k1": restored})
+    from src.desktop.requests import _project
+
+    _project((item, _key, next_start), restored)
+    assert item["status"] == status
+    # The recording's own length comes from the original receipt, not the restored range.
+    assert item["duration_s"] == 1201.0 and next_start == 1199.0
+

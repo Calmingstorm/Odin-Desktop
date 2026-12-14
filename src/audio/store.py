@@ -209,6 +209,23 @@ def sweep_audio_store() -> int:
         return store.prune(db, time.time())
 
 
+def delete_message_clips(message_ids: list[str]) -> int:
+    """Desktop 1.11.0: remove every clip of these original messages, whose conversation was
+    deleted. Payloads are overwritten as they go (secure_delete)."""
+    ids = sorted({value for value in message_ids if isinstance(value, str) and value})
+    if not ids:
+        return 0
+    store = _configured()
+    removed = 0
+    with store.transaction() as db:
+        for start in range(0, len(ids), 500):
+            batch = ids[start:start + 500]
+            removed += db.execute(
+                f"DELETE FROM clips WHERE message_id IN ({','.join('?' * len(batch))})", batch,
+            ).rowcount
+    return removed
+
+
 def store_clip(
     data: bytes, *, filename: str, media_type: str, user_id: str, channel_id: str,
     credential: str, message_id: str, index: int,

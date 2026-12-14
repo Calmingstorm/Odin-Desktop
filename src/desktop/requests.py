@@ -38,6 +38,7 @@ _HELD_RECEIPTS = 256
 # and a part shorter than its recording says where listening continues (src/audio evidence).
 _ORIGINAL_AUDIO = re.compile(r"; message=(?P<message>[^;\]]*); item=(?P<item>\d+);")
 _CONTINUES = re.compile(r"; deferred to [^;\]]*, continue with start_s=(?P<start>\d+(?:\.\d+)?) ")
+_TOTAL = re.compile(r"; prepared [^;\]]* of (?P<total>\d+(?:\.\d+)?)s;")
 
 
 def _project(entry, evidence) -> None:
@@ -515,6 +516,14 @@ class RequestService:
                     request_id DESC LIMIT 1""", (cid, owner)).fetchone()
                 if row is None:
                     return {"ok": True, "result": self.submit(params)}
+                if attachments:
+                    # 1.11.0: a resume continues the preserved work as it was, so it takes no
+                    # new content; refused rather than resumed with the attachments dropped
+                    # (a recording has no other copy) or turned into fresh execution.
+                    raise ConversationError(
+                        "bad_request", f"“{text.strip()}” resumes the stopped request as it was, "
+                        "so it can't take attachments. Use Resume on that request, or send your "
+                        "attachments with other words.")
                 row = dict(row)
                 pending = {"disposition": "outcome_unknown", "request_id": row["request_id"],
                            "message_id": row["message_id"]}
@@ -1187,8 +1196,13 @@ class RequestService:
             index = int(match["item"])
             name = names[index] if index < len(names) else ""
             continued = _CONTINUES.search(evidence.receipt)
-            found.append((index, AudioAttachmentReceipt(index, name, item=evidence).public(), key,
-                          float(continued["start"]) if continued else None))
+            item = AudioAttachmentReceipt(index, name, item=evidence).public()
+            # A text-only restore knows only the range it covered; the recording's own length
+            # is in the original receipt.
+            total = _TOTAL.search(evidence.receipt)
+            if total is not None and "duration_s" in item:
+                item["duration_s"] = float(total["total"])
+            found.append((index, item, key, float(continued["start"]) if continued else None))
         return [(item, key, next_start) for _, item, key, next_start in sorted(
             found, key=lambda entry: entry[0])]
 

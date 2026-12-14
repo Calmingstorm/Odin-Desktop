@@ -192,6 +192,9 @@ async def _restore(
             observation=_safe_text(observation, _OBSERVATION_LIMIT),
         )
         item.delivered = data["delivered"]
+        # Desktop 1.11.0: a send whose outcome was lost stays unknown through the restore (its
+        # text carries no media, so nothing can be sent again); a rejection has the same text.
+        item.in_flight = record["in_flight"]
         return item, ""
 
     if record["in_flight"]:
