@@ -556,6 +556,85 @@ def self_signed_server(work: Path):
     return server
 
 
+def wrong_host_server(work: Path):
+    """A certificate the client is told to trust, issued for another name: only the host check
+    can refuse it. This is the role wrong.host.badssl.com played, without a public fixture
+    (hosted runners kept losing their connection to it). Returns the server and its CA's file."""
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    now = datetime.now(UTC)
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Odin acceptance test CA")])
+    ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name)
+          .public_key(ca_key.public_key()).serial_number(x509.random_serial_number())
+          .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(days=1))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+          .add_extension(x509.KeyUsage(digital_signature=True, key_cert_sign=True, crl_sign=True,
+                                       content_commitment=False, key_encipherment=False,
+                                       data_encipherment=False, key_agreement=False,
+                                       encipher_only=False, decipher_only=False), critical=True)
+          .sign(ca_key, hashes.SHA256()))
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "wrong.host.invalid")])
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(ca_name)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("wrong.host.invalid")]),
+                           critical=False)
+            .add_extension(x509.ExtendedKeyUsage([x509.ExtendedKeyUsageOID.SERVER_AUTH]),
+                           critical=False)
+            .sign(ca_key, hashes.SHA256()))
+    key_path, cert_path = work / "wrong-host.key", work / "wrong-host.pem"
+    ca_path = work / "wrong-host-ca.pem"
+    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM,
+                                          serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption()))
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    ca_path.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+
+    class Quiet(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"fixture")
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_path, key_path)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, ca_path
+
+
+class _Trusting:
+    """curl's own CA variable for one case only, restored after it (the variable is honoured by
+    the shipped curl, on top of the store; every other case keeps the shipped trust)."""
+
+    def __init__(self, bundle: Path | None):
+        self.bundle, self.previous = bundle, None
+
+    def __enter__(self):
+        if self.bundle is not None:
+            self.previous = os.environ.get("CURL_CA_BUNDLE")
+            os.environ["CURL_CA_BUNDLE"] = str(self.bundle)
+        return self
+
+    def __exit__(self, *_exc):
+        if self.bundle is not None:
+            if self.previous is None:
+                os.environ.pop("CURL_CA_BUNDLE", None)
+            else:
+                os.environ["CURL_CA_BUNDLE"] = self.previous
+        return False
+
+
 async def curl(work: Path) -> dict:
     from src.desktop.platform.windows_helpers import curl_exe, run_argv
     from src.desktop.platform.windows_tools import handle_http_probe, handle_validate_action
@@ -576,43 +655,49 @@ async def curl(work: Path) -> dict:
     print(json.dumps({"first_call": first_call}), flush=True)
     assert first["status"] == "pass", first_call
     server = self_signed_server(work)
+    wrong_host, wrong_host_ca = wrong_host_server(work)
     rows = []
     try:
-        cases = [("trusted", "https://example.com/", 0),
-                 ("untrusted", f"https://localhost:{server.server_address[1]}/", 60),
-                 ("hostname-mismatch", "https://wrong.host.badssl.com/", 60)]
-        for label, url, expected in cases:
-            text, code = await handle_http_probe(owner, {"url": url, "timeout": 30})
-            retried = None
-            if label != "untrusted" and code in CONNECTION_FAILURES:
-                # A public fixture that dropped the connection (a hosted run once got exit 35 from
-                # wrong.host.badssl.com): one retry, recorded; the verdict itself isn't relaxed.
-                retried = {"exit": code, "output": text[:300]}
+        # (label, URL, expected exit, the CA bundle curl is told to trust for this case only)
+        cases = [("trusted", "https://example.com/", 0, None),
+                 ("untrusted", f"https://localhost:{server.server_address[1]}/", 60, None),
+                 ("hostname-mismatch", f"https://localhost:{wrong_host.server_address[1]}/", 60,
+                  wrong_host_ca)]
+        for label, url, expected, bundle in cases:
+            with _Trusting(bundle):
                 text, code = await handle_http_probe(owner, {"url": url, "timeout": 30})
-            assert code == expected, (label, code, text)
-            if label == "trusted":
-                assert "status_code: 200" in text, text
-            if label == "hostname-mismatch":
-                words = ("subject name", "hostname", "no alternative certificate")
-                assert any(word in text.lower() for word in words), text
-            check = {"format": "json", "checks": [{"type": "http", "target": url,
-                                                   "timeout_seconds": 30, "expected": 200}]}
-            row = json.loads(await handle_validate_action(owner, check))["checks"][0]
-            dropped = re.search(r"curl failed \(exit (\d+)\)", str(row.get("error", "")))
-            if label != "untrusted" and dropped and int(dropped.group(1)) in CONNECTION_FAILURES:
-                retried = {**(retried or {}), "validation": row}  # the same single, recorded retry
+                retried = None
+                if label == "trusted" and code in CONNECTION_FAILURES:
+                    # The public fixture dropped the connection: one retry, recorded; the verdict
+                    # itself isn't relaxed.
+                    retried = {"exit": code, "output": text[:300]}
+                    text, code = await handle_http_probe(owner, {"url": url, "timeout": 30})
+                assert code == expected, (label, code, text)
+                if label == "trusted":
+                    assert "status_code: 200" in text, text
+                if label == "hostname-mismatch":
+                    # The chain is trusted, so only the name can have refused it.
+                    words = ("subject name", "hostname", "no alternative certificate")
+                    assert any(word in text.lower() for word in words), text
+                check = {"format": "json", "checks": [{"type": "http", "target": url,
+                                                       "timeout_seconds": 30, "expected": 200}]}
                 row = json.loads(await handle_validate_action(owner, check))["checks"][0]
+                dropped = re.search(r"curl failed \(exit (\d+)\)", str(row.get("error", "")))
+                if label == "trusted" and dropped and int(dropped.group(1)) in CONNECTION_FAILURES:
+                    retried = {**(retried or {}), "validation": row}  # the same single retry
+                    row = json.loads(await handle_validate_action(owner, check))["checks"][0]
             assert row["status"] == ("pass" if expected == 0 else "fail"), row
             if expected:
                 assert "curl failed (exit 60)" in row["error"], row
             rows.append({"case": label, "probe_exit": code, "validation": row,
                          **({"retried_after": retried} if retried else {})})
     finally:
-        server.shutdown()
-        server.server_close()
+        for fixture in (server, wrong_host):
+            fixture.shutdown()
+            fixture.server_close()
     return {"version": version.strip(), "executable": str(executable), "cases": rows,
             "first_call": first_call,
-            "fixture_dependency": "trusted/hostname-mismatch require public HTTPS fixtures"}
+            "fixture_dependency": "trusted requires a public HTTPS fixture (example.com)"}
 
 
 async def ssh(work: Path) -> dict:

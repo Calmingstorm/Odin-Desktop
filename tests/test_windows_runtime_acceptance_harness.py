@@ -283,3 +283,42 @@ def test_an_exited_parent_does_not_hide_a_live_child(monkeypatch):
     stale = lineage(Table(rows, hidden={400}, gone={400}))
     assert [row["pid"] for row in stale["stale_links"]] == [401]
     HARNESS.judge_browser(stale, BUNDLE)
+
+
+def test_the_hostname_case_needs_no_public_fixture_and_only_the_name_can_refuse_it(tmp_path):
+    # The local stand-in for wrong.host.badssl.com, through curl's own CA variable as the staged
+    # runtime case uses it: with its CA trusted the chain is valid, so curl refuses on the name
+    # alone (exit 60); the variable is set for that case only and put back after it.
+    import os
+    import shutil
+    import subprocess
+
+    import pytest
+
+    curl = shutil.which("curl")
+    if curl is None:
+        pytest.skip("no curl on this test host")
+    server, ca = HARNESS.wrong_host_server(tmp_path)
+    try:
+        url = f"https://localhost:{server.server_address[1]}/"
+        before = os.environ.get("CURL_CA_BUNDLE")
+        with HARNESS._Trusting(ca):
+            assert os.environ["CURL_CA_BUNDLE"] == str(ca)
+            refused = subprocess.run([curl, "-sS", "-q", url], capture_output=True, text=True,
+                                     timeout=30)
+        assert os.environ.get("CURL_CA_BUNDLE") == before
+        assert refused.returncode == 60, refused.stderr
+        assert "no alternative certificate subject name" in refused.stderr
+        # The same chain under its own name passes: the CA really is trusted, so the name refused.
+        accepted = subprocess.run(
+            [curl, "-sS", "-q", "--cacert", str(ca), "--resolve",
+             f"wrong.host.invalid:{server.server_address[1]}:127.0.0.1",
+             f"https://wrong.host.invalid:{server.server_address[1]}/"],
+            capture_output=True, text=True, timeout=30)
+        assert accepted.returncode == 0 and accepted.stdout == "fixture", accepted.stderr
+        with HARNESS._Trusting(None):
+            assert os.environ.get("CURL_CA_BUNDLE") == before
+    finally:
+        server.shutdown()
+        server.server_close()
+
