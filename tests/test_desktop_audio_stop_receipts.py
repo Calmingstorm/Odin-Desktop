@@ -353,3 +353,91 @@ async def test_a_request_that_ends_without_resuming_shows_its_audio_was_not_hear
         assert state(ctx.core, rid) == "failed"
         assert receipts(ctx.core, rid) == [[(0, "unavailable")]]
     await run(tmp_path, monkeypatch, steps)
+
+
+async def test_a_preparation_that_fails_fails_its_request_with_a_notice(tmp_path, monkeypatch):
+    async def steps(ctx):
+        async def broken(message):
+            raise RuntimeError("Harmless stub failure")
+
+        monkeypatch.setattr(ctx.core.requests, "_prepare_attachments", broken)
+        rid = await send(ctx, "broken", "", [await attach(ctx, "song.webm")])
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "failed" and ctx.provider.calls == 0
+        snapshot = await request(ctx.reader, ctx.writer, "conversation.snapshot",
+                                 {"conversation_id": ctx.cid})
+        notices = [item["text"] for item in snapshot["result"]["messages"]["items"]
+                   if item["role"] == "notice"]
+        assert notices and "Harmless stub failure" in notices[-1]
+        # Its binding went with it: the next request is not taken for it.
+        assert ctx.core.engine.deps.channel_state.active_requests.get(ctx.cid) is None
+    await run(tmp_path, monkeypatch, steps)
+
+
+async def test_receipts_that_cannot_be_settled_never_change_the_request(tmp_path, monkeypatch):
+    async def steps(ctx):
+        def unavailable(*_args):
+            raise RuntimeError("Harmless stub failure")
+
+        monkeypatch.setattr(ctx.core.requests, "_settle_audio_receipts", unavailable)
+        rid = await send(ctx, "song", "", [await attach(ctx, "song.webm")])
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "completed" and receipts(ctx.core, rid) == []
+    await run(tmp_path, monkeypatch, steps)
+
+
+def evidence(key, *, receipt="[Audio: a]", delivered=False, deferred=False):
+    part = Prepared(b"", "audio/webm", 0.0, 1.5, 4.0 if deferred else 1.5, "unchanged",
+                    deferred=deferred)
+    return audio.AudioEvidence(part, receipt, key=key, delivered=delivered)
+
+
+async def test_held_receipts_are_bounded_and_a_delivered_deferred_part_says_where_it_continues(
+        tmp_path, monkeypatch):
+    from src.desktop import requests as requests_module
+    from src.discord.attachments import AudioAttachmentReceipt
+
+    async def steps(ctx):
+        service = ctx.core.requests
+        monkeypatch.setattr(requests_module, "_HELD_RECEIPTS", 1)
+
+        def message(rid):
+            return SimpleNamespace(request_id=rid, conversation_id=ctx.cid, message_id="m-" + rid)
+
+        long = evidence("k-long", deferred=True)
+        service._settle_audio_receipts(
+            message("r1"), [AudioAttachmentReceipt(0, "long.webm", item=long)], None, "suspended")
+        assert list(service._held_receipts) == ["r1"]
+        service._settle_audio_receipts(
+            message("r2"), [AudioAttachmentReceipt(0, "other.webm", error="damaged")], None,
+            "suspended")
+        assert list(service._held_receipts) == ["r2"]  # the oldest held went first
+        service._held_receipts["r1"] = [({"index": 0, "filename": "long.webm",
+                                          "status": "unavailable"}, "k-long", 1.5)]
+        long.delivered = True
+        turn = SimpleNamespace(messages=[{"role": "user", "content": [
+            {"type": "audio", "audio": long}, {"type": "text", "text": "listen"}]}])
+        service._settle_audio_receipts(message("r1"), [], turn, "completed")
+        (final,) = published(ctx.core, "r1")
+        assert final == [{"index": 0, "filename": "long.webm", "status": "sent",
+                          "deferred_start_s": 1.5}]
+    await run(tmp_path, monkeypatch, steps)
+
+
+def test_receipts_rebuilt_after_a_restart_take_only_this_messages_own_audio():
+    from src.desktop.requests import RequestService
+
+    message = SimpleNamespace(message_id="m_1", attachments=(
+        {"name": "notes.txt"}, {"name": "song.webm"}))
+    own = evidence("k-own", receipt="[Audio: song.webm; author=o; message=m_1; item=1; clip=c]",
+                   delivered=True, deferred=True)
+    restored = {
+        "k-own": own,
+        # Another message's audio, and a clip a tool listened to: neither is this message's.
+        "k-other": evidence("k-other", receipt="[Audio: x; author=o; message=m_2; item=0; clip=d]"),
+        "k-tool": evidence("k-tool", receipt="[Audio: clip; prepared 0.0–1.5s of 1.5s]"),
+    }
+    rebuilt = RequestService._restored_receipts(message, restored)
+    assert [(item["index"], item["filename"], item["status"], key, next_start)
+            for item, key, next_start in rebuilt] == [(1, "song.webm", "sent", "k-own", 1.5)]
+
