@@ -39,6 +39,9 @@
 #define SANDBOX_EXEC "/usr/bin/sandbox-exec"
 enum { TIMER_WALL = 1, TIMER_SAMPLE = 2 };
 static const int watched_signals[] = {SIGTERM, SIGINT, SIGHUP};
+#define WATCHED_SIGNALS (sizeof watched_signals / sizeof *watched_signals)
+/* After the process watch, registered on its own: the link, two timers and each signal. */
+#define WATCH_EVENTS (3 + WATCHED_SIGNALS)
 
 static int setup_failed(const char *what) {
     fprintf(stderr, "odin-media-supervisor: setup: %s: %s\n", what, strerror(errno));
@@ -60,11 +63,15 @@ static int number(const char *text, long long low, long long high, long long *ou
     return 0;
 }
 
-static uint64_t peak_footprint(pid_t pid, uint64_t *now) {
+/* The worker's footprint now and its lifetime peak. A failed read is not a small footprint:
+ * the caller treats it as lost supervision. An exited worker is still readable until it is
+ * reaped, and this program reaps it only after its last read. */
+static int footprint(pid_t pid, uint64_t *now, uint64_t *peak) {
     struct rusage_info_v4 info;
-    if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&info) != 0) return 0;
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&info) != 0) return -1;
     if (now) *now = info.ri_phys_footprint;
-    return info.ri_lifetime_max_phys_footprint;
+    *peak = info.ri_lifetime_max_phys_footprint;
+    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -135,31 +142,39 @@ int main(int argc, char **argv) {
         _exit(setup_failed("start " SANDBOX_EXEC));
     }
 
-    const char *reason = NULL;
+    const char *reason = NULL, *lost = NULL;
+    int exited = 0;
     uint64_t limit_bytes = (uint64_t)footprint_mib << 20;
     int queue = kqueue();
-    struct kevent changes[6];
-    int count = 0;
-    EV_SET(&changes[count++], worker, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
-    EV_SET(&changes[count++], (int)link, EVFILT_READ, EV_ADD, 0, 0, NULL);
-    EV_SET(&changes[count++], TIMER_WALL, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, wall_ms, NULL);
-    EV_SET(&changes[count++], TIMER_SAMPLE, EVFILT_TIMER, EV_ADD, NOTE_USECONDS, 2000, NULL);
-    for (size_t i = 0; i < sizeof watched_signals / sizeof *watched_signals; i++)
-        EV_SET(&changes[count++], watched_signals[i], EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
-    if (queue == -1 || kevent(queue, changes, count, NULL, 0, NULL) == -1) {
-        if (errno != ESRCH) {
-            /* Without the watch there is no boundary: never leave the worker running. */
-            reason = "supervision unavailable";
-            kill(worker, SIGKILL);
+    if (queue == -1) {
+        lost = "supervision unavailable";
+    } else {
+        struct kevent process;
+        EV_SET(&process, worker, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
+        if (kevent(queue, &process, 1, NULL, 0, NULL) == -1) {
+            /* A worker that has already exited is collected below; nothing else is watched. */
+            if (errno == ESRCH) exited = 1;
+            else lost = "supervision unavailable";
         }
     }
+    if (!lost && !exited) {
+        struct kevent changes[WATCH_EVENTS];
+        size_t count = 0;
+        EV_SET(&changes[count++], (int)link, EVFILT_READ, EV_ADD, 0, 0, NULL);
+        EV_SET(&changes[count++], TIMER_WALL, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, wall_ms, NULL);
+        EV_SET(&changes[count++], TIMER_SAMPLE, EVFILT_TIMER, EV_ADD, NOTE_USECONDS, 2000, NULL);
+        for (size_t i = 0; i < WATCHED_SIGNALS && count < WATCH_EVENTS; i++)
+            EV_SET(&changes[count++], watched_signals[i], EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
+        if (count != WATCH_EVENTS || kevent(queue, changes, (int)count, NULL, 0, NULL) == -1)
+            lost = "supervision unavailable";
+    }
 
-    while (!reason) {
+    while (!lost && !reason && !exited) {
         struct kevent event;
         int got = kevent(queue, NULL, 0, &event, 1, NULL);
         if (got == -1) {
             if (errno == EINTR) continue;
-            reason = "supervision failed";
+            lost = "supervision failed";
             break;
         }
         if (event.filter == EVFILT_PROC) break;
@@ -171,24 +186,33 @@ int main(int argc, char **argv) {
         } else if (event.filter == EVFILT_TIMER && event.ident == TIMER_WALL) {
             reason = "wall time limit";
         } else if (event.filter == EVFILT_TIMER && event.ident == TIMER_SAMPLE) {
-            uint64_t now = 0;
-            uint64_t peak = peak_footprint(worker, &now);
-            if (now > limit_bytes || peak > limit_bytes) reason = "memory limit";
+            uint64_t now = 0, peak = 0;
+            if (footprint(worker, &now, &peak) != 0) lost = "memory accounting unavailable";
+            else if (now > limit_bytes || peak > limit_bytes) reason = "memory limit";
         } else if (event.filter == EVFILT_SIGNAL) {
             reason = "stop requested";
         }
     }
-    if (reason) kill(worker, SIGKILL);
+    /* Without the watch there is no boundary: never leave the worker running. */
+    if (reason || lost) kill(worker, SIGKILL);
 
     /* Read the lifetime peak before reaping: a zombie still answers proc_pid_rusage. */
     int status = 0;
     siginfo_t info;
     while (waitid(P_PID, (id_t)worker, &info, WEXITED | WNOWAIT) == -1 && errno == EINTR) {
     }
-    uint64_t peak = peak_footprint(worker, NULL);
-    if (!reason && peak > limit_bytes) reason = "memory limit";
+    uint64_t peak = 0;
+    if (footprint(worker, NULL, &peak) != 0) {
+        if (!lost) lost = "memory accounting unavailable";
+    } else if (!reason && !lost && peak > limit_bytes) {
+        reason = "memory limit";
+    }
     while (waitpid(worker, &status, 0) == -1) {
         if (errno != EINTR) return setup_failed("waitpid");
+    }
+    if (lost) {
+        fprintf(stderr, "odin-media-supervisor: setup: %s\n", lost);
+        return 125;
     }
     if (reason) {
         if (!strcmp(reason, "memory limit"))

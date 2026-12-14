@@ -8,8 +8,12 @@ what it refuses and how a run ends, with no media and no network.
 from __future__ import annotations
 
 import ctypes
+import json
 import msvcrt
+import subprocess
+import sys
 import tempfile
+import threading
 import time
 import winreg
 from pathlib import Path
@@ -21,6 +25,8 @@ from src.audio import _worker
 from src.desktop.platform import windows_audio as w
 
 SYSTEM = Path(r"C:\Windows\System32")
+ROOT = Path(__file__).resolve().parents[2]
+FOREVER = ["/d", "/c", "for /l %i in (0,0,1) do @rem"]
 
 
 def handles(data: bytes = b"line one\nline two\n"):
@@ -151,6 +157,133 @@ def test_setup_failures_are_start_errors_never_media_verdicts(tmp_path):
             w._k32.CloseHandle(handle)
         for file in files:
             file.close()
+
+
+class _Kernel32:
+    """The real kernel32 with chosen calls replaced. It keeps its own handle to every worker
+    started, so a worker's end stays readable after launch closes its handles."""
+
+    def __init__(self, real, **replaced):
+        self.real, self.replaced, self.workers = real, replaced, []
+
+    def __getattr__(self, name):
+        if name in self.replaced:
+            return self.replaced[name]
+        if name == "CreateProcessW":
+            return self._create
+        return getattr(self.real, name)
+
+    def _create(self, *args):
+        started = self.real.CreateProcessW(*args)
+        if started:
+            info, own = args[-1]._obj, w.HANDLE()
+            here = self.real.GetCurrentProcess()
+            assert self.real.DuplicateHandle(here, info.hProcess, here, ctypes.byref(own), 0,
+                                             False, 2)  # DUPLICATE_SAME_ACCESS
+            self.workers.append(own.value)
+        return started
+
+    def ends(self) -> list[tuple[bool, int]]:
+        """(exited within five seconds, exit code) for each worker started."""
+        found = []
+        for handle in self.workers:
+            code = w.DWORD()
+            exited = self.real.WaitForSingleObject(handle, 5000) == w.WAIT_OBJECT_0
+            self.real.GetExitCodeProcess(handle, ctypes.byref(code))
+            self.real.CloseHandle(handle)
+            found.append((exited, code.value))
+        return found
+
+
+def never_joining_run() -> tuple[str, float, list[tuple[bool, int]]]:
+    """A run whose worker never joins its Job: (the error, seconds taken, the worker's end)."""
+    real = w._k32
+    kernel = _Kernel32(real, AssignProcessToJobObject=lambda job, process: False)
+    w._k32 = kernel
+    failure, started = "", time.monotonic()
+    try:
+        launch("cmd.exe", FOREVER)
+    except w._SetupError as error:
+        failure = str(error)
+    finally:
+        w._k32 = real
+    return failure, time.monotonic() - started, kernel.ends()
+
+
+def test_a_worker_that_never_joins_its_job_is_ended_and_waited_for():
+    # The suspended worker is outside the (empty) Job: ending the Job cannot end it, so the
+    # worker itself is ended, and the run's cleanup finishes instead of waiting forever.
+    result = []
+    runner = threading.Thread(target=lambda: result.append(never_joining_run()), daemon=True)
+    runner.start()
+    runner.join(60)
+    assert result, "the run's cleanup is still waiting for its worker"
+    failure, seconds, ends = result[0]
+    assert "placing the worker in its Job" in failure
+    assert ends == [(True, w.STOPPED)] and seconds < 30
+
+
+def test_inside_an_outer_job_like_the_engines_a_worker_that_never_joins_is_ended_too():
+    # The engine itself runs in the app's Job, so the worker starts inside that Job: the same
+    # failure there, from a process that first joins a Job of its own.
+    script = "\n".join([
+        "import ctypes, json",
+        "k = ctypes.WinDLL('kernel32', use_last_error=True)",
+        "k.CreateJobObjectW.restype = k.GetCurrentProcess.restype = ctypes.c_void_p",
+        "k.AssignProcessToJobObject.argtypes = (ctypes.c_void_p, ctypes.c_void_p)",
+        "outer = k.CreateJobObjectW(None, None)",
+        "assert outer and k.AssignProcessToJobObject(outer, k.GetCurrentProcess())",
+        "from tests.windows.test_windows_audio import never_joining_run",
+        "print(json.dumps(never_joining_run()))",
+    ])
+    done = subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True,
+                          timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+    failure, seconds, ends = json.loads(done.stdout.splitlines()[-1])
+    assert "placing the worker in its Job" in failure
+    assert ends == [[True, w.STOPPED]] and seconds < 30
+
+
+def test_a_watch_that_cannot_start_ends_the_worker_and_finishes_cleanup(monkeypatch):
+    kernel = _Kernel32(w._k32)
+    monkeypatch.setattr(w, "_k32", kernel)
+
+    def refuse(_watch):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(w._Watch, "start", refuse)
+    before = set(profiles())
+    with pytest.raises(RuntimeError, match="new thread"):
+        launch("cmd.exe", FOREVER)
+    assert kernel.ends() == [(True, w.STOPPED)]
+    assert set(profiles()) == before
+
+
+def test_unreadable_write_accounting_is_lost_supervision_never_low_usage(monkeypatch):
+    kernel = _Kernel32(w._k32)
+    monkeypatch.setattr(w, "_k32", kernel)
+    real_written = w._written
+    # Before the worker runs: it never starts.
+    monkeypatch.setattr(w, "_written", lambda job: -1)
+    with pytest.raises(w._SetupError, match="accounting is unavailable"):
+        launch("cmd.exe", FOREVER)
+    # While it runs: the watch stops it.
+    start = []
+
+    def lost_later(job):
+        if not start:
+            start.append(time.monotonic())
+        return real_written(job) if time.monotonic() - start[0] < 0.5 else -1
+
+    monkeypatch.setattr(w, "_written", lost_later)
+    with pytest.raises(w._SetupError, match="accounting is unavailable"):
+        launch("cmd.exe", FOREVER)
+    # At the final look, once it has exited: an unreadable file size is not a small one.
+    monkeypatch.setattr(w, "_written", real_written)
+    monkeypatch.setattr(w, "_size", lambda handle: -1)
+    with pytest.raises(w._SetupError, match="accounting is unavailable"):
+        launch("findstr.exe", ["/R", "^"])
+    assert kernel.ends() == [(True, w.STOPPED), (True, w.STOPPED), (True, 0)]
 
 
 def test_run_uses_only_the_packaged_build(monkeypatch, tmp_path):

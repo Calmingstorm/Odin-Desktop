@@ -87,6 +87,8 @@ STOPPED, OUTPUT_LIMIT = 0xC0DE0001, 0xC0DE0002
 # The loader could not bring the worker up inside the boundary: setup, not the media.
 LOADER_FAILURES = {0xC0000135, 0xC0000142, 0xC0000022, 0xC000007B, 0xC0000139}
 WATCH_SECONDS = 0.001
+# How long cleanup waits for an ended worker to exit, twice at most.
+_EXIT_WAIT_MS = 10_000
 PROFILE_PREFIX = "OdinDesktop.Media."
 _MAPPINGS = (r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion"
              r"\AppContainer\Mappings")
@@ -345,19 +347,26 @@ def _size(handle: int) -> int:
 
 
 class _Watch(threading.Thread):
-    """Stops the worker once its files or the Job's writes pass the caps (Windows has no
-    per-file size limit). The polling interval bounds how far a run can write past them."""
+    """Stops the worker once the Job's writes pass the run's budget (Windows has no per-file
+    size limit). While the worker runs it reads only the Job's write counter, against twice
+    the cap for both outputs together; each file's size is checked once the worker has exited.
+    Polling is frequent, not a hard bound: one write can pass the budget before it is seen.
+    A counter that cannot be read stops the run as lost supervision, never as low usage."""
 
     def __init__(self, job: int, files: tuple[int, int], cap: int) -> None:
         super().__init__(name="audio-worker-watch", daemon=True)
         self.job, self.files, self.cap = job, files, cap
         self.done = Event()
         self.tripped = False
+        self.lost = False
 
     def over(self) -> bool:
         """The final look, once the worker has exited: each file and every write it made."""
-        return (any(_size(handle) > self.cap for handle in self.files)
-                or _written(self.job) > 2 * self.cap)
+        sizes = [_size(handle) for handle in self.files]
+        written = _written(self.job)
+        if min(sizes) < 0 or written < 0:
+            raise _SetupError("the worker's output accounting is unavailable")
+        return any(size > self.cap for size in sizes) or written > 2 * self.cap
 
     def run(self) -> None:
         # While it runs, only the Job's write counter: a file-size query waits behind the
@@ -365,7 +374,12 @@ class _Watch(threading.Thread):
         # resolution on Windows (a high-resolution timer).
         budget = 2 * self.cap
         while not self.done.is_set():
-            if _written(self.job) > budget:
+            written = _written(self.job)
+            if written < 0:
+                self.lost = True
+                _k32.TerminateJobObject(self.job, STOPPED)
+                return
+            if written > budget:
                 self.tripped = True
                 _k32.TerminateJobObject(self.job, OUTPUT_LIMIT)
                 return
@@ -401,6 +415,7 @@ def launch(worker: str, args: list[str], *, stdin: int, stdout: int, stderr: int
         raise _SetupError(f"creating the worker's AppContainer failed ({result & 0xFFFFFFFF:#x})")
     job = attributes = process = thread = None
     watch = None
+    assigned = False
     try:
         job = _new_job()
         capabilities = SECURITY_CAPABILITIES(container.value, None, 0, 0)
@@ -447,9 +462,13 @@ def launch(worker: str, args: list[str], *, stdin: int, stdout: int, stderr: int
             _k32.DeleteProcThreadAttributeList(attributes)
         # Suspended until it is proven inside its Job with every limit in place.
         _check(_k32.AssignProcessToJobObject(job, process), "placing the worker in its Job")
+        assigned = True
         _verify_job(job, process)
-        watch = _Watch(job, (stdout, stderr), cap)
-        watch.start()
+        if _written(job) < 0:
+            raise _SetupError("the worker's output accounting is unavailable")
+        started = _Watch(job, (stdout, stderr), cap)
+        started.start()
+        watch = started
         if _k32.ResumeThread(thread) == INFINITE:
             raise _SetupError(f"starting the worker's thread failed ({ctypes.get_last_error()})")
         while True:
@@ -467,13 +486,20 @@ def launch(worker: str, args: list[str], *, stdin: int, stdout: int, stderr: int
         _check(_k32.GetExitCodeProcess(process, ctypes.byref(code)), "reading the worker's exit")
         watch.done.set()
         watch.join()
+        if watch.lost:
+            raise _SetupError("the worker's output accounting is unavailable")
         # A run that passed the caps between the last look and its exit is refused too.
         return code.value, watch.tripped or watch.over()
     finally:
         if process is not None and _k32.WaitForSingleObject(process, 0) != WAIT_OBJECT_0:
-            if not (job and _k32.TerminateJobObject(job, STOPPED)):
+            # The Job ends the worker only once the worker is in it; otherwise (a failed
+            # assignment leaves it suspended outside) the worker itself is ended. Every wait
+            # is bounded, so a run's cleanup can never hold its caller forever.
+            if not (assigned and _k32.TerminateJobObject(job, STOPPED)):
                 _k32.TerminateProcess(process, STOPPED)
-            _k32.WaitForSingleObject(process, INFINITE)
+            if _k32.WaitForSingleObject(process, _EXIT_WAIT_MS) != WAIT_OBJECT_0:
+                _k32.TerminateProcess(process, STOPPED)
+                _k32.WaitForSingleObject(process, _EXIT_WAIT_MS)
         if watch is not None:
             watch.done.set()
             watch.join()

@@ -46,6 +46,7 @@ int main(int argc, char **argv) {
     for (;;) if (write(1, buffer, sizeof buffer) < 0) return 3;
   }
   if (!strcmp(mode, "sleep")) { for (;;) pause(); }
+  if (!strcmp(mode, "exit")) return 0;
   if (!strcmp(mode, "alloc")) {
     long mib = atol(argv[2]); static char *keep[4096];
     for (long i = 0; i < mib; i += 16) {
@@ -220,3 +221,13 @@ def test_output_over_the_callers_limit_is_refused_after_the_run(packaged):
     # Under the file-size cap (at least 256 KiB) but over this call's own limit.
     with pytest.raises(ValueError, match="output limit"):
         run("ffmpeg", ["cat"], data=b"x" * 5000, limit=100)
+
+
+def test_a_worker_that_exits_at_once_is_collected_without_waiting_for_events(packaged):
+    # The supervisor watches the process before anything else: one that has already exited
+    # (ESRCH) is collected at once, never waited for on a queue nothing else was added to.
+    for _ in range(20):
+        started = monotonic()
+        assert run("ffmpeg", ["exit"], probe_deadline=monotonic() + 10) == (b"", b"")
+        assert monotonic() - started < 5
+
