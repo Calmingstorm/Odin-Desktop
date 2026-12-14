@@ -120,8 +120,14 @@ and remaining budgets. Unknown effects, missing input or incompatible/expired
 state can block it. A disabled Resume is not permission to start a fresh copy.
 Typing `resume` or `continue` alone does the same for the latest stopped request.
 It continues that request as it was, so it takes no attachments: with a voice note
-or a file in the tray, the app says so and keeps them. Use **Resume**, or send them
-with other words.
+or a file in the tray, the app says so and keeps them. Use **Resume** (or the word
+alone), or send them with other words.
+
+If a message's reply is lost (the app reconnects before the core answers), its
+attachments stay in the tray, marked as sent and waiting for the answer, and are
+not sent again. They go once the core says it accepted the message, and come back,
+with your caption, if it refused it; a caption you have typed since is kept. You
+can still remove them while they wait.
 
 ## Read, copy and save results
 

@@ -218,7 +218,9 @@ every hour. One a message took is kept with its conversation until the conversat
 
 `submission.send` gains `attachments: [{ref, add_to_knowledge}]`, and its `text` may be empty when attachments are
 present (as on Discord). A bare resume command (`resume` or `continue`) with attachments while stopped work is
-preserved is refused (`bad_request`, 1.11.0): a resume continues that work as it was and takes no new content. Ingesting into knowledge happens only when the user chose it for that attachment; it is never
+preserved is refused (`bad_request`, 1.11.0): a resume continues that work as it was and takes no new content. The
+refusal is recorded under its `client_submission_id`, so sending the same submission again returns the same refusal
+(and a different submission under that ID is `id_conflict`), even after the work was resumed. Ingesting into knowledge happens only when the user chose it for that attachment; it is never
 automatic. The committed user message lists them as
 `attachments: [{ref, name, mime, size}]`.
 

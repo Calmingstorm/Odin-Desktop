@@ -64,12 +64,18 @@
   - Stop reaches a request from the moment it starts, also while its attachments are being prepared: stopped before
     its turn starts, it sends nothing to the model (not even a history summary). It used to answer that the request
     wasn't running, and the request went on. A stopped request is recorded as stopped even with turn durability off.
+    A request stopped while it keeps an audio or video copy waits for that copy to be written, so deleting the
+    conversation afterwards deletes it too.
   - Removing an attachment before sending discards its upload, and an upload that is never sent (left when the app
     closed, say) is deleted after 24 hours. Both used to stay in the profile.
   - Deleting a conversation deletes its attachments' local copies (the copies kept to listen again and its attachment
     workspace) and its saved draft, as well as its uploads.
   - `continue` or `resume` alone with attachments in the tray no longer resumes stopped work and drops them: it is
-    refused with the way out (Resume, or other words), and the attachments stay.
+    refused with the way out (Resume, or other words), and the attachments stay. The refusal stays that message's
+    answer if it is sent again.
+  - A message whose reply was lost keeps its attachments in the tray, marked as sent and waiting, until the answer
+    arrives: they go once it is accepted, and come back with the caption if it is refused (unless you typed
+    something new since). They are never sent twice, and you can still remove them.
 
 ## [1.10.0]
 
