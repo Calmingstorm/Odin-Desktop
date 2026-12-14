@@ -8,6 +8,8 @@ import { realCoreCapabilities, realCoreSmoke, renderedSettingPath } from '../src
 import { ADVANCED_CATEGORIES, ADVANCED_FIELDS } from '../src/renderer/src/settings-presentation'
 import type { ConfigField } from '../src/shared/api'
 
+const CONFIG_FAILURE = "I couldn't complete that because of a problem with my configuration. The operator needs to check my settings."
+
 const ports = vi.hoisted(() => ({ files: new Map<string, string | Buffer>(), read: vi.fn(), write: vi.fn(), exists: vi.fn(), link: vi.fn(), open: vi.fn(), save: vi.fn() }))
 vi.mock('node:fs', () => ({ readFileSync: ports.read, writeFileSync: ports.write, existsSync: ports.exists, readlinkSync: ports.link }))
 vi.mock('electron', () => ({ dialog: { showOpenDialog: ports.open, showSaveDialog: ports.save } }))
@@ -118,7 +120,7 @@ function fixture(provider = false, seeded = false, fault = '') {
     if (mode === 'queue') { queued.push(request); event('request.queued', request); return }
     if (value.startsWith('[hold-')) { running = request; return }
     if (!provider || !compat) { reply(request, missing, 'notice'); complete(request, 'failed'); return }
-    if (value === '[fail]') { reply(request, 'LLM API error canned_failure'); complete(request, 'failed'); return }
+    if (value === '[fail]') { reply(request, CONFIG_FAILURE); complete(request, 'failed'); return }
     if (value === '[artifact]') reply(request, 'artifact', 'assistant', { artifacts: ['contract.txt', 'image.png'] })
     else reply(request, 'Canned provider reply: ' + value)
     complete(request)
@@ -454,7 +456,7 @@ describe('real-core driver with entirely inert stateful ports', () => {
     expect(f.operations.find(op => op[0] === 'stop')![1]).toBe(evidence.stoppedRequest.request_id)
     expect(f.operations.find(op => op[0] === 'steer')![1]).toBe(evidence.steeredRequest.request_id)
     expect(evidence.events.map((e: any) => e.type)).toEqual(['request.started', 'request.cancelled', 'request.queued', 'control.receipt'])
-    expect(evidence.guardedProviderError.text).toContain('canned_failure')
+    expect(evidence.guardedProviderError.text).toBe(CONFIG_FAILURE)
     expect(evidence.attachment.attachments).toHaveLength(1); expect(evidence.postedImage).toBe(true)
     expect(evidence.conversationLifecycle.deleted).toBe(true)
     expect(f.core.listenerCount('event')).toBe(0)
