@@ -837,8 +837,8 @@
         "total": 40
       },
       "src/audio/__init__.py": {
-        "covered": 145,
-        "missing": 0,
+        "covered": 144,
+        "missing": 1,
         "total": 145
       },
       "src/audio/_capability.py": {
@@ -847,8 +847,8 @@
         "total": 123
       },
       "src/audio/_worker.py": {
-        "covered": 121,
-        "missing": 5,
+        "covered": 119,
+        "missing": 7,
         "total": 126
       },
       "src/audio/checkpoint.py": {
@@ -867,8 +867,8 @@
         "total": 270
       },
       "src/audio/prepare.py": {
-        "covered": 395,
-        "missing": 41,
+        "covered": 225,
+        "missing": 211,
         "total": 436
       },
       "src/audio/store.py": {
@@ -2923,8 +2923,8 @@
       }
     },
     "total": {
-      "covered": 66361,
-      "missing": 10015,
+      "covered": 66188,
+      "missing": 10188,
       "total": 76376
     }
   },
