@@ -311,8 +311,10 @@ to a URL can make network requests. Use servers and credentials you trust.
    the credential was lost.
 
 **Maximum tools per server**, **Maximum tools in all** and **Save limits** limit
-publication, not permission to perform an effect. Use **1–128** per server and
-**1–256** in all; zero is rejected even though the input allows you to enter it.
+publication, not permission to perform an effect. Use **1–256** per server and
+**1–512** in all (the defaults are 40 and 40); zero is rejected even though the input
+allows you to enter it. Every published tool's schema goes with every model request,
+so a large catalog can fill the model's context as well as pass a provider's tool limit.
 **Remove…** stops and removes that server and its offered tools, with confirmation.
 Turning off, removing, reconnecting or refreshing does not undo or settle earlier
 tool calls. For an unknown result, preserve the original record and use
