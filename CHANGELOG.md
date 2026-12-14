@@ -66,6 +66,10 @@
     wasn't running, and the request went on. A stopped request is recorded as stopped even with turn durability off.
   - Removing an attachment before sending discards its upload, and an upload that is never sent (left when the app
     closed, say) is deleted after 24 hours. Both used to stay in the profile.
+  - Deleting a conversation deletes its attachments' local copies (the copies kept to listen again and its attachment
+    workspace) and its saved draft, as well as its uploads.
+  - `continue` or `resume` alone with attachments in the tray no longer resumes stopped work and drops them: it is
+    refused with the way out (Resume, or other words), and the attachments stay.
 
 ## [1.10.0]
 

@@ -56,7 +56,9 @@ need its [first-use download](install.md#choose-a-format).
 
 Removing an attachment before you send discards its upload, and an upload that is
 never sent is deleted after 24 hours. A sent attachment, a voice note included, stays
-with its conversation until you delete the conversation. Deleting a staged
+with its conversation until you delete the conversation. Deleting the conversation
+deletes its attachments' local copies with it: the uploads, the copies kept to listen
+again, its attachment workspace and its saved draft. Deleting a staged
 attachment or conversation, or resetting model context, does
 not delete a retained knowledge source. Use Knowledge controls for that. Providers
 and remote tools may receive file content; attachments are not a local-only promise.
@@ -83,7 +85,7 @@ The microphone is used only while recording: **Done**, **Discard**, switching
 conversations and closing the window all release it. Each audio attachment of a
 message you send says how it was heard: **heard**, **heard to** a point (the rest can
 follow), **kept to listen to later**, **delivery unknown** (the send's outcome was lost
-on the way; Odin is told and never sends it twice), or **not heard** and why. The labels
+on the way; it is never sent twice), or **not heard** and why. The labels
 show while the app stays open. A request held through a model outage shows them once a resume
 settles it. Ask Odin to listen to a file
 again, a file on a managed host or a public HTTPS link, and he uses `analyze_audio`.
@@ -116,6 +118,10 @@ action because no reply arrived. See [Recovery](recovery.md).
 An interrupted request may offer **Resume** using preserved input, checkpoints
 and remaining budgets. Unknown effects, missing input or incompatible/expired
 state can block it. A disabled Resume is not permission to start a fresh copy.
+Typing `resume` or `continue` alone does the same for the latest stopped request.
+It continues that request as it was, so it takes no attachments: with a voice note
+or a file in the tray, the app says so and keeps them. Use **Resume**, or send them
+with other words.
 
 ## Read, copy and save results
 
