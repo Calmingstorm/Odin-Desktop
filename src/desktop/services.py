@@ -43,6 +43,23 @@ from .platform.variants import windows_variant
 log = get_logger("desktop.services")
 
 
+class DesktopChannelState(ChannelStateRegistry):
+    """Odin's registry, with one addition for Desktop 1.11.0: a request is bound for cancellation
+    when its execution starts, before its attachments are prepared (an audio worker can take a
+    while), and the runner binds the same request again when its turn starts. A stop delivered
+    in between belongs to that request, so the runner's binding keeps it: the turn ends at its
+    first iteration, before any provider call, as any stopped turn does."""
+
+    def set_active_request(self, channel_id, request_id, cancel_event=None):
+        carried = (self.active_requests.get(channel_id) == request_id
+                   and self._cancel_request_ids.get(channel_id) == request_id
+                   and self.is_cancelled(channel_id))
+        event = super().set_active_request(channel_id, request_id, cancel_event)
+        if carried:
+            event.set()
+        return event
+
+
 class _ReadyPolicy(BuiltinToolPolicy):
     """Use actual owners and the same live switches at offer and dispatch."""
 
@@ -561,7 +578,7 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
     register_user_presets({name: preset.model_dump()
                            for name, preset in cfg.personality.user_presets.items()})
     paths.create_private()
-    state = channel_state or getattr(runtime, "channel_state", None) or ChannelStateRegistry()
+    state = channel_state or getattr(runtime, "channel_state", None) or DesktopChannelState()
     reflector = getattr(runtime, "reflector", None) or ConversationReflector(
         str(paths.data_dir / "learned.json"), max_entries=cfg.learning.max_entries,
         consolidation_target=cfg.learning.consolidation_target,

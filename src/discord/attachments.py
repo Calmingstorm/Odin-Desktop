@@ -386,6 +386,7 @@ class AttachmentProcessor:
         intent: AttachmentIntent = AttachmentIntent.CURRENT_TASK,
         *,
         audio: ChatAudioIntake | None = None,
+        first_index: int = 0,
     ) -> AttachmentResult:
         t0 = time.monotonic()
         result = AttachmentResult()
@@ -393,7 +394,10 @@ class AttachmentProcessor:
         if audio is not None and not audio.enabled:
             audio = None
 
-        for index, att in enumerate(attachments):
+        # Desktop 1.11.0: an attachment's position in its message. Desktop processes one
+        # attachment per call (each has its own knowledge choice), so it passes the message
+        # position on: the clip, the model's receipt and the app's label all name the same item.
+        for index, att in enumerate(attachments, start=first_index):
             filename = att.filename
             ext = _get_ext(filename)
             kind = _media_kind(att, voice=audio.voice) if audio is not None else None

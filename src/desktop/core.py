@@ -463,6 +463,9 @@ class CoreService:
         self.phase = "ready"
         async with self._serial:
             self.commands.prune(time.time() - RECEIPT_RETENTION)
+            # 1.11.0: uploads never sent (removed, or left when the app closed, such as a
+            # recording kept on hide) go once their time is up, at start and every hour.
+            self.attachments.expire()
             await self._status_event()
             await self._flush_publications()
         # Before any client: knowledge stored without full-text rows becomes findable.
@@ -756,7 +759,8 @@ class CoreService:
             await asyncio.gather(startup, parent_loss, return_exceptions=True)
 
     async def _prune_receipts(self) -> None:
-        """Serialize periodic retention with admission, and fail closed on storage loss."""
+        """Serialize periodic retention (receipts, and uploads never sent) with admission, and
+        fail closed on storage loss."""
         try:
             while self.lifetime.admitting:
                 await asyncio.sleep(RECEIPT_PRUNE_INTERVAL)
@@ -764,6 +768,7 @@ class CoreService:
                     if not self.lifetime.admitting:
                         return
                     self.commands.prune(time.time() - RECEIPT_RETENTION)
+                    self.attachments.expire()
         except JournalStorageError:
             self.lifetime.request_stop("storage_unavailable")
 

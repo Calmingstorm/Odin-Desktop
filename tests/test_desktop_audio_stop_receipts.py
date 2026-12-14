@@ -1,0 +1,352 @@
+"""Desktop 1.11.0, through the real core and IPC: Stop while a request's audio is being prepared,
+the position an attachment's audio carries, picked WebM audio, and audio receipts across a
+suspension and both resume paths.
+
+Listening is a deterministic stand-in for src.audio.evidence with the real receipt identity (its
+sha256 and fingerprint), so a checkpoint's audio restores as real audio does, without FFmpeg.
+The serving provider is a stub that marks the audio it is given as delivered, as Codex does.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+from src import audio
+from src.audio import checkpoint
+from src.audio.prepare import Prepared
+from src.desktop import audio_intake
+from src.desktop.core import CoreService
+from src.llm.errors import LLMCapacityError
+from src.llm.recovery import RecoveryPolicy
+from src.llm.types import LLMResponse
+from tests.test_desktop_attachment_knowledge import upload
+from tests.test_desktop_auto_resume import recover_capacity, wait_until
+from tests.test_desktop_core_durability import Provider, config
+from tests.test_desktop_core_lifecycle import connect, profile, request
+from tests.test_desktop_request_core import settled
+
+WEBM = b"\x1aE\xdf\xa3 stand-in recorder webm"
+
+
+class Listening:
+    """src.audio.evidence's stand-in, with the identity real evidence carries."""
+
+    def __init__(self):
+        self.calls, self.cancelled = [], 0
+        self.hold: tuple[asyncio.Event, asyncio.Event] | None = None
+        self.refuse: set[str] = set()
+
+    async def __call__(self, data, *, filename="", media_type="", voice=False, owner="",
+                       question="", start_s=0.0, end_s=None, track=None, sample_rate_hz=None,
+                       extract_audio=False, clip="", **_rest):
+        self.calls.append({"filename": filename, "media_type": media_type, "voice": voice})
+        if self.hold is not None:
+            entered, release = self.hold
+            entered.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                self.cancelled += 1
+                raise
+        if filename in self.refuse:
+            raise ValueError("Audio is unsupported, damaged, encrypted, or exceeded worker limits.")
+        end = 1.5 if end_s is None else end_s
+        part = Prepared(data, "audio/webm", start_s, end, 1.5, "unchanged")
+        digest = hashlib.sha256(data).hexdigest()
+        identity = (digest, part.start_s, part.end_s, track, sample_rate_hz, question, voice)
+        return audio.AudioEvidence(
+            part, f"[Audio: {filename}; prepared {start_s}–{end}s of 1.5s; unchanged; "
+                  f"sha256={digest}]", question, voice, owner,
+            fingerprint=hashlib.sha256(repr(identity).encode()).hexdigest(), sha256=digest,
+            clip=clip, extract_audio=extract_audio)
+
+
+class Serving:
+    """The stub provider's turn: records the audio and text it is given, marks the audio
+    delivered, and can be out of capacity until recovered."""
+
+    def __init__(self, provider):
+        self.provider, self.audio, self.texts, self.outage = provider, [], [], False
+        provider.chat_with_tools = self.respond
+
+    async def respond(self, **kwargs):
+        self.provider.calls += 1
+        heard = []
+        for message in kwargs["messages"]:
+            content = message["content"]
+            for block in ([{"type": "text", "text": content}] if isinstance(content, str)
+                          else content):
+                if block.get("type") == "audio":
+                    heard.append(block["audio"])
+                elif block.get("type") == "text":
+                    self.texts.append(block["text"])
+        self.audio.append(heard)
+        if self.outage:
+            raise LLMCapacityError("Temporary test capacity", provider="codex", model="test")
+        for item in heard:
+            item.deliver(native=True)
+        return LLMResponse(text="Received the request.")
+
+
+async def run(tmp_path, monkeypatch, steps, *, auto_resume=False):
+    async def available(_client=None):
+        return True
+
+    listening = Listening()
+    monkeypatch.setattr(audio, "enabled_async", available)
+    monkeypatch.setattr(audio, "evidence", listening)
+    monkeypatch.setattr(checkpoint, "evidence", listening)
+    if auto_resume:
+        monkeypatch.setattr("src.discord.turn_resume._AUTO_POLL_SECONDS", 0.03)
+    provider = Provider()
+    serving = Serving(provider)
+    paths, socket_path, token_file = profile(tmp_path)
+    cfg = config(paths)
+    cfg.turn_state.auto_resume = auto_resume
+    core = CoreService(paths, socket_path, token_file, config_provider=lambda _: cfg,
+                       runtime_provider=lambda *_: SimpleNamespace(codex_client=provider))
+    read_fd, write_fd = os.pipe()
+    writer = None
+    try:
+        await core.start(read_fd)
+        core.engine.deps.llm_gateway._recovery_policy_source = lambda: RecoveryPolicy(
+            deadline_seconds=0.05, backoff_base=0.001, backoff_cap=0.002, retry_after_cap=0.005)
+        reader, writer, _ = await connect(socket_path)
+        created = await request(reader, writer, "conversations.create", {})
+        cid = created["result"]["conversation"]["id"]
+        context = SimpleNamespace(core=core, provider=provider, serving=serving,
+                                  listening=listening, reader=reader, writer=writer, cid=cid,
+                                  paths=paths)
+        return await steps(context)
+    finally:
+        if writer is not None:
+            writer.close()
+            await writer.wait_closed()
+        await core.close()
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+async def send(ctx, key, text, attachments):
+    sent = await request(ctx.reader, ctx.writer, "submission.send", {
+        "client_submission_id": key, "conversation_id": ctx.cid, "text": text,
+        "attachments": attachments})
+    assert sent["ok"], sent
+    return sent["result"]["request_id"]
+
+
+async def attach(ctx, name, data=WEBM, mime="audio/webm", voice=False):
+    ref = await upload(ctx.reader, ctx.writer, ctx.cid, name, data, mime=mime)
+    return {"ref": ref, "add_to_knowledge": False, **({"voice_note": True} if voice else {})}
+
+
+def receipts(core, request_id):
+    return [[(item["index"], item["status"]) for item in frame["payload"]["receipts"]]
+            for frame in core.events.between(0)
+            if frame["type"] == "request.audio_receipts"
+            and frame["payload"]["request_id"] == request_id]
+
+
+def published(core, request_id):
+    return [frame["payload"]["receipts"] for frame in core.events.between(0)
+            if frame["type"] == "request.audio_receipts"
+            and frame["payload"]["request_id"] == request_id]
+
+
+def state(core, request_id):
+    return core.requests.get_request(request_id)["state"]
+
+
+def clip_positions(paths):
+    with sqlite3.connect(paths.data_dir / "audio-uploads" / "clips.sqlite3") as db:
+        return [row[0] for row in db.execute("SELECT attachment_index FROM clips ORDER BY rowid")]
+
+
+async def replies(ctx):
+    snapshot = await request(ctx.reader, ctx.writer, "conversation.snapshot",
+                             {"conversation_id": ctx.cid})
+    return [item["text"] for item in snapshot["result"]["messages"]["items"]
+            if item["role"] == "assistant"]
+
+
+async def test_stop_while_audio_is_prepared_ends_the_request_before_any_provider_call(
+        tmp_path, monkeypatch):
+    async def steps(ctx):
+        entered, release = asyncio.Event(), asyncio.Event()
+        ctx.listening.hold = (entered, release)
+        stopped = await send(ctx, "voice", "", [await attach(ctx, "Voice note.webm", voice=True)])
+        following = await send(ctx, "later", "And this, after it.", [])
+        await asyncio.wait_for(entered.wait(), 5)
+        assert state(ctx.core, stopped) == "running"
+        stop = await request(ctx.reader, ctx.writer, "control.stop", {
+            "control_command_id": "stop-1", "conversation_id": ctx.cid,
+            "request_id": stopped, "generation": 1})
+        assert stop["result"] == {"disposition": "requested"}
+        # The stop ends the preparation itself: the worker is cancelled, never released.
+        await settled(ctx.core)
+        assert ctx.listening.cancelled == 1
+        assert state(ctx.core, stopped) == "cancelled"
+        assert receipts(ctx.core, stopped) == []
+        # The voice note never reached the provider; the request queued behind it still ran.
+        assert state(ctx.core, following) == "completed"
+        assert ctx.serving.audio == [[]] and ctx.provider.calls == 1
+        assert any("And this, after it." in text for text in ctx.serving.texts)
+        assert (await replies(ctx))[0].startswith("Task stopped by user.")
+        confirmed = ctx.core.store.connection.execute(
+            "SELECT disposition FROM desktop_controls WHERE control_command_id='stop-1'"
+        ).fetchone()[0]
+        assert confirmed == "confirmed"
+        # Nothing of the stopped request still owns the conversation's cancellation.
+        assert ctx.core.engine.deps.channel_state.active_requests.get(ctx.cid) is None
+    await run(tmp_path, monkeypatch, steps)
+
+
+async def test_a_stop_given_once_the_audio_is_prepared_survives_the_runner_binding_it_again(
+        tmp_path, monkeypatch):
+    # The stop lands after the preparation but before the turn starts: the runner's own binding
+    # of the same request keeps it, so the turn ends before any provider call, confirmed.
+    async def steps(ctx):
+        prepare, waiters = ctx.core.requests._prepare_attachments, []
+
+        async def then_stop(message):
+            prepared = await prepare(message)
+            waiters.append(ctx.core.engine.deps.channel_state.request_stop(ctx.cid))
+            return prepared
+
+        monkeypatch.setattr(ctx.core.requests, "_prepare_attachments", then_stop)
+        rid = await send(ctx, "voice", "", [await attach(ctx, "Voice note.webm", voice=True)])
+        await settled(ctx.core)
+        ((owner, waiter),) = waiters
+        assert owner == rid and waiter.done() and waiter.result().confirmed
+        assert state(ctx.core, rid) == "cancelled" and ctx.provider.calls == 0
+        # Prepared but never sent: it settles as not heard.
+        assert ctx.listening.cancelled == 0
+        assert receipts(ctx.core, rid) == [[(0, "unavailable")]]
+    await run(tmp_path, monkeypatch, steps)
+
+
+async def test_a_new_request_never_inherits_an_ended_requests_stop():
+    from src.desktop.services import DesktopChannelState
+
+    registry = DesktopChannelState()
+    first = registry.set_active_request("c1", "r1", asyncio.Event())
+    first.set()
+    assert registry.set_active_request("c1", "r1", asyncio.Event()).is_set()
+    assert not registry.set_active_request("c1", "r2", asyncio.Event()).is_set()
+    registry.clear_active_request("c1", "r2")
+    assert not registry.set_active_request("c1", "r2", asyncio.Event()).is_set()
+
+
+async def test_each_audio_attachment_keeps_its_place_in_the_message(tmp_path, monkeypatch):
+    async def steps(ctx):
+        note = await attach(ctx, "notes.txt", b"plain text", "text/plain")
+        voice = await attach(ctx, "Voice note.webm", voice=True)
+        song = await attach(ctx, "song.webm")
+        rid = await send(ctx, "mixed", "", [note, voice, song])
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "completed"
+        (heard,) = ctx.serving.audio
+        assert [item.voice for item in heard] == [True, False]
+        assert ["item=1;" in item.receipt for item in heard] == [True, False]
+        assert ["item=2;" in item.receipt for item in heard] == [False, True]
+        assert clip_positions(ctx.paths) == [1, 2]
+        assert receipts(ctx.core, rid) == [[(1, "sent"), (2, "sent")]]
+    await run(tmp_path, monkeypatch, steps)
+
+
+async def test_a_picked_webm_holding_only_audio_is_heard_and_a_video_stays_a_video(
+        tmp_path, monkeypatch):
+    probed = []
+
+    def decide(data, stop):
+        probed.append(data)
+        return data == WEBM
+
+    monkeypatch.setattr(audio_intake, "_audio_only", decide)
+
+    async def steps(ctx):
+        picked = await attach(ctx, "take.webm", mime="application/octet-stream")
+        movie = await attach(ctx, "movie.webm", b"\x1aE\xdf\xa3 a video",
+                             "application/octet-stream")
+        rid = await send(ctx, "picked", "", [picked, movie])
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "completed"
+        assert probed == [WEBM, b"\x1aE\xdf\xa3 a video"]
+        # Heard as audio, under the type its streams show; the video is kept to listen to later.
+        assert [call["media_type"] for call in ctx.listening.calls] == ["audio/webm"]
+        (heard,) = ctx.serving.audio
+        assert len(heard) == 1 and "item=0;" in heard[0].receipt
+        assert any("[Video: movie.webm" in text for text in ctx.serving.texts)
+        assert receipts(ctx.core, rid) == [[(0, "sent")]]
+    await run(tmp_path, monkeypatch, steps)
+
+
+@pytest.mark.parametrize("path", ["manual", "automatic", "manual_after_restart"])
+async def test_receipts_wait_out_a_suspension_and_follow_what_the_resume_delivered(
+        tmp_path, monkeypatch, path):
+    async def steps(ctx):
+        ctx.listening.refuse = {"broken.webm"}
+        ctx.serving.outage = True
+        broken = await attach(ctx, "broken.webm")
+        song = await attach(ctx, "song.webm")
+        rid = await send(ctx, "suspended", "Listen to these.", [broken, song])
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "suspended"
+        # Not heard yet, nor known not to be: nothing is shown while the request waits.
+        assert receipts(ctx.core, rid) == []
+        if path == "manual_after_restart":
+            ctx.core.requests._held_receipts.clear()  # as a core started again would hold
+        ctx.serving.outage = False
+        recover_capacity(ctx.core)
+        if path == "automatic":
+            await wait_until(lambda: state(ctx.core, rid) == "completed")
+        else:
+            resumed = await request(ctx.reader, ctx.writer, "control.resume", {
+                "control_command_id": "resume-1", "conversation_id": ctx.cid,
+                "request_id": rid, "generation": 1})
+            assert resumed["result"] == {"disposition": "admitted"}, resumed
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "completed"
+        assert [item.delivered for item in ctx.serving.audio[-1]] == [True]
+        (final,) = published(ctx.core, rid)
+        if path == "manual_after_restart":
+            # Rebuilt from the restored audio: the one that was prepared, now heard.
+            assert [(r["index"], r["status"], r["filename"]) for r in final] == [
+                (1, "sent", "song.webm")]
+        else:
+            # The receipts held at the suspension, with the resumed delivery: the one that
+            # could not be prepared keeps its reason.
+            assert [(r["index"], r["status"]) for r in final] == [(0, "unavailable"), (1, "sent")]
+            assert "damaged" in final[0]["reason"] and "reason" not in final[1]
+            assert final[1]["filename"] == "song.webm"
+        assert ctx.core.requests._held_receipts == {}
+    await run(tmp_path, monkeypatch, steps, auto_resume=path == "automatic")
+
+
+async def test_a_request_that_ends_without_resuming_shows_its_audio_was_not_heard(tmp_path,
+                                                                                  monkeypatch):
+    async def steps(ctx):
+        ctx.serving.outage = True
+        rid = await send(ctx, "suspended", "Listen.", [await attach(ctx, "song.webm")])
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "suspended" and receipts(ctx.core, rid) == []
+        # A later generation that fails without delivering settles them as not heard.
+        ctx.serving.outage = False
+        recover_capacity(ctx.core)
+
+        async def refuse(**_kwargs):
+            raise RuntimeError("Harmless stub failure")
+
+        ctx.provider.chat_with_tools = refuse
+        await request(ctx.reader, ctx.writer, "control.resume", {
+            "control_command_id": "resume-1", "conversation_id": ctx.cid,
+            "request_id": rid, "generation": 1})
+        await settled(ctx.core)
+        assert state(ctx.core, rid) == "failed"
+        assert receipts(ctx.core, rid) == [[(0, "unavailable")]]
+    await run(tmp_path, monkeypatch, steps)
