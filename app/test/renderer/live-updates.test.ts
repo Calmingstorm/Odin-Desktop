@@ -54,9 +54,7 @@ afterEach(() => {
 
 async function header(): Promise<Host> {
   const { state } = await import('../../src/renderer/src/store')
-  const { loadSettings } = await import('../../src/renderer/src/stores/settings')
-  state.app = { link: 'ready', coreInstanceId: 'core-1', noTray: false, unreceipted: 0, cleanupWarning: null }
-  await loadSettings()
+  state.app = { ...state.app, link: 'ready', coreInstanceId: 'core-1' }
   const LiveUpdatesSwitch = (await import('../../src/renderer/src/components/LiveUpdatesSwitch.vue')).default
   const result = mount(LiveUpdatesSwitch)
   mounted.push(result)
@@ -64,7 +62,96 @@ async function header(): Promise<Host> {
   return result.root
 }
 
-describe('the chat header live-updates switch', () => {
+describe('the live-updates switches', () => {
+  it.each(['chat', 'general'])('uses the new revision on the first click after a Tools change in %s', async (destination) => {
+    const { state, applyEvent } = await import('../../src/renderer/src/store')
+    const { loadSettings } = await import('../../src/renderer/src/stores/settings')
+    const { setToolEnabled } = await import('../../src/renderer/src/stores/management')
+    state.app = { ...state.app, link: 'ready', coreInstanceId: 'core-1' }
+    state.view = 'settings'
+    state.settingsSection = 'tools'
+    await loadSettings()
+    // tools.set_enabled returns the inventory, not an updated settings schema.
+    Object.assign(window.odin, { toolsSetEnabled: async () => {
+      meta.revision = 'rev-tools'
+      applyEvent({ type: 'settings.changed', seq: 1, cursor: '1', at: '', entity: { kind: 'settings', id: 'test' },
+        payload: { rev: meta.revision, paths: ['tools.disabled_tools'], restart_required: false } })
+      return { ok: true, result: { tools: [], global_enabled: true, disabled_count: 1 } }
+    } })
+    await setToolEnabled('parse_time', false)
+    state.view = destination === 'chat' ? 'chat' : 'settings'
+    state.settingsSection = 'general'
+    const component = destination === 'chat'
+      ? (await import('../../src/renderer/src/components/LiveUpdatesSwitch.vue')).default
+      : (await import('../../src/renderer/src/views/settings/General.vue')).default
+    const view = mount(component)
+    mounted.push(view)
+    await flush()
+    const input = view.root.findAll((node) => node.props['aria-label'] === 'Live updates')[0]!
+    expect(input.props.disabled).toBe(false)
+    input.fire('change', { target: { checked: true } })
+    await flush()
+    expect(sets).toEqual([{ expected_revision: 'rev-tools', changes: [{ path: 'live_updates', value: true }] }])
+  })
+
+  it.each(['reconnect', 'settings.changed'])('hides the old value until the core answers after %s', async (cause) => {
+    const root = await header()
+    const { state, applyEvent } = await import('../../src/renderer/src/store')
+    expect(root.find('input')!.checked).toBe(false)
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => { release = resolve })
+    window.odin.settingsSchema = async () => {
+      await waiting
+      return { ok: true, result: { ...meta, revision: 'rev-new', fields: [field('live_updates', { desired: true, effective: true })] } }
+    }
+    if (cause === 'reconnect') {
+      state.app.link = 'reconnecting'
+      state.recoveryEpoch++
+      await flush()
+      state.app = { ...state.app, link: 'ready', coreInstanceId: 'core-2' }
+    } else {
+      applyEvent({ type: 'settings.changed', seq: 2, cursor: '2', at: '', entity: { kind: 'settings', id: 'test' },
+        payload: { rev: 'rev-new', paths: ['live_updates'], restart_required: false } })
+    }
+    await flush()
+    expect(root.find('input')?.checked).toBeUndefined()
+    release()
+    await flush()
+    expect(root.find('input')!.checked).toBe(true)
+    expect(sets).toEqual([])
+  })
+
+  it('keeps a current schema and ignores a change event already covered by it', async () => {
+    const { state, applyEvent } = await import('../../src/renderer/src/store')
+    const { loadSettings } = await import('../../src/renderer/src/stores/settings')
+    state.app = { ...state.app, link: 'ready', coreInstanceId: 'core-1' }
+    await loadSettings()
+    const read = vi.spyOn(window.odin, 'settingsSchema')
+    const root = await header()
+    applyEvent({ type: 'settings.changed', seq: 1, cursor: '1', at: '', entity: { kind: 'settings', id: 'test' },
+      payload: { rev: meta.revision, paths: ['live_updates'], restart_required: false } })
+    await flush()
+    expect(root.find('input')!.checked).toBe(false)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('ignores a second change until the first save settles', async () => {
+    const root = await header()
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => { release = resolve })
+    const save = window.odin.settingsSet
+    window.odin.settingsSet = async (params) => { await waiting; return save(params) }
+    const input = root.find('input')!
+    input.fire('change', { target: { checked: true } })
+    await flush()
+    expect(input.props.disabled).toBe(true)
+    input.fire('change', { target: { checked: false } })
+    release()
+    await flush()
+    expect(sets).toHaveLength(1)
+    expect(root.find('input')!.checked).toBe(true)
+  })
+
   it('shows the saved value as a labelled switch', async () => {
     const root = await header()
     const input = root.find('input')!

@@ -4,6 +4,7 @@ import { odin } from '../../bridge'
 import type { Appearance, NotificationChange, DesktopInfo, DisplayPictureTarget } from '../../../../shared/api'
 import ReleaseNotice from '../../components/ReleaseNotice.vue'
 import { state } from '../../store'
+import { useLiveUpdatesField } from '../../live-updates'
 import SettingsSection from '../../components/settings/SettingsSection.vue'
 import SettingsRow from '../../components/settings/SettingsRow.vue'
 import SettingsSwitch from '../../components/settings/SettingsSwitch.vue'
@@ -34,7 +35,7 @@ const zoneOptions = computed(() => [...new Set([systemZone, zoneValue.value, 'UT
 const zoneEditable = computed(() => Boolean(timezone.value && editableHere(timezone.value)))
 const zoneStatus = computed(() => settings.fields.timezone)
 // Odin 4.35.0 carry: the live-updates switch (also in the chat page's top bar).
-const liveUpdates = computed(() => settings.meta?.fields.find((field) => field.path === 'live_updates'))
+const liveUpdates = useLiveUpdatesField()
 const liveUpdatesStatus = computed(() => settings.fields.live_updates)
 /** Remounts the switch after a refused save, so it shows the saved value again. */
 const liveUpdatesGeneration = ref(0)

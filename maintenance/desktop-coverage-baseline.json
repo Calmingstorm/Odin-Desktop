@@ -3043,6 +3043,7 @@
     "app/src/renderer/src/conversation-menu-keys.ts",
     "app/src/renderer/src/dialog.ts",
     "app/src/renderer/src/format.ts",
+    "app/src/renderer/src/live-updates.ts",
     "app/src/renderer/src/main.ts",
     "app/src/renderer/src/markdown.ts",
     "app/src/renderer/src/mcp-form.ts",

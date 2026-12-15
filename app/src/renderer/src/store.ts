@@ -143,6 +143,8 @@ export const state = reactive({
   activeId: null as string | null,
   /** Bumped whenever the link is lost or the core changes. */
   recoveryEpoch: 0,
+  /** Dedicated settings owners can advance the shared revision without returning a schema. */
+  settingsRevision: null as string | null,
   /** Why the latest snapshot of a conversation failed, until a retry starts. */
   loadErrors: {} as Record<string, string | undefined>,
   /** Why the current recovery couldn't load the conversation list (or create the first chat), until a retry. */
@@ -1412,6 +1414,7 @@ function trackBusy(event: CoreEvent): void {
 export function applyEvent(event: CoreEvent): void {
   for (const listener of eventListeners) listener(event)
   const p = event.payload
+  if (event.type === 'settings.changed' && typeof p.rev === 'string') state.settingsRevision = p.rev
   if (event.type === 'conversation.created' || event.type === 'conversation.updated') {
     const conversation = p.conversation as Conversation
     conversationSeq.set(conversation.id, event.seq)

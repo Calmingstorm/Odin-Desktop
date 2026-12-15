@@ -6,7 +6,7 @@ import { flush, mount, type Host, type Mounted } from './component-host'
 let mounted: Mounted | undefined
 const saves = vi.fn()
 const meta = { schema_version: 1, revision: 'revision', status: { counts: {}, desired_revision: 'revision', effective_revision: 'revision' }, fields: [] as any[] }
-const settings = { meta, fields: {} as Record<string, any>, error: '', unavailable: false }
+const settings = { meta, metaEpoch: 0, metaCoreInstanceId: 'core-1', fields: {} as Record<string, any>, error: '', unavailable: false }
 
 function liveUpdates(extra: Record<string, unknown> = {}) {
   return { path: 'live_updates', label: 'Live updates', description: '', type: 'boolean', enum: null, constraints: {},
@@ -22,6 +22,8 @@ beforeEach(async () => {
   const { reactive } = await import('vue')
   vi.doMock('../../src/renderer/src/stores/settings', () => ({ settings: reactive(settings), saveField: saves, resetField: vi.fn() }))
   ;(globalThis as any).window = { odin: { getDesktopInfo: async () => ({ ok: false, error: { message: 'Unavailable' } }) } }
+  const { state } = await import('../../src/renderer/src/store')
+  state.app = { ...state.app, link: 'ready', coreInstanceId: 'core-1' }
 })
 afterEach(() => { mounted?.unmount(); mounted = undefined; vi.doUnmock('../../src/renderer/src/stores/settings') })
 
