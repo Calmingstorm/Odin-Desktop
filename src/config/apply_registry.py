@@ -569,8 +569,8 @@ FIELDS: dict[str, FieldSpec] = {
     ),
     "live_updates": FieldSpec(
         label="Live updates",
-        description="Let a conversation turn post short notes, each one line starting "
-        "\"Update: \", into the conversation beside its tool calls while Odin works: no "
+        description="Let a conversation turn post short notes, one line each, into the "
+        "conversation beside its tool calls while Odin works: no "
         "notification, never unread. One switch for every conversation, also in the chat "
         "page's top bar. Read when each turn starts; turning it off pauses notes at once. "
         "Off (the default): Odin behaves exactly as without it.",

@@ -18,8 +18,9 @@ it. Its life:
    carries tools. The stored and checkpointed prompts never contain it.
 3. **Candidate.** A response with tool calls whose whole text is one line
    starting ``Update: `` is a note candidate, if its request carried the
-   section. It is armed once the batch is durable and released at the first
-   sibling call that is really about to run.
+   section. The label marks a deliberate note; it is not posted (Odin 4.35.2),
+   so the candidate keeps only the text after it. It is armed once the batch is
+   durable and released at the first sibling call that is really about to run.
 4. **Sending.** One worker per segment commits in order, one note message at a
    time, as an ``update`` message of the request through Desktop's durable
    delivery: no notification, never unread. Notes that wait behind a send are
@@ -75,7 +76,8 @@ def public_note(text: object) -> str | None:
 
     The whole stripped text must be one line that starts with ``Update: ``
     (stripping guarantees something follows the label). Nothing is mined out
-    of longer prose.
+    of longer prose. The returned line still has its label; ``note_text``
+    gives what is posted.
     """
     if not isinstance(text, str):
         return None
@@ -83,6 +85,14 @@ def public_note(text: object) -> str | None:
     if not note.startswith(NOTE_LABEL) or len(note.splitlines()) != 1:
         return None
     return note
+
+
+def note_text(note: str) -> str:
+    """What a note posts: its text after the ``Update: `` label (Odin 4.35.2).
+
+    The label only tells a deliberate note from other text in the response;
+    in the conversation the note reads as a plain sentence."""
+    return note[len(NOTE_LABEL) :].strip()
 
 
 def _units(text: str) -> int:
@@ -351,7 +361,7 @@ class LiveUpdateSegment:
         if note is None:
             return
         self.stats["generated"] += 1
-        self._staged = _Candidate(note, steer_mark)
+        self._staged = _Candidate(note_text(note), steer_mark)
 
     def arm(self) -> None:
         """The batch and its intents are durable; its first real dispatch releases."""

@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.desktop.core import CoreService, profile_config
-from src.discord.live_updates import LIVE_UPDATES_SECTION
+from src.discord.live_updates import LIVE_UPDATES_SECTION, note_text
 from src.llm.types import LLMResponse, ToolCall
 from tests.test_desktop_core_lifecycle import connect, profile, request
 
@@ -26,7 +26,8 @@ class Provider:
     model = "test"
     provider_name = "compat"
 
-    def __init__(self):
+    def __init__(self, final: str = "Tomorrow at 9am is noted."):
+        self.final = final
         self.calls = 0
         self.systems: list[str] = []
         self.core = None
@@ -44,7 +45,7 @@ class Provider:
                 tool_calls=[ToolCall("call-1", "parse_time", {"expression": "tomorrow 9am"})],
                 stop_reason="tool_use",
             )
-        return LLMResponse(text="Tomorrow at 9am is noted.")
+        return LLMResponse(text=self.final)
 
     async def chat(self, **_kwargs):
         return "COMPLETE"
@@ -66,9 +67,9 @@ def _configured(on: bool):
     return configured
 
 
-async def _turn(tmp_path, *, on: bool):
+async def _turn(tmp_path, *, on: bool, final: str = "Tomorrow at 9am is noted."):
     paths, socket_path, token_file = profile(tmp_path)
-    provider = Provider()
+    provider = Provider(final)
     core = CoreService(paths, socket_path, token_file, config_provider=_configured(on),
                        runtime_provider=lambda *_args: SimpleNamespace(compatible_client=provider))
     provider.core = core
@@ -109,7 +110,7 @@ async def test_on_commits_the_note_before_the_final_reply(tmp_path):
     roles = [(m["role"], m["text"]) for m in messages]
     assert roles == [
         ("user", "When is tomorrow 9am?"),
-        ("update", NOTE),
+        ("update", note_text(NOTE)),
         ("assistant", "Tomorrow at 9am is noted."),
     ]
     note = messages[1]
@@ -136,3 +137,15 @@ async def test_off_sends_no_section_and_commits_no_note(tmp_path):
         ("assistant", "Tomorrow at 9am is noted."),
     ]
     assert all(LIVE_UPDATES_SECTION not in system for system in provider.systems)
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_starts_with_update_keeps_its_label(tmp_path):
+    """Only a note's posted copy loses the label (Odin 4.35.2); a reply is committed as written."""
+    _provider, messages, *_rest = await _turn(
+        tmp_path, on=True, final="Update: all three checks passed.")
+    assert [(m["role"], m["text"]) for m in messages] == [
+        ("user", "When is tomorrow 9am?"),
+        ("update", note_text(NOTE)),
+        ("assistant", "Update: all three checks passed."),
+    ]

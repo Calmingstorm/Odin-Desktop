@@ -175,7 +175,7 @@ async def test_a_note_is_committed_once_with_its_request_context():
     segment.disarm()
     await _drain(segment)
     assert sender.sends == [
-        {"content": "Update: Stopping the server first.", "context": "request-context"}
+        {"content": "Stopping the server first.", "context": "request-context"}
     ]
     assert segment.stats["confirmed"] == 1 and segment.stats["submitted"] == 1
 
@@ -223,7 +223,8 @@ async def test_waiting_text_is_bounded_while_a_commit_is_blocked():
         notes = [f"Update: {i} " + "a" * 900 for i in range(10)]
         for note in notes:
             _offer(segment, note, steer_mark=1)
-        assert [c.text for c in segment._pending] == notes[-2:]
+        pending = [c.text for c in segment._pending]
+        assert pending == [lu.note_text(n) for n in notes[-2:]]
         assert segment.stats["dropped_steered"] == 1
         assert segment.stats["dropped_oversized"] == 1
         assert segment.stats["dropped_invalid_text"] == 1
@@ -231,7 +232,10 @@ async def test_waiting_text_is_bounded_while_a_commit_is_blocked():
     finally:
         sender.hold.set()
         await _drain(segment)
-    assert [s["content"] for s in sender.sends] == ["Update: first", "\n".join(notes[-2:])]
+    assert [s["content"] for s in sender.sends] == [
+        "first",
+        "\n".join(lu.note_text(n) for n in notes[-2:]),
+    ]
 
 
 async def test_notes_waiting_behind_a_commit_go_out_as_one_message():
@@ -245,8 +249,8 @@ async def test_notes_waiting_behind_a_commit_go_out_as_one_message():
     await _drain(segment)
     await _drain(segment)
     assert [s["content"] for s in sender.sends] == [
-        "Update: first",
-        "Update: second\nUpdate: third",
+        "first",
+        "second\nthird",
     ]
     assert segment.stats["submitted"] == 3 and segment.stats["sends"] == 2
 
@@ -263,7 +267,7 @@ async def test_a_note_older_than_the_newest_steer_is_dropped():
     assert sender.sends == [] and segment.stats["dropped_steered"] == 1
     _offer(segment, "Update: Using the sample as asked.", steer_mark=1)
     await _drain(segment)
-    assert [s["content"] for s in sender.sends] == ["Update: Using the sample as asked."]
+    assert [s["content"] for s in sender.sends] == ["Using the sample as asked."]
 
 
 async def test_steer_between_worker_and_commit_drops_the_whole_stale_send():
@@ -291,8 +295,8 @@ async def test_a_backlogged_note_is_dropped_when_a_steer_arrives():
     await _drain(segment)
     await _drain(segment)
     assert [s["content"] for s in sender.sends] == [
-        "Update: first",
-        "Update: fresh after the steer",
+        "first",
+        "fresh after the steer",
     ]
     assert segment.stats["dropped_steered"] == 1
 
@@ -307,7 +311,7 @@ async def test_off_pauses_notes_and_on_lets_the_segment_continue():
     sender.hold.set()
     await _drain(segment)
     await _drain(segment)
-    assert [s["content"] for s in sender.sends] == ["Update: first"]
+    assert [s["content"] for s in sender.sends] == ["first"]
     assert segment.stats["dropped_paused"] == 1
     _offer(segment, "Update: while off")
     await _drain(segment)
@@ -315,7 +319,7 @@ async def test_off_pauses_notes_and_on_lets_the_segment_continue():
     setting.on = True
     _offer(segment, "Update: back on")
     await _drain(segment)
-    assert sender.sends[-1]["content"] == "Update: back on"
+    assert sender.sends[-1]["content"] == "back on"
 
 
 async def test_off_between_admission_and_the_commit_drops_it():
@@ -385,7 +389,7 @@ async def test_terminal_persistence_cannot_flush_a_waiting_note(ending):
             await runner._llm_error_done(st, RuntimeError("error"))
         else:
             await runner._finalize_or_retry(st, SimpleNamespace(text="Done.", stop_reason=ending))
-    assert [s["content"] for s in sender.sends] == ["Update: started"]
+    assert [s["content"] for s in sender.sends] == ["started"]
 
 
 async def test_ordinary_finish_waits_only_for_the_started_commit():
@@ -399,7 +403,7 @@ async def test_ordinary_finish_waits_only_for_the_started_commit():
     assert not finishing.done()
     sender.hold.set()
     await finishing
-    assert [s["content"] for s in sender.sends] == ["Update: started"]
+    assert [s["content"] for s in sender.sends] == ["started"]
     assert segment.stats["dropped_closed_end"] == 1
 
 
@@ -428,7 +432,7 @@ async def test_interrupted_finish_does_not_wait_and_never_cancels_the_commit(cap
         sender.hold.set()
         await asyncio.wait({segment._send})
         await asyncio.sleep(0)
-    assert [s["content"] for s in sender.sends] == ["Update: started"]
+    assert [s["content"] for s in sender.sends] == ["started"]
     messages = [r.getMessage() for r in caplog.records]
     assert any("settled late: confirmed=1" in m for m in messages)
     assert all("Update:" not in m for m in messages)
@@ -479,7 +483,7 @@ async def test_engine_close_drops_admission_and_waits_briefly_for_a_started_comm
     assert not segment._send.done()
     sender.hold.set()
     await hub.drain_sends(timeout=1.0)
-    assert [s["content"] for s in sender.sends] == ["Update: started before close"]
+    assert [s["content"] for s in sender.sends] == ["started before close"]
 
 
 async def test_a_later_segment_waits_for_an_earlier_segments_commit():
@@ -499,6 +503,6 @@ async def test_a_later_segment_waits_for_an_earlier_segments_commit():
     _offer(second, "Update: after it settled")
     await _drain(second)
     assert [s["content"] for s in sender.sends] == [
-        "Update: from the first segment",
-        "Update: after it settled",
+        "from the first segment",
+        "after it settled",
     ]

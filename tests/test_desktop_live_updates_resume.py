@@ -11,7 +11,7 @@ import os
 import pytest
 
 from src.discord import turn_resume
-from src.discord.live_updates import LIVE_UPDATES_SECTION
+from src.discord.live_updates import LIVE_UPDATES_SECTION, note_text
 from src.llm.errors import LLMCapacityError
 from src.llm.recovery import RecoveryPolicy
 from src.llm.types import LLMResponse, ToolCall
@@ -94,7 +94,7 @@ async def test_a_resumed_turn_posts_its_note_when_the_switch_is_on(tmp_path, mon
     assert roles[0] == "user" and roles[1] == "assistant"
     assert "temporarily unavailable" in messages[1]["text"]
     assert [(m["role"], m["text"]) for m in messages[2:]] == [
-        ("update", NOTE),
+        ("update", note_text(NOTE)),
         ("assistant", "Recovered and answered."),
     ]
     assert messages[2]["request_id"] == rid

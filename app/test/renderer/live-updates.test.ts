@@ -102,7 +102,7 @@ describe('a live-update note', () => {
   it('is one compact line with its text and time, no bubble or actions', async () => {
     const Message = (await import('../../src/renderer/src/components/Message.vue')).default
     const result = mount(Message, {
-      message: { id: 'm1', role: 'update', text: 'Update: Checked the logs; restarting next.',
+      message: { id: 'm1', role: 'update', text: 'Checked the logs; restarting next.',
         created_at: '2026-12-14T19:00:00Z', request_id: 'r1' },
       conversationId: 'c1', actions: true
     })
@@ -114,7 +114,7 @@ describe('a live-update note', () => {
     // The body is v-html (rendered markdown), so its text is the element's innerHTML here.
     const body = result.root.findAll((host) => String(host.props.class ?? '').includes('update-body'))
     expect(body).toHaveLength(1)
-    expect(String(body[0]!.props.innerHTML)).toContain('Update: Checked the logs; restarting next.')
+    expect(String(body[0]!.props.innerHTML)).toContain('Checked the logs; restarting next.')
     expect(result.root.findAll((host) => host.tag === 'button')).toEqual([])
     expect(result.root.findAll((host) => String(host.props.class ?? '').includes('avatar'))).toEqual([])
   })
