@@ -424,7 +424,8 @@ async def test_close_before_the_commit_accounts_for_the_unsent_handoff(caplog):
 async def test_interrupted_finish_does_not_wait_and_never_cancels_the_commit(caplog):
     _hub, segment, sender, _s, _inbox = _segment()
     sender.hold = asyncio.Event()
-    _offer(segment, "Update: started")
+    body = "Checking the late-settlement sample."
+    _offer(segment, f"Update: {body}")
     await sender.entered.wait()
     with caplog.at_level(logging.INFO, logger="odin.discord"):
         await segment.finish(wait_for_started_send=False, reason="interrupted")
@@ -432,10 +433,12 @@ async def test_interrupted_finish_does_not_wait_and_never_cancels_the_commit(cap
         sender.hold.set()
         await asyncio.wait({segment._send})
         await asyncio.sleep(0)
-    assert [s["content"] for s in sender.sends] == ["started"]
+    assert [s["content"] for s in sender.sends] == [body]
     messages = [r.getMessage() for r in caplog.records]
     assert any("settled late: confirmed=1" in m for m in messages)
-    assert all("Update:" not in m for m in messages)
+    # Odin 4.35.2 (#843 review): logs carry counts only, neither the label nor the posted note body.
+    assert "Update:" not in caplog.text
+    assert body not in caplog.text
 
 
 @pytest.mark.parametrize(
