@@ -33,7 +33,9 @@ async function general(): Promise<Host> {
   return mounted.root
 }
 
-const switchIn = (root: Host) => root.findAll((node) => node.props.id === 'settings-curated-live-updates')[0]!
+// The canonical curated id, which the real-core smoke maps back to the schema path.
+const CONTROL = 'settings-curated-live_updates'
+const switchIn = (root: Host) => root.findAll((node) => node.props.id === CONTROL)[0]!
 
 it('shows the saved value in a Conversations row and saves a change through saveField', async () => {
   saves.mockResolvedValue(true)
@@ -80,5 +82,5 @@ it('is read-only when another control owns the setting and never saves from here
 it('has no row until the setting exists', async () => {
   meta.fields = []
   const root = await general()
-  expect(root.findAll((node) => node.props.id === 'settings-curated-live-updates')).toEqual([])
+  expect(root.findAll((node) => node.props.id === CONTROL)).toEqual([])
 })
