@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.12.1]
+
+**Live updates post notes more often.** Linux, Windows and macOS (Odin 4.35.3).
+
+- With live updates on, Odin now adds a note when he starts each stage of the work (for example gathering
+  information, making changes, checking results) and before a step that may take more than about 30 seconds, as well
+  as for a verified finding or a change of plan. Several notes per task are normal; he still does not add one to every
+  tool call, and he still respects a request for silence. Before, he noted only long steps, findings and changes of
+  plan and skipped routine steps, so a long task could show a single note.
+- Nothing changes while live updates are off.
+
 ## [1.12.0]
 
 **Live updates: short progress notes in the conversation while Odin works.** Linux, Windows and macOS (Odin 4.35.0
