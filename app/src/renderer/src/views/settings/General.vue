@@ -5,6 +5,7 @@ import type { Appearance, NotificationChange, DesktopInfo, DisplayPictureTarget 
 import ReleaseNotice from '../../components/ReleaseNotice.vue'
 import { state } from '../../store'
 import { useLiveUpdatesField } from '../../live-updates'
+import { settingsControlId } from '../../settings-accessibility'
 import SettingsSection from '../../components/settings/SettingsSection.vue'
 import SettingsRow from '../../components/settings/SettingsRow.vue'
 import SettingsSwitch from '../../components/settings/SettingsSwitch.vue'
@@ -39,6 +40,8 @@ const liveUpdates = useLiveUpdatesField()
 const liveUpdatesStatus = computed(() => settings.fields.live_updates)
 /** Remounts the switch after a refused save, so it shows the saved value again. */
 const liveUpdatesGeneration = ref(0)
+/** The canonical curated control id (the real-core smoke maps it back to the schema path `live_updates`). */
+const liveUpdatesControl = settingsControlId('curated', 'live_updates')
 async function toggleLiveUpdates(value: boolean): Promise<void> {
   if (!liveUpdates.value || !editableHere(liveUpdates.value)) { liveUpdatesGeneration.value += 1; return }
   if (!(await saveField(liveUpdates.value, value))) liveUpdatesGeneration.value += 1
@@ -194,8 +197,8 @@ async function quiet(key: 'start' | 'end'): Promise<void> {
     <p v-else role="status">{{ settings.unavailable ? 'Time zone is unavailable.' : settings.error ? 'Time zone could not be read.' : 'Loading time zone.' }}</p>
   </SettingsSection>
   <SettingsSection title="Conversations">
-    <SettingsRow v-if="liveUpdates" :label="GENERAL_LIVE_UPDATES.label" description="Post short progress notes in the conversation while Odin works: no notification, never unread. The same switch is in the chat page's top bar." control-id="settings-curated-live-updates">
-      <SettingsSwitch id="settings-curated-live-updates" :key="liveUpdatesGeneration" :label="GENERAL_LIVE_UPDATES.label" :checked="liveUpdates.desired === true" :disabled="liveUpdatesStatus?.status === 'saving' || !editableHere(liveUpdates)" :invalid="liveUpdatesStatus?.status === 'error'" @change="toggleLiveUpdates" />
+    <SettingsRow v-if="liveUpdates" :label="GENERAL_LIVE_UPDATES.label" description="Post short progress notes in the conversation while Odin works: no notification, never unread. The same switch is in the chat page's top bar." :control-id="liveUpdatesControl">
+      <SettingsSwitch :id="liveUpdatesControl" :key="liveUpdatesGeneration" :label="GENERAL_LIVE_UPDATES.label" :checked="liveUpdates.desired === true" :disabled="liveUpdatesStatus?.status === 'saving' || !editableHere(liveUpdates)" :invalid="liveUpdatesStatus?.status === 'error'" @change="toggleLiveUpdates" />
       <template #note><p v-if="liveUpdatesStatus?.status === 'error'" role="status">{{ liveUpdatesStatus.message }}</p></template>
     </SettingsRow>
   </SettingsSection>
