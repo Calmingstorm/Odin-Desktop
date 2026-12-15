@@ -3011,6 +3011,7 @@
     "app/src/renderer/src/components/Icon.vue",
     "app/src/renderer/src/components/IconRail.vue",
     "app/src/renderer/src/components/KnowledgeDetails.vue",
+    "app/src/renderer/src/components/LiveUpdatesSwitch.vue",
     "app/src/renderer/src/components/Message.vue",
     "app/src/renderer/src/components/MessageList.vue",
     "app/src/renderer/src/components/ObservabilityDetails.vue",
