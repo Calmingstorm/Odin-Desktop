@@ -6,6 +6,7 @@ import { basis, count, percent, share } from '../format'
 import { state } from '../store'
 import { status } from '../stores/status'
 import HeaderModelSwitcher from './HeaderModelSwitcher.vue'
+import LiveUpdatesSwitch from './LiveUpdatesSwitch.vue'
 
 // Only facts from the connected core: nothing stale is shown while the link is down.
 const current = computed(() => state.app.link === 'ready' && status.epoch === state.recoveryEpoch)
@@ -37,6 +38,7 @@ function report(name: 'status' | 'usage'): void {
 
 <template>
   <div v-if="core?.model || usage" class="chat-status">
+    <LiveUpdatesSwitch v-if="core" />
     <HeaderModelSwitcher v-if="core?.model" :model="core.model" />
     <button v-if="usage" class="status-item chat-context" :title="usageTitle" @click="report('usage')">
       <template v-if="hasContext">Context {{ percent(context!) }} · </template><template v-if="quota">Quota {{ percent(quota.used_percent) }} · </template>{{ count(usage.tokens) }} tokens in {{ usage.period }}

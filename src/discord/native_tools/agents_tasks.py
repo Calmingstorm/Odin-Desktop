@@ -62,6 +62,25 @@ if TYPE_CHECKING:
 
 log = get_logger("discord")
 
+# How much of a goal a spawn or loop receipt shows.
+RECEIPT_GOAL_PREVIEW_CHARS = 100
+
+
+def _receipt_goal_preview(goal: str, limit: int = RECEIPT_GOAL_PREVIEW_CHARS) -> str:
+    """The goal as a receipt shows it: whole when it fits, otherwise cut and marked.
+
+    Prefer the last space, newline or tab in the second half of the preview.
+    Otherwise keep exactly `limit` characters before the ellipsis. The agent or
+    loop itself always gets the whole goal.
+    """
+    if len(goal) <= limit:
+        return goal
+    cut = goal[:limit]
+    boundary = max(cut.rfind(" "), cut.rfind("\n"), cut.rfind("\t"))
+    if boundary >= limit // 2:
+        cut = cut[:boundary].rstrip()
+    return cut + "\u2026"
+
 
 def _agent_llm_policy(
     config: object,
@@ -1128,7 +1147,7 @@ class AgentTaskTools:
             name="lifecycle:loop.started",
         )
         return (
-            f"Loop started (ID: `{result}`): **{goal[:100]}** "
+            f"Loop started (ID: `{result}`): **{_receipt_goal_preview(goal)}** "
             f"(every {max(10, interval)}s, mode={mode}, max {max_iterations} iterations)"
         )
 
@@ -1719,7 +1738,10 @@ class AgentTaskTools:
         agent._task.add_done_callback(_settled)
         _self_id["id"] = agent_id
         depth_note = f" (depth {parent_depth})" if parent_id_arg else ""
-        return f"Agent '{label}' spawned (ID: `{agent_id}`){depth_note}. Working on: {goal[:100]}"
+        return (
+            f"Agent '{label}' spawned (ID: `{agent_id}`){depth_note}. "
+            f"Working on: {_receipt_goal_preview(goal)}"
+        )
 
     async def _collect_agent_result(
         self,

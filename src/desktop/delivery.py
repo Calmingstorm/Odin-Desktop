@@ -231,6 +231,12 @@ class DurableDelivery:
         return await self._send(self._context(channel), text, "notice", files,
                                 notify=notify, final_notice=final, tool_output=tool_output)
 
+    async def send_update(self, destination, text: str) -> dict | None:
+        """A live-update note (Odin 4.35.0 carry): an ``update`` message of the
+        admitted request, scrubbed, with no notification and no files."""
+        return await self._send(self._context(destination), text, "update", None,
+                                notify=None, consume_staged=False)
+
     async def send_chunked(self, message, text: str, *, guarded=None) -> dict | None:
         # No Discord length constraint: keep the exact guarded transcript reply.
         return await self.send_reply(message, text, guarded=guarded)

@@ -244,6 +244,12 @@ class EngineServices:
         failures = []
         failure_evidence = []
         self._cleanup_outcome = {"state": "unknown", "failures": failure_evidence}
+        # Odin 4.35.0 carry: no live-update note is admitted or sent once the engine
+        # closes; a note commit already inside the delivery gets a bounded moment.
+        live_updates = getattr(getattr(d, "channel_state", None), "live_updates", None)
+        if live_updates is not None:
+            live_updates.close_permanently()
+            await live_updates.drain_sends(timeout=2.0)
 
         def failed(stage, error):
             failures.append(error)
@@ -415,8 +421,12 @@ class EngineServices:
             text = history[-1]["content"]
             history[-1] = {"role": "user", "content": list(image_blocks) + [
                 {"type": "text", "text": text if isinstance(text, str) else str(text)}]}
+        # Odin 4.35.0 carry: the capability is passed only while live updates are on,
+        # so a turn with them off makes exactly the call it made before.
+        live = getattr(self.runner, "live_updates_enabled_for", None)
+        extra = {"live_updates": True} if callable(live) and live(None, cid) else {}
         response, sent, error, tools, handoff = await self.runner.run(
-            message, history, system_prompt_override=prompt, trace=trace)
+            message, history, system_prompt_override=prompt, trace=trace, **extra)
         if handoff and not error and d.llm_gateway.active_client:
             response, sent, error = await self._handoff(message, content, response)
         return scrub_response_secrets(response), sent, error, tools, handoff
@@ -1091,6 +1101,14 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         kill_agents_for_turn=agents.kill_for_turn, get_computer=lambda: owners.get("computer"),
         assert_request=engine._assert_request, request_admission=engine._admit_turn))
     engine.runner = runner
+    # Odin 4.35.0 carry: live-update notes are committed as ``update`` messages of
+    # their request through the durable delivery (no notification, never unread).
+    live_updates = getattr(state, "live_updates", None)
+    if live_updates is not None:
+        async def send_live_update(segment, payload):
+            await delivery.send_update(segment.context, payload)
+
+        live_updates.bind_sender(send_live_update)
     owners.setdefault("agents", AgentTaskTools(AgentTaskDeps(get_config=get_config,
         llm_gateway=gateway, channel_state=state, tool_executor=executor, skill_manager=skills,
         get_knowledge_store=lambda: knowledge, embedder=embedder, audit=audit, agent_manager=agents,

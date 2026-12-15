@@ -1,0 +1,170 @@
+{
+ "event_kinds": [
+  "conversation.created",
+  "conversation.updated",
+  "message.committed",
+  "notification.intent",
+  "request.completed",
+  "request.queued",
+  "request.started",
+  "tool.settled",
+  "tool.started"
+ ],
+ "notifications": 1,
+ "requests": [
+  {
+   "keys": [
+    "messages",
+    "model",
+    "reasoning_effort",
+    "system",
+    "tools"
+   ],
+   "messages": {
+    "chars": 155,
+    "sha256": "e4de59e96a4185b3520d718c91831a4dbc702f2e99c00848fdfddb9febed24f6"
+   },
+   "system": {
+    "chars": 4965,
+    "sha256": "5de114df77bff484663792cac01dbe3735217321ed563b193d728e415c7f3a08"
+   },
+   "tools": [
+    "analyze_image",
+    "analyze_pdf",
+    "apply_patch",
+    "bulk_ingest_knowledge",
+    "cancel_task",
+    "create_skill",
+    "delegate_task",
+    "delete_knowledge",
+    "delete_schedule",
+    "delete_skill",
+    "disable_skill",
+    "edit_skill",
+    "enable_skill",
+    "export_skill",
+    "fetch_url",
+    "generate_file",
+    "get_agent_results",
+    "get_tool_output",
+    "http_probe",
+    "ingest_document",
+    "install_skill",
+    "invoke_skill",
+    "kill_agent",
+    "list_agents",
+    "list_knowledge",
+    "list_loops",
+    "list_schedules",
+    "list_skills",
+    "list_tasks",
+    "manage_list",
+    "manage_process",
+    "memory_manage",
+    "parse_time",
+    "post_file",
+    "read_conversation",
+    "read_file",
+    "run_command",
+    "run_command_multi",
+    "run_script",
+    "schedule_task",
+    "search_audit",
+    "search_history",
+    "search_knowledge",
+    "send_to_agent",
+    "skill_status",
+    "spawn_agent",
+    "start_loop",
+    "stop_loop",
+    "update_schedule",
+    "validate_action",
+    "wait_for_agents",
+    "web_search"
+   ]
+  },
+  {
+   "keys": [
+    "messages",
+    "model",
+    "reasoning_effort",
+    "system",
+    "tools"
+   ],
+   "messages": {
+    "chars": 594,
+    "sha256": "d4236969f53f407ddb4b96b56b4032d4fb431f088498f53a5db88a688f1d086c"
+   },
+   "system": {
+    "chars": 4965,
+    "sha256": "5de114df77bff484663792cac01dbe3735217321ed563b193d728e415c7f3a08"
+   },
+   "tools": [
+    "analyze_image",
+    "analyze_pdf",
+    "apply_patch",
+    "bulk_ingest_knowledge",
+    "cancel_task",
+    "create_skill",
+    "delegate_task",
+    "delete_knowledge",
+    "delete_schedule",
+    "delete_skill",
+    "disable_skill",
+    "edit_skill",
+    "enable_skill",
+    "export_skill",
+    "fetch_url",
+    "generate_file",
+    "get_agent_results",
+    "get_tool_output",
+    "http_probe",
+    "ingest_document",
+    "install_skill",
+    "invoke_skill",
+    "kill_agent",
+    "list_agents",
+    "list_knowledge",
+    "list_loops",
+    "list_schedules",
+    "list_skills",
+    "list_tasks",
+    "manage_list",
+    "manage_process",
+    "memory_manage",
+    "parse_time",
+    "post_file",
+    "read_conversation",
+    "read_file",
+    "run_command",
+    "run_command_multi",
+    "run_script",
+    "schedule_task",
+    "search_audit",
+    "search_history",
+    "search_knowledge",
+    "send_to_agent",
+    "skill_status",
+    "spawn_agent",
+    "start_loop",
+    "stop_loop",
+    "update_schedule",
+    "validate_action",
+    "wait_for_agents",
+    "web_search"
+   ]
+  }
+ ],
+ "transcript": [
+  {
+   "request_id": "<id2>",
+   "role": "user",
+   "text": "What day is 2027-01-15 09:00?"
+  },
+  {
+   "request_id": "<id2>",
+   "role": "assistant",
+   "text": "It is Friday, January 15, 2027 at 9:00 AM."
+  }
+ ]
+}

@@ -50,7 +50,7 @@ class TranscriptStore:
             return (row[0], row[1]) if row else (0, None)
 
     def commit(self, conversation_id: str, role: str, text: str, **metadata) -> dict:
-        if role not in ("user", "assistant", "notice") or type(text) is not str:
+        if role not in ("user", "assistant", "notice", "update") or type(text) is not str:
             raise ConversationError("bad_request", "Invalid committed message")
         allowed = {"id", "created_at", "request_id", "client_submission_id",
                    "attachments", "artifacts", "context_reset", "author"}

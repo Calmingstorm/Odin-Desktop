@@ -76,6 +76,14 @@
       "removed surface"
     ],
     [
+      "settings.live_updates",
+      {
+        "absent": true
+      },
+      false,
+      "D21"
+    ],
+    [
       "settings.logging.directory",
       "./data/logs",
       "$PROFILE_HOME/.local/share/odin-desktop/default/logs",
@@ -315,11 +323,11 @@
     ]
   ],
   "hashes": {
-    "docs/design/00-brief.md": "479f2cfffc130558f8740afa01d676f9d4c6bb5b1c6ede7eb91d6f6a4cda85f6",
+    "docs/design/00-brief.md": "963eb990c7c18d9a92f14dd9788ddd39edbdbe40e2a4e6e11fc441523223bb1c",
     "docs/design/prompt-changes.md": "3e685af175e5195c489ae4af3f4d08fe2fcfbd20050002428047573d972f4b12",
-    "scripts/maintenance/fresh_profile_parity.py": "d138190781599220b6b123b03f2f75d94c5edf4d1fe51513a01f7cd1e0456118",
+    "scripts/maintenance/fresh_profile_parity.py": "6437896eb785fa49dc002fb89749e357a601c1e6f567f1e6ef2c1d28035152e3",
     "src/config/__init__.py": "7624b8d6c9f55d85ee27ca3e714b5d180dd81f990d74fa4f96773f7ead37eacb",
-    "src/config/apply_registry.py": "576e2966518dffa10e821524adc18345de1cf04b5165d217a856be3877885e45",
+    "src/config/apply_registry.py": "a91be1e51105a3cb02b9f1923f4e54b6e82a77a5f484b49cff06cb97d433cce2",
     "src/config/environment.py": "93f7601bcfcc28d7d1ba76c19b274dd163dbdeb87a1214160f8bc91a4b2b3944",
     "src/config/image_defaults.py": "a78c396288a4dcbf5d578bad545645e9e3187b91409896cd7e4e59216ffa1678",
     "src/config/initialization.py": "2ee1a9de821bb42b21126229bf25da987521ec1604b813e28a74286124695ebe",
@@ -327,7 +335,7 @@
     "src/config/model_defaults.py": "30788ad8eb91f1f12469b498ff879d46c1206f9ea0336705c0b030cc14b2f14f",
     "src/config/model_retirement.py": "55b0190aa077a60ba229bb2600296581c8041bad58dc150196b144ede9ae0023",
     "src/config/persistence.py": "83e39e757c5948f53504159a386498ea68fca9e22466d1428a139092abc84dc1",
-    "src/config/schema.py": "38470a37a4522e557443052a679c27cd5310dbd4f1536f347dda51e4728704e8",
+    "src/config/schema.py": "722d66b0a10a2e8b15f1acd511f7af93322bef77cd3802b12d75e68268f1ed7d",
     "src/config/sensitivity.py": "ba8e94229e2a11c00628ad448cba426b69e4bb31aaab9f7042d9f861a2377220",
     "src/config/startup_context.py": "d362cf0f614e4b5c4a9f9c8cebd6c8e0d0bd4f6436982ed1e27d0d62a897ada3",
     "src/config/webhook_text.py": "0605daaee92539c0b2a2797d979a355a7a8e652f0102ab6264c78f613e0cd6c0",
@@ -416,11 +424,11 @@
     "src/tools/hosts/trust.py": "3fec73e26d24be800596c0e6e8bb6a7c474441e138e4de36b93b466a8470b913",
     "src/tools/http_probe_ops.py": "a07dde8f1ca37f7b85017a4cb7bbbfcfa830a6d901d3b87cf941856f369a98ae",
     "src/tools/risk_classifier.py": "59edbb555cfdde8043c7f20e325fa98040e9b85d1526fe0da20c45c0e7eb2170",
-    "tests/test_desktop_fresh_profile_parity.py": "f7697f1fe6641040b9481fae558aac1f6707844ad44412a7adf247a14ae7e412"
+    "tests/test_desktop_fresh_profile_parity.py": "34ff5efb69654c3f79bf501e8210ef80059074f8718820f9742041a9dd7b5d31"
   },
   "observations": {
     "baseline_sha256": "73649ce984d9d1564d54a38010af2d98124911779d708acfca0adced90df73e8",
-    "desktop_sha256": "c873d966628a8755dff6dd14c873526b1127dc3b9866b2fdf4587bade178323b"
+    "desktop_sha256": "5b1013a65c494c9606bb0633ae0cb363a4d5c430e2e2b4f6828667f0e9b8212f"
   },
   "schema_version": 1
 }

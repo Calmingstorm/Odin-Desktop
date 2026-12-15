@@ -1,5 +1,6 @@
 path	disposition	editor	credential_route	reason
 timezone	primary	general.timezone	none	Choose local time for schedules and displayed dates.
+live_updates	primary	general.live_updates	none	Post short progress notes in the conversation while Odin works (Odin 4.35.0 carry).
 openai_codex.enabled	primary	models.codex	none	Enable Codex without losing account setup.
 openai_codex.model	internal-or-legacy	none	none	No independent user change: main-model selection owns this transport default.
 openai_codex.reasoning_effort	primary	models.main-effort	none	Trade response speed for deeper reasoning.

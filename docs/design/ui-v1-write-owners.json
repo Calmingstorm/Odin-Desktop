@@ -2,6 +2,7 @@
   "description": "Reviewed single workflow ownership; runtime _handler remains authoritative. Inventory-only, not a replacement route registry.",
   "editors": {
     "general.timezone": "settings.set",
+    "general.live_updates": "settings.set",
     "models.codex": "providers.codex.set",
     "models.main-effort": "providers.codex.set",
     "models.agent-effort": "providers.codex.set",

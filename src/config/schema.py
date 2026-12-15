@@ -1688,6 +1688,9 @@ class Config(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     timezone: str = "UTC"
+    # Odin 4.35.0 carry: opt-in conversation live updates (Odin's ``discord.live_updates``;
+    # Desktop has one switch for every conversation). Off: nothing about them runs.
+    live_updates: bool = False
     openai_codex: OpenAICodexConfig = Field(default_factory=OpenAICodexConfig)
     ollama: OllamaConfig = Field(default_factory=OllamaConfig)
     openai_compatible: OpenAICompatibleConfig = Field(default_factory=OpenAICompatibleConfig)

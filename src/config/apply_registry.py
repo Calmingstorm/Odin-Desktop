@@ -149,6 +149,9 @@ SECTIONS: dict[str, SectionSpec] = {
         "including off/on cycles.",
     ),
     "timezone": SectionSpec("restart", "Locale and scheduling defaults used across Odin."),
+    "live_updates": SectionSpec(
+        "live_read", "Opt-in progress notes a conversation turn posts while Odin works."
+    ),
     "llm_provider": SectionSpec(
         "live_read",
         "Canonical per-generation serving-model selection and failover ownership.",
@@ -563,6 +566,14 @@ FIELDS: dict[str, FieldSpec] = {
             "document manifest selects its exact artifact under /usr/local/lib/odin; "
             "a manifest in that library directory selects its sibling artifact."
         ),
+    ),
+    "live_updates": FieldSpec(
+        label="Live updates",
+        description="Let a conversation turn post short notes, each one line starting "
+        "\"Update: \", into the conversation beside its tool calls while Odin works: no "
+        "notification, never unread. One switch for every conversation, also in the chat "
+        "page's top bar. Read when each turn starts; turning it off pauses notes at once. "
+        "Off (the default): Odin behaves exactly as without it.",
     ),
     "timezone": FieldSpec(
         label="Timezone",

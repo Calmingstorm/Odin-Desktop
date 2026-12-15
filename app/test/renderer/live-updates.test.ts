@@ -1,0 +1,121 @@
+// Odin 4.35.0 carry: a live-update note's compact line, and the chat header's live-updates switch (the same
+// `live_updates` setting as Settings -> General), on the real components and stores with a fake bridge.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ConfigField, ConfigMeta, Result } from '../../src/shared/api'
+import { flush, mount, type Host } from './component-host'
+
+// As in message-presentation.test.ts: markdown sanitizing needs a DOM, which this renderer does not have.
+vi.mock('../../src/renderer/src/markdown', () => ({ renderMarkdown: (text: string) => `<p>${text}</p>` }))
+
+function field(path: string, extra: Partial<ConfigField> = {}): ConfigField {
+  return {
+    path, label: path, description: '', type: 'boolean', enum: null, constraints: {}, default: false, nullable: false,
+    sensitivity: 'public', apply_mode: 'live_read', apply_handler: null, restart_reason: null, activation_policy: null,
+    consumers: [], save_effect: '', runtime_effect: null, desired: false, effective: false, configured: false,
+    pending_restart: false, apply_state: 'applied', ...extra
+  }
+}
+
+let meta: ConfigMeta
+let sets: Array<Record<string, unknown>>
+let setAnswer: (params: Record<string, unknown>) => Result<{ revision: string; fields: ConfigField[] }>
+const mounted: Array<{ unmount: () => void }> = []
+
+beforeEach(async () => {
+  vi.resetModules()
+  sets = []
+  meta = {
+    schema_version: 1, revision: 'rev-1', fields: [field('live_updates')],
+    status: { counts: {}, desired_revision: 'rev-1', effective_revision: null },
+    image_models: {
+      image_model: { effective: 'gpt-image-2.5-flare', default: 'gpt-image-2.5-flare', status: 'follow' },
+      outer_model: { effective: 'gpt-6-astra', default: 'gpt-6-astra', status: 'follow' }
+    },
+    image_models_revision: 'img-1'
+  } as ConfigMeta
+  setAnswer = (params) => ({
+    ok: true,
+    result: { revision: 'rev-2', fields: [field('live_updates', {
+      desired: (params.changes as Array<{ value: unknown }>)[0]!.value,
+      effective: (params.changes as Array<{ value: unknown }>)[0]!.value })] }
+  })
+  vi.stubGlobal('window', {
+    odin: {
+      settingsSchema: async () => ({ ok: true, result: structuredClone(meta) }),
+      settingsSet: async (params: Record<string, unknown>) => { sets.push(params); return setAnswer(params) }
+    }
+  })
+})
+
+afterEach(() => {
+  for (const item of mounted.splice(0)) item.unmount()
+  vi.unstubAllGlobals()
+})
+
+async function header(): Promise<Host> {
+  const { state } = await import('../../src/renderer/src/store')
+  const { loadSettings } = await import('../../src/renderer/src/stores/settings')
+  state.app = { link: 'ready', coreInstanceId: 'core-1', noTray: false, unreceipted: 0, cleanupWarning: null }
+  await loadSettings()
+  const LiveUpdatesSwitch = (await import('../../src/renderer/src/components/LiveUpdatesSwitch.vue')).default
+  const result = mount(LiveUpdatesSwitch)
+  mounted.push(result)
+  await flush()
+  return result.root
+}
+
+describe('the chat header live-updates switch', () => {
+  it('shows the saved value as a labelled switch', async () => {
+    const root = await header()
+    const input = root.find('input')!
+    expect(input.props).toMatchObject({ type: 'checkbox', role: 'switch', 'aria-label': 'Live updates', checked: false })
+    expect(root.textContent()).toContain('Live updates')
+  })
+
+  it('saves a change through settings.set with the current revision', async () => {
+    const root = await header()
+    root.find('input')!.fire('change', { target: { checked: true } })
+    await flush()
+    await flush()
+    expect(sets).toEqual([{ expected_revision: 'rev-1', changes: [{ path: 'live_updates', value: true }] }])
+    expect(root.find('input')!.props.checked).toBe(true)
+  })
+
+  it('goes back to the saved value and says so when a save is refused', async () => {
+    setAnswer = () => ({ ok: false, error: { code: 'write_failed', message: 'Disk is read-only', disposition: 'not_dispatched' } })
+    const root = await header()
+    root.find('input')!.fire('change', { target: { checked: true } })
+    await flush()
+    await flush()
+    expect(root.find('input')!.props.checked).toBe(false)
+    expect(root.textContent()).toContain('Live updates not changed: Disk is read-only')
+  })
+
+  it('renders nothing until the setting exists', async () => {
+    meta = { ...meta, fields: [] }
+    const root = await header()
+    expect(root.find('input')).toBeUndefined()
+  })
+})
+
+describe('a live-update note', () => {
+  it('is one compact line with its text and time, no bubble or actions', async () => {
+    const Message = (await import('../../src/renderer/src/components/Message.vue')).default
+    const result = mount(Message, {
+      message: { id: 'm1', role: 'update', text: 'Update: Checked the logs; restarting next.',
+        created_at: '2026-12-14T19:00:00Z', request_id: 'r1' },
+      conversationId: 'c1', actions: true
+    })
+    mounted.push(result)
+    await flush()
+    const article = result.root.find('article')!
+    expect(String(article.props.class)).toContain('msg-update')
+    expect(article.props['aria-label']).toMatch(/update message at/)
+    // The body is v-html (rendered markdown), so its text is the element's innerHTML here.
+    const body = result.root.findAll((host) => String(host.props.class ?? '').includes('update-body'))
+    expect(body).toHaveLength(1)
+    expect(String(body[0]!.props.innerHTML)).toContain('Update: Checked the logs; restarting next.')
+    expect(result.root.findAll((host) => host.tag === 'button')).toEqual([])
+    expect(result.root.findAll((host) => String(host.props.class ?? '').includes('avatar'))).toEqual([])
+  })
+})

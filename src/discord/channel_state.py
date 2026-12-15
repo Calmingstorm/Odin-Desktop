@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from ..agents.reports import ReportEndpoint, ReportMailbox, ReportTarget
 from ..odin_log import get_logger
+from .live_updates import LiveUpdateHub
 from .steer_notifications import SteerNotifier, finish_steer_notifications, notify_steer
 
 if TYPE_CHECKING:
@@ -118,6 +119,9 @@ class ChannelStateRegistry:
         # Background task tracking
         self.background_tasks: dict[str, BackgroundTask] = {}
         self.background_tasks_max = background_tasks_max
+        # Opt-in live updates: note admission, the engine fence and the note
+        # sender (bound by the Desktop engine to its durable delivery).
+        self.live_updates = LiveUpdateHub()
         # Throttled housekeeping
         self.last_cleanup: float = 0.0
         self.cleanup_interval = cleanup_interval

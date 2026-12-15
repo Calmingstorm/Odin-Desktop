@@ -92,6 +92,7 @@ onBeforeUnmount(() => {
 })
 
 function who(role: string): string {
+  if (role === 'update') return `${assistantName()} update`
   return role === 'user' ? userName() : role === 'assistant' ? assistantName() : 'Notice'
 }
 
@@ -120,7 +121,13 @@ function onImageError(ref: string): void {
 </script>
 
 <template>
-  <article :id="`m-${message.id}`" :class="['msg', displayRole, { highlight }]" tabindex="-1" :aria-label="messageLabel">
+  <!-- A live-update note (Odin 4.35.0 carry): one compact line, no bubble or actions. -->
+  <article v-if="message.role === 'update'" :id="`m-${message.id}`" :class="['msg-update', { highlight }]" tabindex="-1" :aria-label="messageLabel">
+    <Icon name="info" :size="14" class="update-mark" aria-hidden="true" />
+    <div class="update-body md" v-html="html" />
+    <time :datetime="message.created_at" :title="new Date(message.created_at).toLocaleString()">{{ time(message.created_at) }}</time>
+  </article>
+  <article v-else :id="`m-${message.id}`" :class="['msg', displayRole, { highlight }]" tabindex="-1" :aria-label="messageLabel">
     <span :class="['avatar', { picture: avatarPicture }]" aria-hidden="true">
       <img v-if="avatarPicture" class="avatar-picture" :src="avatarPicture" width="36" height="36" alt="" @error="pictureFailed(avatarPicture)" />
       <img v-else-if="displayRole === 'assistant'" class="app-icon" :src="appIcon" width="36" height="36" alt="" />
