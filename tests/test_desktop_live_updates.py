@@ -18,13 +18,16 @@ import pytest
 from src.discord import live_updates as lu
 from src.discord.channel_state import ChatTurnInbox
 
+# Odin 4.35.3's text (approved by Aaron 2026-12-15), with the Desktop destination.
 APPROVED_SECTION = (
     "## Live Updates\n"
     "Only with tool calls in the same response, add one short line in the conversation starting "
-    'with "Update: " for a long step, a verified finding or a change of plan. Only these notes '
-    "may announce work and exceed one update per task. Skip routine steps and respect requests "
-    "for silence. No reasoning, private details, questions or unverified claims. Never send a "
-    "note alone. Finish the work and answer as usual."
+    'with "Update: " when you start each stage of the work (for example gathering information, '
+    "making changes, checking results), before a step that may take more than about 30 seconds, "
+    "and for a verified finding or a change of plan. Several notes per task are normal; only "
+    "these notes may announce work and exceed one update per task. Don't add one to every tool "
+    "call, and respect requests for silence. No reasoning, private details, questions or "
+    "unverified claims. Never send a note alone. Finish the work and answer as usual."
 )
 ODIN_SECTION = APPROVED_SECTION.replace(
     "one short line in the conversation", "one short public Discord line"
@@ -103,7 +106,7 @@ def test_prompt_section_is_odins_with_the_conversation_wording():
     assert lu.LIVE_UPDATES_SECTION == APPROVED_SECTION
     # The only difference from Odin's approved text is where the note goes.
     assert ODIN_SECTION.startswith("## Live Updates\nOnly with tool calls")
-    assert len(ODIN_SECTION) == 419
+    assert len(ODIN_SECTION) == 625
 
 
 @pytest.mark.parametrize(

@@ -52,16 +52,18 @@ if TYPE_CHECKING:
 log = get_logger("discord")
 
 #: Added to a request only while a permitted segment's setting is on. Odin's
-#: text (approved by Aaron 2026-12-14), with "one short public Discord line"
-#: changed to "one short line in the conversation"; existing prompt text is
-#: untouched.
+#: text (Odin 4.35.3, approved by Aaron 2026-12-15: notes at each stage and
+#: before long steps), with "one short public Discord line" changed to "one
+#: short line in the conversation"; existing prompt text is untouched.
 LIVE_UPDATES_SECTION = (
     "## Live Updates\n"
     "Only with tool calls in the same response, add one short line in the conversation starting "
-    'with "Update: " for a long step, a verified finding or a change of plan. Only these notes '
-    "may announce work and exceed one update per task. Skip routine steps and respect requests "
-    "for silence. No reasoning, private details, questions or unverified claims. Never send a "
-    "note alone. Finish the work and answer as usual."
+    'with "Update: " when you start each stage of the work (for example gathering information, '
+    "making changes, checking results), before a step that may take more than about 30 seconds, "
+    "and for a verified finding or a change of plan. Several notes per task are normal; only "
+    "these notes may announce work and exceed one update per task. Don't add one to every tool "
+    "call, and respect requests for silence. No reasoning, private details, questions or "
+    "unverified claims. Never send a note alone. Finish the work and answer as usual."
 )
 NOTE_LABEL = "Update: "
 #: The largest note message, counted in UTF-16 units, separators included (Odin's

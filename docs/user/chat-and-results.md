@@ -99,8 +99,10 @@ conversation, as above.
 Turn on **Live updates** in the chat page's top bar, beside the model switcher, or in **Settings → General**. One
 switch covers every conversation, and it starts off.
 
-While it is on, Odin posts short notes into the conversation as he works: a long step, a
-verified finding or a change of plan. They show as compact lines, not replies, and stay in the conversation.
+While it is on, Odin posts short notes into the conversation as he works: when each stage of the work starts,
+before a step that may take more than about 30 seconds, and for a verified finding or a change of plan. A task
+usually gets several notes, but not one per tool call. They show as compact lines, not replies, and stay in the
+conversation.
 
 - The final reply still comes last and is the only one that notifies you. Notes make no sound or banner and do not
   mark the conversation unread. Search finds them.
