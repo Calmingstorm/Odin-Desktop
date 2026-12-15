@@ -2,6 +2,8 @@
 import type { ConfigField } from '../../shared/api'
 export interface PresentedField { path: string; label: string; help: string; category: string }
 export const GENERAL_TIMEZONE: PresentedField = { path: 'timezone', label: 'Time zone', help: 'Choose the time zone used for schedules and dates.', category: 'General' }
+/** Odin 4.35.0 carry; the same switch sits in the chat page's top bar. */
+export const GENERAL_LIVE_UPDATES: PresentedField = { path: 'live_updates', label: 'Live updates', help: 'Post short progress notes in the conversation while Odin works.', category: 'General' }
 const category = (name: string, entries: readonly (readonly [string, string, string])[]): PresentedField[] => entries.map(([path, label, help]) => ({ path, label, help, category: name }))
 /** Reviewed allowlist. Six nested model-profile facts share their one container editor. */
 export const ADVANCED_FIELDS: readonly PresentedField[] = [
@@ -77,7 +79,7 @@ export type SettingsField = PresentedField & { key: string }
 // Explicit presentation allowlists. Managed records are deliberately absent: their existing dialogs
 // own hosts, MCP servers, built-in tools, incoming webhooks and outgoing integrations.
 const PAGE_FIELDS: Record<string, { primary: PresentedField[]; 'more-options': PresentedField[] }> = {
-  general: { primary: [GENERAL_TIMEZONE], 'more-options': [] },
+  general: { primary: [GENERAL_TIMEZONE, GENERAL_LIVE_UPDATES], 'more-options': [] },
   models: {
     primary: category('Models and providers', [
       ['llm_provider.model', 'Main model', 'Choose the model used for chat.'],
@@ -194,7 +196,7 @@ const MANAGED_PRESENTATIONS = [
   ...category('Tools', [['tools.disabled_tools', 'Built-in tools', 'Choose which built-in tools are available.']]),
   ...category('Work', [['webhook', 'Incoming events', 'Configure incoming schedule events.'], ['outbound_webhooks.targets', 'Outgoing integrations', 'Configure outgoing event destinations.']])
 ]
-const ALL_PRESENTED_FIELDS = [GENERAL_TIMEZONE, ...ADVANCED_FIELDS, ...Object.values(PAGE_FIELDS).flatMap((page) => [...page.primary, ...page['more-options']]), ...MANAGED_PRESENTATIONS]
+const ALL_PRESENTED_FIELDS = [GENERAL_TIMEZONE, GENERAL_LIVE_UPDATES, ...ADVANCED_FIELDS, ...Object.values(PAGE_FIELDS).flatMap((page) => [...page.primary, ...page['more-options']]), ...MANAGED_PRESENTATIONS]
 export const curatedPaths = new Set(ALL_PRESENTED_FIELDS.map((entry) => entry.path))
 export function isCuratedPath(path: string): boolean { return [...curatedPaths].some((parent) => path === parent || path.startsWith(`${parent}.`)) }
 export function presentationFor(path: string): PresentedField | undefined { return ALL_PRESENTED_FIELDS.find((entry) => path === entry.path || path.startsWith(`${entry.path}.`)) }

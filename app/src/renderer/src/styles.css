@@ -354,6 +354,18 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .msg .who { color: var(--fg); font-size: 14.5px; font-weight: 600; }
 .msg.assistant .who { color: var(--gold-text); }
 .msg .body { overflow-wrap: anywhere; }
+/* Live-update notes (Odin 4.35.0 carry): one compact, muted line under the bodies' column. */
+.msg-update { position: relative; display: flex; align-items: baseline; gap: 8px; max-width: 900px; margin: 0 auto 10px; padding-left: 48px; color: var(--muted); font-size: 13px; }
+.msg-update .update-mark { flex: none; position: relative; top: 2px; color: var(--faint); }
+.msg-update .update-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.msg-update .update-body > :first-child { margin-top: 0; }
+.msg-update .update-body > :last-child { margin-bottom: 0; }
+.msg-update time { flex: none; color: var(--faint); font-size: var(--text-xs); }
+.chat-status .live-updates { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+.chat-status .live-updates .settings-switch { width: 30px; height: 18px; }
+.chat-status .live-updates .settings-switch::before { width: 10px; height: 10px; }
+.chat-status .live-updates .settings-switch:checked::before { left: 15px; }
+.chat-status .live-updates.failed { border-color: var(--warn); }
 .msg.notice .body { color: var(--muted); }
 .msg.pending { opacity: 0.6; }
 .plain { white-space: pre-wrap; }
@@ -582,6 +594,7 @@ textarea:focus { border-color: var(--accent-dim); }
 .day-divider { max-width: 900px; margin: 4px auto 12px; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
 .day-divider::before, .day-divider::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 .msg.highlight { border-radius: var(--radius-lg); background: var(--accent-soft); box-shadow: 0 0 0 8px var(--accent-soft); }
+.msg-update.highlight { border-radius: var(--radius-sm); background: var(--accent-soft); box-shadow: 0 0 0 6px var(--accent-soft); }
 .msg-action {
   margin-left: auto; background: transparent; border: 0; border-radius: 6px; color: var(--muted); font-size: 12px;
   padding: 1px 8px; opacity: 0;

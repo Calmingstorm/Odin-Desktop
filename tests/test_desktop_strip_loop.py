@@ -305,11 +305,193 @@ ODIN_427_RUN_WITH_GUARDS = (
      "            if computer_stop_observer is not None:\n"),
 )
 
+# Odin 4.35.0 (PR #840) live updates in _run_with_guards: close note admission after the
+# iterations (an ordinary finish waits only for a started send), on cancellation, on an
+# escaping error, and finally summarize.
+ODIN_435_RUN_WITH_GUARDS = (
+    ("                result = await self._run_chat_iterations(st)\n",
+     "                result = await self._run_chat_iterations(st)\n"
+     "            updates = _live_updates_of(st)\n"
+     "            if updates is not None:\n"
+     "                # Close note admission before any terminal await. Only an\n"
+     "                # ordinary finish waits, and only for the one send already\n"
+     "                # started, so no note lands after the final reply.\n"
+     "                ordinary = not (\n"
+     "                    st._cancel.is_set()\n"
+     "                    or getattr(st.durability, \"cancelled\", False)\n"
+     "                    or getattr(st.durability, \"suspended\", False)\n"
+     "                    or bool(result[2])\n"
+     "                )\n"
+     "                await updates.finish(\n"
+     "                    wait_for_started_send=ordinary,"
+     " reason=\"end\" if ordinary else \"interrupted\"\n"
+     "                )\n"),
+    ("            # stays prompt.\n"
+     "            self._clear_active(st)\n",
+     "            # stays prompt.\n"
+     "            updates = _live_updates_of(st)\n"
+     "            if updates is not None:\n"
+     "                updates.close(\"cancelled\")\n"
+     "            self._clear_active(st)\n"),
+    ("            # is intake_pipeline's job, not ours.\n"
+     "            self._channel_state.close_steer_inbox(st._ch_id, st._req_id)\n",
+     "            # is intake_pipeline's job, not ours.\n"
+     "            updates = _live_updates_of(st)\n"
+     "            if updates is not None:\n"
+     "                updates.close(\"error\")\n"
+     "            self._channel_state.close_steer_inbox(st._ch_id, st._req_id)\n"),
+    ("        finally:\n"
+     "            # A suspended durable turn still owns its lineage and may resume.\n",
+     "        finally:\n"
+     "            updates = _live_updates_of(st)\n"
+     "            if updates is not None:\n"
+     "                updates.close(\"end\")\n"
+     "                updates.summarize()\n"
+     "            # A suspended durable turn still owns its lineage and may resume.\n"),
+)
+
+# Odin 4.35.0 (PR #840) live updates, per method: each change is exactly Odin's v4.34.0 -> v4.35.0
+# change to that method (checked line by line when carried). _run_with_guards is pinned above;
+# run, run_resumed, _call_llm and _run_one_tool_captured are adapted.
+ODIN_435_LOOP_EDITS = {
+    '_check_stuck_and_record': (
+        (
+            '                log.warning("Stuck loop confirmed after warning — terminating tool'
+            ' loop")\n'
+            '                self._channel_state.close_steer_inbox(st._ch_id, st._req_id)\n',
+            '                log.warning("Stuck loop confirmed after warning — terminating tool'
+            ' loop")\n'
+            '                self._close_turn_admission(st)\n'
+        ),
+    ),
+    '_clear_active': (
+        (
+            'def _clear_active(self, st: _ChatTurn) -> None:\n',
+            'def _clear_active(self, st: _ChatTurn) -> None:\n'
+            '        # Cap exits and handoff clear ownership without a separate fence.\n'
+            '        updates = _live_updates_of(st)\n'
+            '        if updates is not None:\n'
+            '            updates.close("end")\n'
+        ),
+    ),
+    '_execute_tool_calls': (
+        (
+            '        except LedgerIntentError as intent_err:\n',
+            '        except LedgerIntentError as intent_err:\n'
+            '            updates = _live_updates_of(st)\n'
+            '            if updates is not None:\n'
+            '                updates.discard("rejected_batch")\n'
+        ),
+        (
+            '            return tool_results\n'
+            '\n',
+            '            return tool_results\n'
+            '\n'
+            '        updates = _live_updates_of(st)\n'
+            '        if updates is not None:\n'
+            '            updates.arm()\n'
+        ),
+        (
+            '            )\n',
+            '            )\n'
+            '        updates = _live_updates_of(st)\n'
+            '        if updates is not None:\n'
+            '            updates.disarm()\n'
+        ),
+    ),
+    '_finalize_or_retry': (
+        (
+            '            final = (llm_resp.text or "") + "\\n\\n" + INCOMPLETE_RESPONSE_NOTE\n'
+            '            self._channel_state.close_steer_inbox(st._ch_id, st._req_id)\n',
+            '            final = (llm_resp.text or "") + "\\n\\n" + INCOMPLETE_RESPONSE_NOTE\n'
+            '            self._close_turn_admission(st)\n'
+        ),
+        (
+            '        # the existing /stop and active-request cleanup timing unchanged.\n'
+            '        self._channel_state.close_steer_inbox(st._ch_id, st._req_id)\n',
+            '        # the existing /stop and active-request cleanup timing unchanged.\n'
+            '        self._close_turn_admission(st)\n'
+        ),
+    ),
+    '_judge_entry_stuck': (
+        (
+            '            log.warning("Restored tracker already confirmed-stuck — terminating'
+            ' before generation")\n'
+            '            self._channel_state.close_steer_inbox(st._ch_id, st._req_id)\n',
+            '            log.warning("Restored tracker already confirmed-stuck — terminating'
+            ' before generation")\n'
+            '            self._close_turn_admission(st)\n'
+        ),
+    ),
+    '_judge_wait_stuck': (
+        (
+            '            log.warning("Frozen wait repetition confirmed after warning —'
+            ' terminating tool loop")\n'
+            '            self._channel_state.close_steer_inbox(st._ch_id, st._req_id)\n',
+            '            log.warning("Frozen wait repetition confirmed after warning —'
+            ' terminating tool loop")\n'
+            '            self._close_turn_admission(st)\n'
+        ),
+    ),
+    '_llm_error_done': (
+        (
+            '        log.error("LLM API call failed: %s", err_msg, exc_info=api_err)\n'
+            '        self._channel_state.close_steer_inbox(st._ch_id, st._req_id)\n',
+            '        log.error("LLM API call failed: %s", err_msg, exc_info=api_err)\n'
+            '        self._close_turn_admission(st)\n'
+        ),
+    ),
+    '_run_chat_iterations': (
+        (
+            '            st.messages.append({"role": "assistant", "content":'
+            ' build_assistant_content(llm_resp)})\n',
+            '            st.messages.append({"role": "assistant", "content":'
+            ' build_assistant_content(llm_resp)})\n'
+            '            updates = _live_updates_of(st)\n'
+            '            if updates is not None:\n'
+            '                updates.stage(llm_resp.text, steer_mark=st.last_consumed_sequence)\n'
+        ),
+    ),
+    '_stopped': (
+        (
+            '        self._channel_state.close_reports(st._ch_id, st._req_id, "stopped")\n'
+            '        self._channel_state.close_steer_inbox(st._ch_id, st._req_id)\n',
+            '        self._channel_state.close_reports(st._ch_id, st._req_id, "stopped")\n'
+            '        self._close_turn_admission(st)\n'
+        ),
+    ),
+    '_suspend_turn': (
+        (
+            '        self._channel_state.close_reports(st._ch_id, st._req_id, "suspended")\n'
+            '        self._channel_state.close_steer_inbox(st._ch_id, st._req_id)\n',
+            '        self._channel_state.close_reports(st._ch_id, st._req_id, "suspended")\n'
+            '        self._close_turn_admission(st)\n'
+        ),
+    ),
+}
+# New methods. _close_turn_admission and _request_system_provider are byte-identical to Odin's;
+# the three live_updates_* helpers are Desktop's (the global setting and the request context).
+ODIN_435_LOOP_ADDED = {
+    '_close_turn_admission':
+        'debdecdbc212c3d72be3af4ce517b6e634597ea31d18a0e7cd039a0e994666b4',
+    '_request_system_provider':
+        '25a0e25fd6362029e39529a39496603e87f91281ec9fc272d15b1d2f8fcbb39d',
+    'live_updates_enabled_for':
+        '52a713461e371b255db0d9569d54edef0ae9994e090319dd12f79d5c272162bd',
+    'live_updates_generation':
+        'b3cbbbf4bdfceaf24fdf72cd5af24410ddf8a5c797f530dc9c30b9a12da04e38',
+    'open_live_updates':
+        '0288787556d2112b6bc64a498374e9677d3875863307dde75d8b21e38128a995',
+}
+
 def _later(name, text, edits=None):
-    """``text`` with Odin 4.31.0-4.34.0's edits to ``name``, when those releases edited it."""
-    for old, new in (ODIN_431_434_LOOP_EDITS if edits is None else edits).get(name, ()):
-        assert text.count(old) == 1, (name, old)
-        text = text.replace(old, new, 1)
+    """``text`` with Odin 4.31.0-4.34.0's edits to ``name``, then 4.35.0's, when those releases
+    edited it (an explicit ``edits`` map is applied alone)."""
+    stages = (ODIN_431_434_LOOP_EDITS, ODIN_435_LOOP_EDITS) if edits is None else (edits,)
+    for stage in stages:
+        for old, new in stage.get(name, ()):
+            assert text.count(old) == 1, (name, old)
+            text = text.replace(old, new, 1)
     return text
 
 
@@ -334,12 +516,13 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
         carried = carried.replace(old, new)
     assert desktop["_audit_loop_tool_outcome"] == carried
     guarded = baseline["_run_with_guards"]
-    for old, new in (*ODIN_418_RUN_WITH_GUARDS, *ODIN_427_RUN_WITH_GUARDS):
+    for old, new in (*ODIN_418_RUN_WITH_GUARDS, *ODIN_427_RUN_WITH_GUARDS,
+                     *ODIN_435_RUN_WITH_GUARDS):
         assert guarded.count(old) == 1, old
         guarded = guarded.replace(old, new)
     assert desktop["_run_with_guards"] == guarded
     looped = baseline["_run_chat_iterations"]
-    for old, new in ODIN_419_LOOP_HEAD:
+    for old, new in (*ODIN_419_LOOP_HEAD, *ODIN_435_LOOP_EDITS["_run_chat_iterations"]):
         assert looped.count(old) == 1, old
         looped = looped.replace(old, new)
     assert desktop["_run_chat_iterations"] == looped
@@ -359,7 +542,10 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
                 *ODIN_427_LOOP_EDITS}
     for name in ODIN_431_434_LOOP_EDITS.keys() - families:
         assert desktop[name] == _later(name, baseline[name]), name
-    for name, digest in ODIN_431_434_LOOP_ADDED.items():
+    for name in (ODIN_435_LOOP_EDITS.keys() - families - ODIN_431_434_LOOP_EDITS.keys()
+                 - {"_run_chat_iterations"}):
+        assert desktop[name] == _later(name, baseline[name]), name
+    for name, digest in (*ODIN_431_434_LOOP_ADDED.items(), *ODIN_435_LOOP_ADDED.items()):
         assert hashlib.sha256(desktop[name].encode()).hexdigest() == digest, name
     adapted = {
         "run", "run_resumed", "_prepare_chat_turn", "_scoped_tools_for_request",
@@ -372,10 +558,11 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
         "_audit_loop_tool_outcome", "_run_with_guards",
         "_run_chat_iterations", "_stopped", "_suspend_turn",
         *ODIN_421_LOOP_EDITS, *ODIN_422_LOOP_EDITS, *ODIN_427_LOOP_EDITS,
-        # Exactly Odin 4.31.0-4.34.0's edits, pinned above.
-        *ODIN_431_434_LOOP_EDITS,
+        # Exactly Odin 4.31.0-4.34.0's and 4.35.0's edits, pinned above.
+        *ODIN_431_434_LOOP_EDITS, *ODIN_435_LOOP_EDITS,
     }
-    assert baseline.keys() | ODIN_431_434_LOOP_ADDED.keys() == desktop.keys()
+    assert (baseline.keys() | ODIN_431_434_LOOP_ADDED.keys() | ODIN_435_LOOP_ADDED.keys()
+            == desktop.keys())
     for name in baseline.keys() - adapted:
         assert desktop[name] == baseline[name], name
 
@@ -523,6 +710,7 @@ async def test_resume_receipts_match_actual_store_conditions(condition, expected
         reject_resumable_sync=lambda *args: rejections.append(args),
     )
     manager._release_workload = None
+    manager._tool_loop = None  # Odin 4.35.0: the rebuild reads it for live updates (none here)
     key = TurnKey(source="conversation", channel_id="c", message_id="m")
     assert await manager._validate_and_rebuild(key, {}) == (None, None, expected)
     assert bool(rejections) is rejected
@@ -549,6 +737,7 @@ async def test_resume_refuses_materially_changed_original_before_reconstruction(
     manager._fetch_message = fetch
     manager._store = SimpleNamespace(reject_resumable_sync=lambda *args: rejections.append(args))
     manager._release_workload = None
+    manager._tool_loop = None  # Odin 4.35.0: the rebuild reads it for live updates (none here)
     key = TurnKey(source="conversation", channel_id="c", message_id="m")
     row = {"user_id": "owner", "content_digest": compute_content_digest("original")}
     assert await manager._validate_and_rebuild(key, row) == (None, None, reason)

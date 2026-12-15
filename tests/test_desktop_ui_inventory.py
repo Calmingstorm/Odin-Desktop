@@ -141,9 +141,9 @@ def test_every_recursive_registry_field_has_one_explicit_disposition():
 
 def test_review_a_disposition_counts_and_advanced_groups():
     rows = core_rows()
-    assert len(rows) == 290
+    assert len(rows) == 291
     assert Counter(row["disposition"] for row in rows) == {
-        "primary": 76, "more-options": 42, "advanced": 61,
+        "primary": 77, "more-options": 42, "advanced": 61,
         "internal-or-legacy": 81, "unsupported-on-desktop": 30,
     }
     assert len({r["editor"] for r in rows if r["disposition"] == "advanced"}) == 29

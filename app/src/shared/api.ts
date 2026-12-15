@@ -258,7 +258,8 @@ export interface ConversationListItem extends Conversation {
   activity?: ConversationActivity
 }
 
-export type MessageRole = 'user' | 'assistant' | 'notice'
+/** `update`: a live-update note a turn posted while it worked (Odin 4.35.0 carry). */
+export type MessageRole = 'user' | 'assistant' | 'notice' | 'update'
 
 export interface Message {
   id: string

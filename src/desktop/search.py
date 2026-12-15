@@ -102,7 +102,7 @@ class TranscriptSearch:
                 bounds[key] = value
         role = params.get("role")
         if role is not None and (type(role) is not str or role not in
-                                 ("user", "assistant", "notice")):
+                                 ("user", "assistant", "notice", "update")):
             raise ConversationError("bad_request", "Invalid parameter: role")
         messages, watermark = self._snapshot(only)
         needle = query.lower()

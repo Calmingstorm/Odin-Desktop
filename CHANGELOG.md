@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.12.0]
+
+**Live updates: short progress notes in the conversation while Odin works.** Linux, Windows and macOS (Odin 4.35.0
+through 4.35.2).
+
+- **Live updates (optional, off by default).** Turn on "Live updates" in the chat page's top bar, beside the model
+  switcher, or in Settings → General; one switch covers every conversation. While it is on, Odin posts short
+  one-line notes into the conversation beside his tool calls: a long step, a verified finding, a change of plan.
+  They appear as he works, as compact lines rather than reply bubbles, and stay in the conversation afterwards.
+  - Odin marks each note with `Update: ` so other text beside a tool call is never posted; the note shows without
+    that label, as a plain sentence. His replies are shown as written, even one that starts with `Update:`.
+  - The final reply still arrives last and still notifies you. Notes make no sound or banner and never mark a
+    conversation unread. Search finds them like any other message.
+  - A note goes out once, when the first tool of its batch really starts. A note written before your newest steer,
+    or still waiting when the turn ends, is dropped, so none appears after the final reply. Steering works as before.
+  - Turning the switch off pauses notes at once, also mid-turn. A turn resumed after an outage follows the switch as
+    it is when the turn resumes.
+  - With live updates off, Odin behaves exactly as in 1.11.0: his requests, replies and conversations are unchanged.
+- **Agent and loop receipts mark a cut goal** (Odin 4.35.1). The receipts from `spawn_agent` and `start_loop`
+  preview the first 100 characters of the goal. A longer goal used to stop mid-word; it now ends with "…" at a
+  word boundary when one is near. The agent or loop still receives the whole goal.
+
+Upgrade note: no change is needed. Live updates start off; your settings and conversations carry over.
+
 ## [1.11.0]
 
 **Odin listens: voice notes, audio files and recordings, and a record button.** Linux, Windows and macOS

@@ -346,7 +346,7 @@ Each method has the Odin shape of the listed route.
 |---|---|
 | `runtime.status` | `{phase, …}` |
 | `conversation.created`, `conversation.updated` | `{conversation}` |
-| `message.committed` | `{conversation_id, message: {id, role, text, created_at, request_id?, client_submission_id?}}`. `role` is one of `user`, `assistant`, `notice`. For `assistant`, `text` is the guarded, committed reply. A `user` message carries the `client_submission_id` it was admitted under, so the app reconciles exactly. |
+| `message.committed` | `{conversation_id, message: {id, role, text, created_at, request_id?, client_submission_id?}}`. `role` is one of `user`, `assistant`, `notice`, `update`. For `assistant`, `text` is the guarded, committed reply. An `update` is a live-update note of `request_id` (1.12.0): no notification, never unread. A `user` message carries the `client_submission_id` it was admitted under, so the app reconciles exactly. |
 | `request.queued`, `request.started` | `{conversation_id, request_id, generation}` |
 | `request.completed`, `request.failed`, `request.cancelled`, `request.interrupted`, `request.suspended` | `{conversation_id, request_id, generation, unknown_effects}` |
 | `tool.started` | `{conversation_id, request_id, invocation_id, tool, target?, summary}` (scrubbed) |

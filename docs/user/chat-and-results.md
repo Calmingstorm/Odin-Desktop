@@ -94,6 +94,19 @@ offered. The copies Odin keeps to listen again are kept for up to 24 hours
 (shorter if attachment retention is shorter); the attachment itself stays with its
 conversation, as above.
 
+## Follow long work with live updates
+
+Turn on **Live updates** in the chat page's top bar, beside the model switcher, or in **Settings → General**. One
+switch covers every conversation, and it starts off.
+
+While it is on, Odin posts short notes into the conversation as he works: a long step, a
+verified finding or a change of plan. They show as compact lines, not replies, and stay in the conversation.
+
+- The final reply still comes last and is the only one that notifies you. Notes make no sound or banner and do not
+  mark the conversation unread. Search finds them.
+- A note written before your newest steer is dropped, and none appears after the final reply.
+- Turning the switch off pauses notes at once, also during a running task.
+
 ## Steer, queue, stop and resume
 
 While a conversation runs:

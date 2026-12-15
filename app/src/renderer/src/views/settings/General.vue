@@ -4,6 +4,7 @@ import { odin } from '../../bridge'
 import type { Appearance, NotificationChange, DesktopInfo, DisplayPictureTarget } from '../../../../shared/api'
 import ReleaseNotice from '../../components/ReleaseNotice.vue'
 import { state } from '../../store'
+import { useLiveUpdatesField } from '../../live-updates'
 import SettingsSection from '../../components/settings/SettingsSection.vue'
 import SettingsRow from '../../components/settings/SettingsRow.vue'
 import SettingsSwitch from '../../components/settings/SettingsSwitch.vue'
@@ -12,7 +13,7 @@ import AvatarPicker from '../../components/AvatarPicker.vue'
 import { displayProfile, loadDisplayProfile, saveDisplayName } from '../../stores/display-profile'
 import { settings } from '../../stores/settings'
 import { status, linkLabel } from '../../stores/status'
-import { GENERAL_TIMEZONE } from '../../settings-presentation'
+import { GENERAL_LIVE_UPDATES, GENERAL_TIMEZONE } from '../../settings-presentation'
 import { FieldDrafts, editableHere } from '../../settings-form'
 import { saveField, resetField } from '../../stores/settings'
 
@@ -33,6 +34,15 @@ const zoneOptions = computed(() => [...new Set([systemZone, zoneValue.value, 'UT
   .filter((zone) => zone === systemZone || zone === zoneValue.value || zone.toLowerCase().includes(zoneSearch.value.trim().toLowerCase())))
 const zoneEditable = computed(() => Boolean(timezone.value && editableHere(timezone.value)))
 const zoneStatus = computed(() => settings.fields.timezone)
+// Odin 4.35.0 carry: the live-updates switch (also in the chat page's top bar).
+const liveUpdates = useLiveUpdatesField()
+const liveUpdatesStatus = computed(() => settings.fields.live_updates)
+/** Remounts the switch after a refused save, so it shows the saved value again. */
+const liveUpdatesGeneration = ref(0)
+async function toggleLiveUpdates(value: boolean): Promise<void> {
+  if (!liveUpdates.value || !editableHere(liveUpdates.value)) { liveUpdatesGeneration.value += 1; return }
+  if (!(await saveField(liveUpdates.value, value))) liveUpdatesGeneration.value += 1
+}
 async function pickZone(value: string): Promise<void> {
   if (!timezone.value || !zoneEditable.value || !zoneOptions.value.includes(value)) return
   zoneForm.edit(timezone.value, value)
@@ -182,6 +192,12 @@ async function quiet(key: 'start' | 'end'): Promise<void> {
       </template>
     </SettingsRow>
     <p v-else role="status">{{ settings.unavailable ? 'Time zone is unavailable.' : settings.error ? 'Time zone could not be read.' : 'Loading time zone.' }}</p>
+  </SettingsSection>
+  <SettingsSection title="Conversations">
+    <SettingsRow v-if="liveUpdates" :label="GENERAL_LIVE_UPDATES.label" description="Post short progress notes in the conversation while Odin works: no notification, never unread. The same switch is in the chat page's top bar." control-id="settings-curated-live-updates">
+      <SettingsSwitch id="settings-curated-live-updates" :key="liveUpdatesGeneration" :label="GENERAL_LIVE_UPDATES.label" :checked="liveUpdates.desired === true" :disabled="liveUpdatesStatus?.status === 'saving' || !editableHere(liveUpdates)" :invalid="liveUpdatesStatus?.status === 'error'" @change="toggleLiveUpdates" />
+      <template #note><p v-if="liveUpdatesStatus?.status === 'error'" role="status">{{ liveUpdatesStatus.message }}</p></template>
+    </SettingsRow>
   </SettingsSection>
   <SettingsSection title="Appearance">
     <SettingsRow label="Theme">

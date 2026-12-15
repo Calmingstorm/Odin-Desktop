@@ -37,6 +37,8 @@ export const settings = reactive({
   /** Qualifies independent keyring diagnostics; retained form metadata alone is not current health. */
   metaEpoch: -1,
   metaCoreInstanceId: null as string | null,
+  /** Last change event already covered by a schema read, even if replayed from an older core. */
+  metaChange: null as string | null,
   error: '',
   unavailable: false,
   notice: '',
@@ -67,6 +69,7 @@ export async function loadSettings(explicit = false): Promise<void> {
   const mine = ++settingsGeneration
   const epoch = appState.recoveryEpoch
   const instance = appState.app.coreInstanceId
+  const change = appState.settingsRevision
   const result = await odin.settingsSchema()
   if (mine !== settingsGeneration || epoch !== appState.recoveryEpoch || instance !== appState.app.coreInstanceId) return
   if (!result.ok) {
@@ -86,6 +89,7 @@ export async function loadSettings(explicit = false): Promise<void> {
   settings.meta = result.result
   settings.metaEpoch = epoch
   settings.metaCoreInstanceId = instance
+  settings.metaChange = change
   if (explicit) { settings.unknownSave = false; settings.notice = '' }
 }
 
