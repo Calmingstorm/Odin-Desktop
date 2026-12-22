@@ -433,6 +433,48 @@ ODIN_4340_CASE_REASONS = {
     },
 }
 
+# Desktop 1.13.0 carries Odin 4.36.1-4.41.0 (PRs #849-#918): 4.41.0 keeps an attachment that is
+# over its limit as a saved file, and lets an MCP server that refuses the probe be initialized.
+# The six restored cases that say otherwise retire under a separate authority, as the earlier
+# carries' did; each suite's other retirements keep their own (see _case_retirements).
+ODIN_4410_REVIEWER = "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)"
+ODIN_4410_CASE_SOURCE_SHA256 = {
+    "tests/test_attachments.py":
+        "fd45c95e1c4ea5c2d0bca39bf8809b1912194695523973ebf0d8370bc58743f6",
+    "tests/test_mcp_client_eras.py":
+        "62c51bc82631c0554f09138ceccf7461c069e7231da58377ca55751a8cdc73a8",
+}
+ODIN_4410_CASE_REASONS = {
+    "tests/test_attachments.py": {
+        "TestArchiveExtended.test_archive_size_limit": (
+            "Odin 4.41.0 (PR #918) keeps a file over its limit as a saved file instead of "
+            "dropping it, and says so in other words; Odin's version runs in "
+            "tests/test_desktop_odin_4410_attachments.py"),
+        "TestImageHandler.test_jpg_alias": (
+            "Odin 4.41.0 (PR #918) gives the image handler the message's ids, so it can keep "
+            "an image; Odin's version, the same assertions, runs in "
+            "tests/test_desktop_odin_4410_attachments.py"),
+        "TestImageHandler.test_read_failure": (
+            "Odin 4.41.0 (PR #918) gives the image handler the message's ids, so it can keep "
+            "an image; Odin's version, the same assertions, runs in "
+            "tests/test_desktop_odin_4410_attachments.py"),
+        "TestImageHandler.test_size_limit": (
+            "Odin 4.41.0 (PR #918) keeps a file over its limit as a saved file instead of "
+            "dropping it, and says so in other words; Odin's version runs in "
+            "tests/test_desktop_odin_4410_attachments.py"),
+        "TestPdfHandler.test_size_limit": (
+            "Odin 4.41.0 (PR #918) keeps a file over its limit as a saved file instead of "
+            "dropping it, and says so in other words; Odin's version runs in "
+            "tests/test_desktop_odin_4410_attachments.py"),
+    },
+    "tests/test_mcp_client_eras.py": {
+        "TestHttpStrictEraEvidence.test_non_evidence_never_initializes": (
+            "Odin 4.41.0 (PR #918) initializes a server that refuses the probe with an "
+            "unrecognized 4xx, which this case's probe-404-empty row forbids; Odin's versions "
+            "of its rows run in tests/test_desktop_odin_4410_mcp_client_eras.py"),
+    },
+}
+
 REVIEWED_DIRECT_EXCLUSIONS = {
     "direct-shared-stores-providers-tools": (
         "(TestSessionsConfigTokenBudget and test_zero_budget) or "
@@ -522,6 +564,15 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         " or (test_agent_native_vision and "
         "(test_a_refusal_the_manager_cannot_act_on_fails_instead_of_resending or "
         "test_a_request_that_cannot_fit_is_never_sent))"
+        # Odin 4.37.0-4.41.0 (PRs #850-#918), Desktop 1.13.0: four superseded cases (an unknown
+        # generation of a known process is a cursor error, a table cell holds one line, a failed
+        # web search answers as an error); their versions run in
+        # tests/test_desktop_odin_4410_*.py.
+        " or (test_process_output_retention and "
+        "test_local_escape_heavy_reconstruction_secret_boundary_and_unicode)"
+        " or (test_source_output_capture and test_browser_sources_preserve_middle and table)"
+        " or (test_web_tools and TestWebSearch and (test_network_and_generic_errors or "
+        "test_non_200))"
     ),
     # Odin 4.27.0-4.27.4 (PRs #749-#754), Desktop 1.10.0: the superseded frozen computer
     # cases (their 4.30.0 versions run in tests/test_desktop_odin_4300_*.py), the three
@@ -576,6 +627,29 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         "(test_auto_resume_requires_exact_owner_channel_host_surface_and_new_turn and "
         "change3))) or (test_computer_x11_key_overlap_release and "
         "test_controller_keeps_session_and_integration_never_replays)"
+        # Odin 4.38.0 (PR #851), Desktop 1.13.0: ten superseded cases (a drag is judged by the
+        # pixels it painted; a capture names its raster and comes from the persistent reader; an
+        # unreadable title no longer hides a window; the guidance after a clean interruption reads
+        # differently); their versions run in tests/test_desktop_odin_4410_*.py.
+        " or (test_computer_capture_settling_r5 and "
+        "test_capture_discards_raced_pixels_without_weakening_binding)"
+        " or (test_computer_clean_interruption_recovery and "
+        "test_normalized_clean_interruption_requests_fresh_observation)"
+        " or (test_computer_keyboard_grounding_r6 and "
+        "test_changed_pixels_keyboard_only_and_no_replay and drag)"
+        " or (test_computer_profile_hooks_r7 and "
+        "test_controller_ignores_historical_profile_for_ordinary_actions and drag)"
+        " or (test_computer_r19_effect_controller and "
+        "test_stroke_never_durably_settles_as_semantically_verified and drag)"
+        " or (test_computer_region_truthfulness_r21 and "
+        "test_native_app_mismatch_is_not_verified_by_controller_recapture)"
+        " or (test_computer_round14_grounding and "
+        "test_stroke_checks_start_once_and_allows_its_own_canvas_changes and drag)"
+        " or (test_computer_x11_attached_r10_extra and test_capture_protocol_and_reaping)"
+        " or (test_computer_x11_guardian_r10_extra and "
+        "test_execute_revalidates_application_and_always_closes and popup)"
+        " or (test_computer_x11_lifecycle_fixes_r21 and "
+        "test_title_encoding_is_not_guessed_or_lossily_decoded)"
     ),
     # Odin 4.20.0 (PR #671): the registry owns a start's lease from the start call on, so this
     # shared case's handler-release assertion is superseded; its 4.20.0 version runs in
@@ -584,6 +658,16 @@ REVIEWED_DIRECT_EXCLUSIONS = {
     # versions run in tests/test_desktop_odin_4220_scheduling.py. Odin 4.23.0 (PR #735) asks the
     # pool for the master it acquired, which five pooled cases' inert stand-in pool lacks; their
     # 4.23.0 versions run in tests/test_desktop_odin_4230_cases.py.
+    # Odin 4.38.0 (PR #851), Desktop 1.13.0: three superseded cases (the first capture asks for
+    # the window map; the guidance after an unknown effect says to start a fresh session); their
+    # versions run in tests/test_desktop_odin_4410_hyprland_*.py.
+    "direct-shared-hyprland": (
+        "(test_hyprland_released_effect_guidance and "
+        "test_confirmed_release_unknown_effect_reconciles_without_replay)"
+        " or (test_hyprland_start_error_preservation and "
+        "(test_classified_capture_retains_active_without_observations or "
+        "test_revoked_transient_does_not_retain_attachment))"
+    ),
     "direct-shared-engine": (
         "(test_campaign_system_coverage_restore and "
         "test_local_start_refusal_releases_unowned_lease)"
@@ -815,6 +899,22 @@ def _round3_case_retirements(root: Path, path: str, inherited_hash: str, value) 
 
 def _case_retirements(root: Path, path: str, inherited_hash: str, value) -> bool:
     """Exact review dispositions, canonical source case identities, no globs/params."""
+    if path in ODIN_4410_CASE_SOURCE_SHA256 and isinstance(value, list):
+        # The Odin 4.36.1-4.41.0 carry (Desktop 1.13.0) is a separate authority for its cases,
+        # as the earlier carries are below: each row is held to its own, none retired twice.
+        carried = [row for row in value
+                   if isinstance(row, dict) and row.get("reviewer") == ODIN_4410_REVIEWER]
+        earlier = [row for row in value if not any(row is mine for mine in carried)]
+        names = [row.get("case") for row in value if isinstance(row, dict)]
+        return (len(names) == len(value) == len(set(names))
+                and _carry_case_retirements(root, path, inherited_hash, carried,
+                                            ODIN_4410_REVIEWER, ODIN_4410_CASE_SOURCE_SHA256,
+                                            ODIN_4410_CASE_REASONS)
+                and _case_retirements_before_4410(root, path, inherited_hash, earlier))
+    return _case_retirements_before_4410(root, path, inherited_hash, value)
+
+
+def _case_retirements_before_4410(root: Path, path: str, inherited_hash: str, value) -> bool:
     if path in ODIN_4340_CASE_SOURCE_SHA256 and isinstance(value, list):
         # The Odin 4.31.0-4.34.0 carry (Desktop 1.11.0) is a separate authority for its cases,
         # as the earlier carries are below: each row is held to its own, none retired twice.
@@ -1134,9 +1234,9 @@ def _full_adapter(root: Path, selector: str, path: str, inherited_hash: str,
             "tests/test_tool_parity.py":
                 "e734b9f088569c37109de900f8bbecf48d6d76885d29c23def4fadd8bf4b3849",
             "tests/desktop_adapters/tool_parity.py":
-                "7e5200cc0690b19d367fdaef86cdde3ffe3e54bcdb266cbcc1617e2cd94d1bff",
+                "fd57c14e0df8fe8c54e68f55dea7810922f70eec6f9b24ab044d23ab9a83f2c5",
             "tests/test_desktop_tool_parity_adaptation.py":
-                "50920b6aec6372a127e3b7413ade74d6da4c8317ad137c0da5ef06049fd19a80",
+                "45e412d526b4f8d8a64a2ae0691a472bf62fe5ed7768915b54ffdd0c90dc0370",
         }
         return (_digest(_regular(root, path).read_bytes()) == inherited_hash
                 and all(_digest(_regular(root, name).read_bytes()) == digest

@@ -41,6 +41,58 @@ CORPUS_EXCLUSIONS = {
         "source_path": "tests/test_session_search.py",
         "source_sha256": "38aa1cce39048336ef77697cade3d9d6f964e294fa8b9daed24a50600ab0c292",
     }],
+    # Odin 4.41.0 (PR #918), Desktop 1.13.0: its own authority in phase2_suites.py.
+    "test_attachments": [{
+        "case": "TestArchiveExtended.test_archive_size_limit",
+        "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)",
+        "reason": (
+            "Odin 4.41.0 (PR #918) keeps a file over its limit as a saved file instead of "
+            "dropping it, and says so in other words; Odin's version runs in "
+            "tests/test_desktop_odin_4410_attachments.py"
+        ),
+        "source_path": "tests/test_attachments.py",
+        "source_sha256": "fd45c95e1c4ea5c2d0bca39bf8809b1912194695523973ebf0d8370bc58743f6",
+    }, {
+        "case": "TestImageHandler.test_jpg_alias",
+        "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)",
+        "reason": (
+            "Odin 4.41.0 (PR #918) gives the image handler the message's ids, so it can keep "
+            "an image; Odin's version, the same assertions, runs in "
+            "tests/test_desktop_odin_4410_attachments.py"
+        ),
+        "source_path": "tests/test_attachments.py",
+        "source_sha256": "fd45c95e1c4ea5c2d0bca39bf8809b1912194695523973ebf0d8370bc58743f6",
+    }, {
+        "case": "TestImageHandler.test_read_failure",
+        "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)",
+        "reason": (
+            "Odin 4.41.0 (PR #918) gives the image handler the message's ids, so it can keep "
+            "an image; Odin's version, the same assertions, runs in "
+            "tests/test_desktop_odin_4410_attachments.py"
+        ),
+        "source_path": "tests/test_attachments.py",
+        "source_sha256": "fd45c95e1c4ea5c2d0bca39bf8809b1912194695523973ebf0d8370bc58743f6",
+    }, {
+        "case": "TestImageHandler.test_size_limit",
+        "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)",
+        "reason": (
+            "Odin 4.41.0 (PR #918) keeps a file over its limit as a saved file instead of "
+            "dropping it, and says so in other words; Odin's version runs in "
+            "tests/test_desktop_odin_4410_attachments.py"
+        ),
+        "source_path": "tests/test_attachments.py",
+        "source_sha256": "fd45c95e1c4ea5c2d0bca39bf8809b1912194695523973ebf0d8370bc58743f6",
+    }, {
+        "case": "TestPdfHandler.test_size_limit",
+        "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)",
+        "reason": (
+            "Odin 4.41.0 (PR #918) keeps a file over its limit as a saved file instead of "
+            "dropping it, and says so in other words; Odin's version runs in "
+            "tests/test_desktop_odin_4410_attachments.py"
+        ),
+        "source_path": "tests/test_attachments.py",
+        "source_sha256": "fd45c95e1c4ea5c2d0bca39bf8809b1912194695523973ebf0d8370bc58743f6",
+    }],
 }
 SUITES = {
     "test_session_search": "38aa1cce39048336ef77697cade3d9d6f964e294fa8b9daed24a50600ab0c292",

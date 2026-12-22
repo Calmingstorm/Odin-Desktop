@@ -74,6 +74,9 @@ CORPUS_EXCLUSIONS = {
         {"case": "TestEdgeCases.test_freshness_check_empty_rev_list_output", "reviewer": "Claude, Odin Desktop 1.6.0 carry of Odin 4.22.0 (PR #729)", "reason": "Odin 4.22.0 asks git for the branch's own upstream before fetching, so this case's answers no longer match the questions; Odin's 4.22.0 version runs in tests/test_desktop_odin_4220_cases.py", "source_path": "tests/test_branch_freshness.py", "source_sha256": "42fcad58f0474c381db61d12829fa351b18df2dc7a054c25ead3017feb313871"},
         {"case": "TestEdgeCases.test_freshness_check_with_branch_name_spaces", "reviewer": "Claude, Odin Desktop 1.6.0 carry of Odin 4.22.0 (PR #729)", "reason": "Odin 4.22.0 asks git for the branch's own upstream before fetching, so this case's answers no longer match the questions; Odin's 4.22.0 version runs in tests/test_desktop_odin_4220_cases.py", "source_path": "tests/test_branch_freshness.py", "source_sha256": "42fcad58f0474c381db61d12829fa351b18df2dc7a054c25ead3017feb313871"},
     ],
+    "test_mcp_client_eras": [
+        {"case": "TestHttpStrictEraEvidence.test_non_evidence_never_initializes", "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)", "reason": "Odin 4.41.0 (PR #918) initializes a server that refuses the probe with an unrecognized 4xx, which this case's probe-404-empty row forbids; Odin's versions of its rows run in tests/test_desktop_odin_4410_mcp_client_eras.py", "source_path": "tests/test_mcp_client_eras.py", "source_sha256": "62c51bc82631c0554f09138ceccf7461c069e7231da58377ca55751a8cdc73a8"},
+    ],
 }
 
 
