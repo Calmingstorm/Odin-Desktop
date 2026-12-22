@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from src.discord.channel_state import ChannelStateRegistry
 from src.discord.response_guards import StuckLoopTracker
 from src.discord.tool_loop import CHAT_POLICY, ToolLoopRunner, _ChatTurn
+from src.llm.context_compressor import SurfaceBoundary
 from src.llm.errors import LLMRequestError
 from src.trajectories.saver import TrajectoryTurn
 from src.turn_state.durability import TurnDurability
@@ -150,6 +151,85 @@ def _runner(gateway) -> ToolLoopRunner:
 
     runner._llm_error_done = _fake_error_done
     return runner
+
+
+class TestLoopRescue:
+    def _loop_state(self, messages) -> SimpleNamespace:
+        boundary = SurfaceBoundary(request_start=2)
+        return SimpleNamespace(
+            messages=messages,
+            system_prompt="sys",
+            tools=[],
+            _boundary=boundary,
+            _char_latch=None,
+            context_recoveries=[],
+            _iteration_index=0,
+        )
+
+    async def test_loop_overflow_rescues_and_latches_on_acceptance(self):
+        prev = [
+            {"role": "user", "content": "Previous iteration results:\n" + "p" * 400_000},
+            {"role": "assistant", "content": "Understood, I have the context."},
+        ]
+        prompt = [{"role": "user", "content": "GOAL: keep going"}]
+        calls = {"n": 0}
+
+        class _Client(SimpleNamespace):
+            async def chat_with_tools(self, *, messages, system, tools, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise _overflow()
+                return SimpleNamespace(
+                    text="ok",
+                    tool_calls=[],
+                    stop_reason="end_turn",
+                    provenance_provider="codex",
+                    provenance_model="gpt-5.6-sol",
+                    provenance_reasoning_effort="xhigh",
+                )
+
+        client = _Client(model="gpt-5.6-sol", reasoning_effort="xhigh")
+
+        class _LoopGateway(_Gateway):
+            def __init__(self):
+                super().__init__(None)
+                self.client = client
+
+        gw = _LoopGateway()
+        runner = _runner(gw)
+        st = self._loop_state(prev + prompt)
+        kind, _val = await runner._call_loop_llm(st)
+        assert kind == "ok"
+        assert calls["n"] == 2
+        assert st._char_latch is not None
+        # #826: the first rung's target exceeds this payload, so it would come back
+        # unchanged; it is recorded and skipped, and the next rung's shrunk payload
+        # is the one resent.
+        assert [r["trigger"] for r in st.context_recoveries] == ["overflow", "overflow"]
+        assert [r.get("unchanged") for r in st.context_recoveries] == [True, None]
+        shrunk = st.context_recoveries[1]
+        assert shrunk["compressed_chars"] < shrunk["original_chars"]
+        # The current autonomous prompt survived verbatim.
+        assert st.messages[-1] == prompt[0]
+
+
+class TestChatProtectedEnvelopeOverflow:
+    async def test_overflow_that_cannot_fit_protected_envelope_fails_honestly(self):
+        gw = _Gateway(lambda n, messages: (_ for _ in ()).throw(_overflow()))
+        st = _chat_state(
+            [
+                {"role": "developer", "content": "preamble"},
+                {"role": "user", "content": "q" * 500_000},
+            ]
+        )
+        kind, _val = await _runner(gw)._call_llm(st)
+        assert kind == "done"
+        # #826: the first rung fits the payload unchanged, so the same request is not
+        # sent again; the next rung cannot fit the protected envelope and the turn
+        # fails honestly after the one rejected call.
+        assert len(gw.calls) == 1
+        assert st._trajectory.context_recoveries[0]["unchanged"] is True
+        assert st._trajectory.context_recoveries[-1]["fits"] is False
 
 
 class TestSkippedRungCheckpoint:
