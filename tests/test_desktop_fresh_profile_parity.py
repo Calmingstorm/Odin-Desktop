@@ -54,8 +54,8 @@ def test_extraction_data_covers_every_difference(observed, tmp_path):
         json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n")
     assert result["deltas"]
     # 38 reviewed deltas plus step 7's four D10 webhook ingress settings, D20's
-    # auxiliary model (1.0.5) and D21's live_updates switch (1.12.0).
-    assert len(result["deltas"]) == 44
+    # auxiliary model (1.0.5), D21's live_updates switch (1.12.0) and D22's app list (1.13.0).
+    assert len(result["deltas"]) == 45
     assert all(row["approval"]["status"] == "approved" for row in result["deltas"])
     old_deltas = parity.expand_deltas(json.loads((ROOT / parity.PROOF).read_text())["deltas"])
     socket_key = "settings.tools.ssh_pool.socket_dir"

@@ -29,8 +29,9 @@ PINNED_DOCS = {
     # D17 owner-admin parity and byte-identical safety selections, main 8a4b7e27.
     "docs/design/reuse-map.md": "5d63d2982bcca0c45714f94152deb94082151e19239007b5de3a3586d5c9f111",
     "docs/design/prompt-changes.md": (
-        # D19 part E approved on main 3fac196e; D7/D18 bytes remain unchanged.
-        "3e685af175e5195c489ae4af3f4d08fe2fcfbd20050002428047573d972f4b12"
+        # D19 part E approved on main 3fac196e; D7/D18 bytes remain unchanged. 1.13.0 adds one
+        # row under D19's standing rule (the answer while every skill reloads).
+        "3cdcd97c06c564ac1a515c035b6125b3135666a2a4332b997d4f164cb91667c1"
     ),
     "docs/discussion/06-odin-round3.md": (
         "20899b40218b801d5ff3373bde716bee4a1a9738452c90a9f3728d4721a939c0"

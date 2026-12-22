@@ -151,7 +151,7 @@ ODIN_431_434_MODULE_EDITS = {
          'onfig, "email", None)\n'),
     ),
 }
-# Odin 4.39.0's own edit, carried in Desktop 1.13.0: the direct-text lane sends a reasoning
+# Odin 4.37.0's own edit (#785), carried in Desktop 1.13.0: the direct-text lane sends a reasoning
 # effort the owner chose to an OpenAI-compatible provider.
 ODIN_437_441_MODULE_EDITS = {
     'llm_gateway': (

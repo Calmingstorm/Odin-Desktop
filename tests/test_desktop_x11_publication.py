@@ -306,7 +306,8 @@ async def test_real_core_catalog_live_activation(tmp_path, private_x11):
         assert not computer_names & await model_turn("disabled")
         schema = (await request(reader, writer, "settings.schema"))["result"]
         assert [field["path"] for field in schema["fields"]
-                if field["path"].startswith("computer.")] == ["computer.enabled"]
+                if field["path"].startswith("computer.")] == [
+            "computer.enabled", "computer.open_app_allowlist"]
         changed = await request(reader, writer, "computer.activation.set", {
             "expected_revision": schema["revision"],
             "changes": [{"path": "computer.enabled", "value": True}]})
