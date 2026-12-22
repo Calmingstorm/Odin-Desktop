@@ -17,6 +17,12 @@ from typing import Any
 
 import aiohttp
 
+from ..config.persistence import (
+    DELETE_CONFIG_PATH,
+    keep_placeholders,
+    preserve_submitted,
+    resolve_submitted,
+)
 from ..config.schema import OpenAICompatibleConfig, PersonalityConfig, PersonalityPreset
 from ..llm.model_ref import parse_model_ref
 from ..llm.system_prompt import PERSONALITY_PRESETS, register_user_presets
@@ -76,7 +82,9 @@ class ModelSettingsService:
                     ) if k in params}
                     candidate = self._candidate("agents", submitted).agents
                     dumped = candidate.model_dump(mode="json")
-                    changes = [(("agents", k), dumped[k]) for k in submitted]
+                    changes = preserve_submitted(
+                        [(("agents", k), dumped[k]) for k in submitted], {"agents": submitted}
+                    )
                     self._save(changes, method, params)
                     if submitted:
                         self._invalidate_catalog()
@@ -104,7 +112,7 @@ class ModelSettingsService:
 
     def _candidate(self, section, updates):
         values = self.settings.config.model_dump()
-        values[section].update(updates)
+        values[section].update(resolve_submitted(updates))
         return type(self.settings.config).model_validate(values)
 
     def _save(self, changes, method, params):
@@ -125,7 +133,7 @@ class ModelSettingsService:
             confirm(changes)
 
     async def _main_set(self, params):
-        parsed = parse_model_ref(params.get("model"), allow_auto=False)
+        parsed = parse_model_ref(resolve_submitted(params.get("model")), allow_auto=False)
         if not parsed.is_concrete:
             raise _error("bad_request", "model must be a concrete model reference")
         model = parsed.render()
@@ -143,7 +151,7 @@ class ModelSettingsService:
         if not callable(switch):
             raise _error("unavailable", "Main-model runtime owner is unavailable")
         changes = [
-            (("llm_provider", "model"), model),
+            (("llm_provider", "model"), keep_placeholders(params["model"], model)),
             (("llm_provider", "active_provider"), provider),
         ]
         if "reasoning_effort" in params:
@@ -202,11 +210,14 @@ class ModelSettingsService:
         current = self.settings.config.personality
         rebuild = True
         if method == "personality.set":
+            typed = {k: params.get(k, "odin" if k == "preset" else "") for k in (
+                "preset", "custom_name", "custom_identity", "custom_voice"
+            )}
             desired = PersonalityConfig(
-                **{k: params.get(k, "odin" if k == "preset" else "") for k in (
-                    "preset", "custom_name", "custom_identity", "custom_voice"
-                )}, user_presets=current.user_presets,
+                **resolve_submitted(typed), user_presets=current.user_presets,
             )
+            stored = keep_placeholders(typed, desired.model_dump(include=set(typed)))
+            changes = [(("personality", k), v) for k, v in stored.items()]
             result = {"status": "updated", "preset": desired.preset}
         else:
             presets = dict(current.user_presets)
@@ -224,10 +235,12 @@ class ModelSettingsService:
                 # create: true never replaces a saved preset (checked under the settings lock).
                 if params.get("create") is True and name in presets:
                     raise _error("conflict", "a preset with this name already exists")
-                presets[name] = PersonalityPreset(
-                    name=params.get("display_name", name),
-                    identity=params.get("identity", ""), voice=params.get("voice", ""),
-                )
+                typed = {"name": params.get("display_name", name),
+                         "identity": params.get("identity", ""), "voice": params.get("voice", "")}
+                presets[name] = PersonalityPreset(**resolve_submitted(typed))
+                stored = keep_placeholders(typed, presets[name].model_dump())
+                changes = [(("personality", "user_presets", name, k), v)
+                           for k, v in stored.items()]
                 result = {"status": "saved", "name": name}
             else:
                 if name in PERSONALITY_PRESETS:
@@ -235,16 +248,16 @@ class ModelSettingsService:
                 if name not in presets:
                     raise _error("not_found", "preset not found")
                 del presets[name]
+                changes = [(("personality", "user_presets", name), DELETE_CONFIG_PATH)]
                 result = {"status": "deleted", "name": name}
             rebuild = current.preset == name
             update = {"user_presets": presets}
             if method.endswith("delete") and rebuild:
                 update["preset"] = "odin"
+                changes.append((("personality", "preset"), "odin"))
             desired = PersonalityConfig.model_validate({**current.model_dump(), **update})
-        dumped = desired.model_dump(mode="json")
-        changes = [(("personality", k), v) for k, v in dumped.items()]
         self._save(changes, "settings.set", params)
-        register_user_presets(dumped["user_presets"])
+        register_user_presets(desired.model_dump(mode="json")["user_presets"])
         if rebuild:
             prompt = getattr(self.provider, "prompt_builder", None)
             if prompt is not None:

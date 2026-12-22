@@ -162,6 +162,20 @@ class NonRetryableScheduleError(RuntimeError):
     """A failed scheduled effect that automation must never replay."""
 
 
+class FailureNotReplayedError(NonRetryableScheduleError):
+    """A run that is known to have failed: no retry, and the schedule keeps its next time.
+
+    Unlike an unknown outcome, nothing here needs manual resolution, so Desktop
+    records a failure and leaves the schedule running, as Odin does.
+    """
+
+
+def _outcome_unknown(error: BaseException) -> bool:
+    return isinstance(error, NonRetryableScheduleError) and not isinstance(
+        error, FailureNotReplayedError
+    )
+
+
 class ConnectionReason(StrEnum):
     AVAILABLE = "available"
     DISCONNECTED = "disconnected"
@@ -1317,6 +1331,10 @@ class Scheduler:
     def list_all(self) -> list[dict]:
         return copy.deepcopy(self._schedules)
 
+    def is_running(self, schedule_id: str) -> bool:
+        """Include replay-safe actions and retries, which have no durable start marker."""
+        return schedule_id in self._in_flight
+
     async def reset_failures(self, schedule_id: str) -> dict | None:
         """Reset failure counters and cancel pending retries for a schedule."""
         async with self._lock:
@@ -1327,7 +1345,13 @@ class Scheduler:
                     s["retry_count"] = 0
                     s["last_error"] = None
                     s["last_error_at"] = None
-                    s.pop("retry_at", None)
+                    if s.pop("retry_at", None) and s.get("one_time"):
+                        # The retry masked the original due slot. Don't expose
+                        # it to the tick again, or cancel a future slot after
+                        # a failed early Run now.
+                        slot = self._parse_persisted_time(s.get("next_run"))
+                        if slot is not None and slot <= datetime.now(UTC).replace(tzinfo=None):
+                            s.pop("next_run", None)
                     s["_revision"] = s.get("_revision", 0) + 1
                     s["_execution_revision"] = s.get("_execution_revision", 0) + 1
                     await self._publish(candidate)
@@ -1533,14 +1557,14 @@ class Scheduler:
                 target["next_run"] = _cron_next_run(target["cron"], target.get("timezone"))
 
             elif resumed and target.get("one_time"):
-                # A never-run instant elapsed while paused is spent. If the
-                # schedule ran and failed, its retry timestamp is authoritative
-                # instead, so the reason must not claim it never ran.
+                # last_run survives timing changes. Only an actual retry
+                # supersedes the current slot; a terminal failure has neither
+                # a retry nor a next_run to quarantine.
                 run_at_value = target.get("run_at")
                 parsed_run_at = self._parse_persisted_time(run_at_value)
                 now_naive = datetime.now(UTC).replace(tzinfo=None)
-                if target.get("last_run"):
-                    retry_value = target.get("retry_at")
+                retry_value = target.get("retry_at")
+                if target.get("last_run") and retry_value:
                     parsed_retry = self._parse_persisted_time(retry_value)
                     if parsed_retry is not None and now_naive >= parsed_retry:
                         self._quarantine_schedule(target, (
@@ -1548,7 +1572,10 @@ class Scheduler:
                             f"{retry_value!r} passed while paused; set a new run_at "
                             "to re-arm it"
                         ))
-                elif parsed_run_at is not None and now_naive >= parsed_run_at:
+                elif (
+                    target.get("next_run") and parsed_run_at is not None
+                    and now_naive >= parsed_run_at
+                ):
                     self._quarantine_schedule(target, (
                         f"One-time schedule was not run because run_at {run_at_value!r} "
                         "passed while it was paused; set a new run_at to re-arm it"
@@ -1842,6 +1869,10 @@ class Scheduler:
                     return False
             elif self._tracks_run_start(schedule):
                 await self._mark_run_started(schedule)
+            if not (scheduled and schedule.get("retry_at")):
+                # Not a retry of an earlier run, so it has all its retries:
+                # one run that used them up must not leave later ones without.
+                schedule["retry_count"] = 0
             identity = self._execution_identity(schedule)
             nonce = uuid.uuid4().hex
             self._active_execution_nonces.add(nonce)
@@ -2004,11 +2035,7 @@ class Scheduler:
                 schedule_id=schedule["id"],
                 description=schedule.get("description", ""),
                 action=schedule.get("action", ""),
-                status=(
-                    "unknown"
-                    if self.desktop_recovery and isinstance(e, NonRetryableScheduleError)
-                    else "failure"
-                ),
+                status="unknown" if self.desktop_recovery and _outcome_unknown(e) else "failure",
                 duration_ms=duration_ms,
                 **({"run_binding": schedule["run_binding"]} if self.desktop_recovery else {}),
                 error=_failure_text(e),
@@ -2080,9 +2107,7 @@ class Scheduler:
         schedule["last_error"] = _failure_text(error)[:500]
         schedule["last_error_at"] = now.isoformat()
         if self.desktop_recovery:
-            schedule["settlement"] = (
-                "unknown" if isinstance(error, NonRetryableScheduleError) else "failure"
-            )
+            schedule["settlement"] = "unknown" if _outcome_unknown(error) else "failure"
             schedule["last_run_binding"] = copy.deepcopy(schedule.get("run_binding"))
 
         max_retries = schedule.get("max_retries", DEFAULT_MAX_RETRIES)
@@ -2090,13 +2115,15 @@ class Scheduler:
 
         if isinstance(error, NonRetryableScheduleError):
             schedule.pop("retry_at", None)
-            if self.desktop_recovery:
+            unknown = _outcome_unknown(error)
+            if self.desktop_recovery and unknown:
                 self._quarantine_schedule(schedule, str(error))
             if schedule.get("one_time"):
                 schedule.pop("next_run", None)
             log.error(
-                "Schedule %s requires manual resolution and will not be retried: %s",
+                "Schedule %s %s and will not be retried: %s",
                 schedule["id"],
+                "requires manual resolution" if unknown else "failed",
                 error,
             )
         elif max_retries > 0 and retry_count < max_retries:

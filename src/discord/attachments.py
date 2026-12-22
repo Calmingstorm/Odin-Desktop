@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 from ..llm.secret_scrubber import scrub_output_secrets
 from ..odin_log import get_logger
 from ..tools.media_result import BinaryAttachment
+from ..tools.text_content import decode_text_file, is_binary
 
 if TYPE_CHECKING:
     from ..audio import AudioEvidence
@@ -235,6 +236,34 @@ async def _read_chat_binary(att: Any) -> bytes:
     return await att.read()
 
 
+@dataclass(frozen=True)
+class _Fetched:
+    """An attachment already downloaded to see what it is; reading it again is free."""
+
+    filename: str
+    size: int
+    content_type: str | None
+    data: bytes = field(repr=False)
+
+    async def read(self) -> bytes:
+        return self.data
+
+
+async def _tell_typescript_from_video(att: Any) -> tuple[Any, bool]:
+    """Whether a ``.ts`` file declared as a video is source code, and the file.
+
+    Windows and macOS call every ``.ts`` file an MPEG transport stream, so only
+    its bytes can tell. A failed download is left to the video path to report.
+    """
+    try:
+        data = await _read_chat_binary(att)
+    except Exception:
+        return att, False
+    is_source = not is_binary(att.content_type, data)
+    content_type = "text/plain" if is_source else att.content_type
+    return _Fetched(att.filename, att.size, content_type, data), is_source
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -401,6 +430,9 @@ class AttachmentProcessor:
             filename = att.filename
             ext = _get_ext(filename)
             kind = _media_kind(att, voice=audio.voice) if audio is not None else None
+            if kind == "video" and ext == ".ts":
+                att, is_source = await _tell_typescript_from_video(att)
+                kind = None if is_source else kind
             if kind is not None:
                 await self._handle_binary(
                     att, conversation_id, request_id, text_parts, result,
@@ -409,11 +441,10 @@ class AttachmentProcessor:
                 continue
 
             # Images
-            is_image = ext in _IMAGE_EXTENSIONS or (
-                att.content_type and att.content_type in _IMAGE_MEDIA_TYPES
-            )
-            if is_image:
-                await self._handle_image(att, ext, text_parts, result)
+            if is_still_image(att):
+                await self._handle_image(
+                    att, ext, conversation_id, request_id, text_parts, result,
+                )
                 continue
 
             # PDFs
@@ -508,13 +539,26 @@ class AttachmentProcessor:
         result.audio_receipts.append(AudioAttachmentReceipt(index, filename, item=block["audio"]))
         text_parts.append(receipt)
 
+    async def _save_over_limit(
+        self, att: AttachmentStream, kind: str, limit: int, purpose: str,
+        conversation_id: str, request_id: str,
+        text_parts: list[str], result: AttachmentResult,
+    ) -> None:
+        """Too large to show or unpack here, but saved so tools can work on it."""
+        text_parts.append(
+            f"[{kind}: {att.filename} ({att.size / 1024 / 1024:.1f} MB, over the "
+            f"{limit / 1024 / 1024:.1f} MB limit for {purpose})]"
+        )
+        await self._handle_binary(att, conversation_id, request_id, text_parts, result)
+
     async def _handle_image(
-        self, att: AttachmentStream, ext: str,
+        self, att: AttachmentStream, ext: str, conversation_id: str, request_id: str,
         text_parts: list[str], result: AttachmentResult,
     ) -> None:
         if att.size > self.image_max_bytes:
-            text_parts.append(
-                f"[Image: {att.filename} ({att.size / 1024 / 1024:.1f} MB, exceeds limit)]"
+            await self._save_over_limit(
+                att, "Image", self.image_max_bytes, "showing it directly",
+                conversation_id, request_id, text_parts, result,
             )
             return
         try:
@@ -537,8 +581,9 @@ class AttachmentProcessor:
         text_parts: list[str], result: AttachmentResult,
     ) -> None:
         if att.size > self.pdf_max_bytes:
-            text_parts.append(
-                f"[PDF: {att.filename} ({att.size / 1024 / 1024:.1f} MB, exceeds limit)]"
+            await self._save_over_limit(
+                att, "PDF", self.pdf_max_bytes, "reading it directly",
+                conversation_id, request_id, text_parts, result,
             )
             return
         try:
@@ -584,9 +629,11 @@ class AttachmentProcessor:
     ) -> None:
         try:
             data = await att.read()
-            text = data.decode("utf-8", errors="replace")
+            text, encoding = decode_text_file(data, att.content_type)
             digest = _sha256(data)
 
+            # Named so that a wrong guess can be seen and corrected.
+            read_as = f" Read as {encoding}, not UTF-8." if encoding else ""
             intent_note = ""
             if intent == AttachmentIntent.INGEST_KNOWLEDGE:
                 intent_note = (" User requested knowledge ingestion; use ingest_document if "
@@ -596,7 +643,7 @@ class AttachmentProcessor:
                 preview = _preview_text(text, ext, self.preview_max_chars)
                 text_parts.append(
                     f"**Attached file: {att.filename}**\n```\n{preview}\n```\n"
-                    f"[File read for current task.{intent_note}]"
+                    f"[File read for current task.{read_as}{intent_note}]"
                 )
             else:
                 save_path = self._save(att, data, conversation_id, request_id)
@@ -611,7 +658,7 @@ class AttachmentProcessor:
                     f"Saved to: `{save_path}`\n"
                     f"SHA256: `{digest[:16]}...`\n"
                     f"```\n{preview}\n```\n"
-                    f"[Large file previewed for current task. "
+                    f"[Large file previewed for current task.{read_as} "
                     f"Full file available at the saved path for read_file.{intent_note}]"
                 )
                 result.saved_files.append(SavedAttachment(
@@ -628,8 +675,9 @@ class AttachmentProcessor:
         text_parts: list[str], result: AttachmentResult,
     ) -> None:
         if att.size > self.archive_max_bytes:
-            text_parts.append(
-                f"[Archive: {att.filename} ({att.size / 1024 / 1024:.1f} MB, exceeds limit)]"
+            await self._save_over_limit(
+                att, "Archive", self.archive_max_bytes, "unpacking it directly",
+                conversation_id, request_id, text_parts, result,
             )
             return
         try:
@@ -770,9 +818,11 @@ class AttachmentProcessor:
             if p.stat().st_size > self.archive_preview_file_max_bytes:
                 continue
             try:
-                content = p.read_text(errors="replace")[:2000]
+                text, encoding = decode_text_file(p.read_bytes())
+                content = text.replace("\r\n", "\n").replace("\r", "\n")[:2000]
+                read_as = f" (read as {encoding}, not UTF-8)" if encoding else ""
                 rel = p.relative_to(extract_dir)
-                preview = f"--- {rel} ---\n{content}"
+                preview = f"--- {rel}{read_as} ---\n{content}"
                 if total_chars + len(preview) > self.archive_preview_total_chars:
                     break
                 previews.append(preview)

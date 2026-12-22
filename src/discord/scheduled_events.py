@@ -21,9 +21,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..odin_log import get_logger
-from ..scheduler.scheduler import NonRetryableScheduleError
+from ..scheduler.scheduler import FailureNotReplayedError, NonRetryableScheduleError
 from ..tools import ToolResult
 from ..tools.nested_payload import validate_nested_payload
+from ..tools.output_delivery import DeliveredOutput
+from ..tools.runtime_delivery import complete_output_text
+from .background_task import _check_condition, _is_error_output
 from .mcp_dispatch import uncertain_outcome as mcp_uncertain_outcome
 from .response_guards import scrub_response_secrets
 
@@ -62,6 +65,18 @@ async def _publish_notice(conversation_id: str, text: str) -> None:
     raise NonRetryableScheduleError(
         "Conversation publication is unavailable until Phase 2; do not replay the producer."
     )
+
+# Tools whose failures this release reports for the first time (#764, #805, #808,
+# #809). A failed one ends its scheduled run without a replay by the schedule's
+# retries, as before, when these failures read as successes: a search engine's
+# refusal does not clear within a retry delay, and a browser action, list change,
+# skill change or knowledge import may already have taken effect. The schedule
+# runs again at its next regular time.
+FAILURES_NOT_REPLAYED = frozenset({
+    "web_search", "browser_click", "browser_fill", "browser_evaluate", "manage_list",
+    "create_skill", "edit_skill", "delete_skill", "enable_skill", "disable_skill",
+    "export_skill", "skill_status", "bulk_ingest_knowledge",
+})
 
 # Disk and memory probe for the infrastructure digest, by the target's declared
 # OS. Stock macOS df has no --exclude-type and macOS has no `free`. Its df -I
@@ -327,25 +342,33 @@ class ScheduledEventHandlers:
             scheduled_dispatch.reset(scheduled_token)
 
         if isinstance(result, ToolResult):
+            from dataclasses import replace
+
             from ..audio.delivery import text_only
 
+            delivered = result.output
             result = text_only(result)
             if result.image_blocks:
                 # Typed media keeps its status and metadata; the text-only post
                 # says its images were left out.
-                from dataclasses import replace
-
                 from ..tools.media_result import omission_note
 
-                return replace(result, output=f"{result.output}\n"
-                                              f"{omission_note(len(result.image_blocks))}")
+                note = omission_note(len(result.image_blocks))
+                result = replace(result, output=f"{result.output}\n{note}")
+            if isinstance(delivered, DeliveredOutput) and result.output is not delivered:
+                # An omission note changes only the preview, not the retained body.
+                annotated = DeliveredOutput(
+                    result.output, evidence_digest=delivered.evidence_digest,
+                )
+                annotated.retained_text_id = delivered.retained_text_id
+                annotated.truncated = delivered.truncated
+                result = replace(result, output=annotated)
             return result
         from ..tools.media_result import media_safe_text
-        from .background_task import _is_error_output
 
         # A scheduled post is text only: an image result reads as an omission
         # note, never as its base64 pixels.
-        output = media_safe_text(result)
+        output = result if isinstance(result, DeliveredOutput) else media_safe_text(result)
         failed = _is_error_output(output)
         return ToolResult(
             output=output, ok=not failed,
@@ -365,6 +388,15 @@ class ScheduledEventHandlers:
             raise NonRetryableScheduleError("Foreign scheduled tool binding")
         return await self._dispatch_tool(message, tool_name, tool_input)
 
+    def _scheduled_output_text(
+        self, result: str | ToolResult, conversation_id: str, requester_id: str | None,
+    ) -> str | None:
+        """Read in the same requester/conversation scope as scheduled dispatch."""
+        return complete_output_text(
+            self._tool_executor, result, user_id=requester_id or "scheduler",
+            channel_id=conversation_id,
+        )
+
     async def _run_scheduled_workflow(
         self,
         channel: str,
@@ -377,13 +409,17 @@ class ScheduledEventHandlers:
         steps = schedule.get("steps", [])
         desc = schedule.get("description", "Workflow")
         results: list[str] = []
-        prev_output = ""
+        condition_source: str | ToolResult = ""
         workflow_ok = True
+        not_replayed = ""
         nested_validated = bool(schedule.get("_nested_payload_validated"))
         catalog = self._tool_loop._tool_catalog.merged_definitions() if nested_validated else []
         # Scheduled work runs under the identity of whoever created the schedule, so
         # tool/host scope applies; missing identity is not owner authorization.
         req_id = schedule.get("requester_id") or None
+
+        def _summary() -> str:
+            return f"**Workflow: {desc}**\n" + "\n".join(results)
 
         for i, step in enumerate(steps):
             tool_name = step["tool_name"]
@@ -420,24 +456,28 @@ class ScheduledEventHandlers:
                         workflow_ok = False
                         break
             condition = step.get("condition")
-            step_desc = step.get("description", tool_name)
+            step_desc = str(step.get("description") or tool_name)
 
             # Evaluate condition against previous step's output
             if condition:
-                if condition.startswith("!"):
-                    # Negated condition: skip if substring IS present
-                    if condition[1:].lower() in prev_output.lower():
-                        results.append(
-                            f"**Step {i + 1}** (`{step_desc}`): skipped (condition `{condition}` met)"  # noqa: E501
-                        )
-                        continue
-                else:
-                    # Normal condition: skip if substring is NOT present
-                    if condition.lower() not in prev_output.lower():
-                        results.append(
-                            f"**Step {i + 1}** (`{step_desc}`): skipped (condition `{condition}` not met)"  # noqa: E501
-                        )
-                        continue
+                previous = self._scheduled_output_text(condition_source, channel, req_id)
+                if previous is None:
+                    results.append(
+                        f"**Step {i + 1}**: FAILED to evaluate condition: "
+                        "previous step's full output unavailable."
+                    )
+                    if step.get("on_failure", "abort") == "abort":
+                        workflow_ok = False
+                        results.append("Workflow aborted due to step failure.")
+                        break
+                    continue
+                if not _check_condition(condition, previous):
+                    reason = "met" if condition.startswith("!") else "not met"
+                    results.append(
+                        f"**Step {i + 1}** (`{step_desc}`): skipped (condition `{condition}` "
+                        f"{reason})"
+                    )
+                    continue
 
             try:
                 req_name = schedule.get("requester") or schedule.get("created_by") or "scheduler"
@@ -453,6 +493,7 @@ class ScheduledEventHandlers:
                 # Extract agent_id from spawn confirmation and wait for completion so the
                 # workflow reports what the agent did, not just that it was spawned.
                 render_markdown = False
+                agent_condition_text = None
                 if tool_name == "spawn_agent" and isinstance(result, ToolResult) and result.ok:
                     result_str = str(result)
                     id_match = re.search(r"\(ID:\s*`([^`]+)`\)", result_str)
@@ -468,6 +509,7 @@ class ScheduledEventHandlers:
                             timeout=float(step_timeout) if step_timeout is not None else None,
                         )
                         agent_ok = agent_data["status"] == "completed"
+                        agent_condition_text = agent_data.get("condition_text")
                         result = ToolResult(output=agent_text, ok=agent_ok, tool_name="spawn_agent")
                         if agent_ok and agent_data["empty_result"]:
                             result = ToolResult(
@@ -477,13 +519,31 @@ class ScheduledEventHandlers:
                             )
                         render_markdown = True
 
-                prev_output = str(result)
+                condition_source = (
+                    agent_condition_text if agent_condition_text is not None else result
+                )
 
                 if isinstance(result, ToolResult) and (
                     mcp_uncertain_outcome(result) or result.uncertain_outcome
                 ):
+                    kind = "MCP step" if mcp_uncertain_outcome(result) else "step"
+                    try:
+                        # Best effort, all of it: building or posting the report can
+                        # never make this run replayable.
+                        results.append(
+                            f"**Step {i + 1}** (`{step_desc}`): OUTCOME UNKNOWN\n```\n"
+                            f"{str(result)[:1600]}\n```"
+                        )
+                        results.append(
+                            f"**Step {i + 1}** (`{step_desc[:200]}`): OUTCOME UNKNOWN. "
+                            "Workflow stopped: this step may have taken effect, so it is not "
+                            "replayed. Check its result before running the workflow again."
+                        )
+                        await _publish_notice(channel, scrub_response_secrets(_summary()))
+                    except Exception:
+                        log.warning("Failed to post the unknown-outcome workflow report")
                     raise NonRetryableScheduleError(
-                        f"Scheduled MCP step {tool_name} has an unknown outcome; "
+                        f"Scheduled {kind} {tool_name} has an unknown outcome; "
                         "manual resolution is required"
                     )
 
@@ -494,6 +554,8 @@ class ScheduledEventHandlers:
                     on_failure = step.get("on_failure", "abort")
                     if on_failure == "abort":
                         workflow_ok = False
+                        if tool_name in FAILURES_NOT_REPLAYED:
+                            not_replayed = tool_name
                         results.append("Workflow aborted due to step failure.")
                         break
                 elif render_markdown:
@@ -512,15 +574,24 @@ class ScheduledEventHandlers:
                     results.append("Workflow aborted due to step failure.")
                     break
 
-        summary = "\n".join(results)
-        text = f"**Workflow: {desc}**\n{summary}"
+        text = _summary()
         try:
             await _publish_notice(channel, scrub_response_secrets(text))
         except NonRetryableScheduleError:
             raise
         except Exception as e:
+            if not_replayed:
+                raise FailureNotReplayedError(
+                    f"Scheduled workflow step {not_replayed} failed and is not replayed; "
+                    f"posting the results also failed: {e}"
+                ) from e
             raise RuntimeError(f"Failed to post workflow results: {e}") from e
 
+        if not_replayed:
+            raise FailureNotReplayedError(
+                f"Scheduled workflow step {not_replayed} failed; it is not replayed "
+                "automatically and runs again at the schedule's next time"
+            )
         return workflow_ok
 
     async def _on_schedule_failure(self, schedule: dict, consecutive: int) -> None:
@@ -661,11 +732,13 @@ class ScheduledEventHandlers:
                         if self._publish_report is None or active is None:
                             raise NonRetryableScheduleError("Stored report publication unavailable")
                         try:
-                            # The pagination service parses JSON first and scrubs
-                            # only validated strings that can reach presentation.
-                            await self._publish_report(
-                                active[1], report_format, str(result), tool_name
-                            )
+                            # The delivery envelope is not the producer's JSON. The
+                            # pagination service parses the complete output first and
+                            # scrubs only validated strings that can reach presentation.
+                            raw = self._scheduled_output_text(result, channel, req_id)
+                            if raw is None:
+                                raise ValueError("Scheduled report full output unavailable.")
+                            await self._publish_report(active[1], report_format, raw, tool_name)
                         except (NotImplementedError, NonRetryableScheduleError) as e:
                             raise NonRetryableScheduleError(
                                 "Scheduled report publication unavailable; "

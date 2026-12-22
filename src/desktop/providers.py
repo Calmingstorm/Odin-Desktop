@@ -600,7 +600,7 @@ class ProviderOwner(LLMGateway):
                     if provider not in {"codex", "compat"}:
                         return {"error": "This provider does not accept reasoning effort"}
                     section.reasoning_effort = reasoning_effort
-                config = type(config).model_validate(config.model_dump())
+                config = type(config).model_validate(config.model_dump_for_update())
                 change = await self._prepare_graph_async(config, {provider}, require=provider)
                 await change.qualify()
                 if callable(persist):

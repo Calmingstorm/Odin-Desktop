@@ -28,7 +28,13 @@ from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import ValidationError
 
-from ..config.persistence import DELETE_CONFIG_PATH, _config_file_lock, _patch_config_paths
+from ..config.persistence import (
+    DELETE_CONFIG_PATH,
+    _config_file_lock,
+    _patch_config_paths,
+    keep_placeholders,
+    resolve_submitted,
+)
 from ..config.schema import MCPConfig, MCPServerConfig
 from ..permissions.persistence import write_private_atomic
 from ..tools.mcp.errors import MCPConfigError
@@ -416,6 +422,7 @@ class MCPService:
         marker_name = None
         unavailable = self._unavailable.copy()
         path = ("mcp",)
+        typed = {}
         # A keyring relock cannot prevent revocation of already-adopted servers.
         revoke_unstarted = (not self._started and method == "mcp.set_global_enabled"
                             and params.get("enabled") is False)
@@ -489,6 +496,17 @@ class MCPService:
                         "Reconnect with mcp.reconnect and an unlocked profile keyring "
                         "before credential edits",
                     )
+                if method == "mcp.save":
+                    # ``${VAR}`` in a public field takes effect at once and stays in the
+                    # file as typed (Odin 4.37.0). Keyring values are never expanded.
+                    typed = {field: params[field] for field in _PUBLIC_FIELDS if field in params}
+                    try:
+                        params = {**params, **resolve_submitted(typed)}
+                    except ValueError:
+                        raise MethodError(
+                            "bad_request",
+                            "The MCP server names an environment variable that is not set",
+                        ) from None
                 self._patch_server(method, params, value)
                 try:
                     row = MCPServerConfig.model_validate(value)
@@ -509,6 +527,8 @@ class MCPService:
                     public["url"] = _public_url(raw_url) if raw_url else ""
                 except ValueError:
                     raise MethodError("bad_request", "Invalid MCP endpoint") from None
+                if raw_url != public["url"]:
+                    typed.pop("url", None)
                 if len(raw_url.encode()) > 65536:
                     raise MethodError("bad_request", "MCP endpoint exceeds keyring bounds")
                 if method != "mcp.set_enabled":
@@ -537,6 +557,10 @@ class MCPService:
             if path[-1] in desired.mcp.servers else DELETE_CONFIG_PATH
         )
         changes = [(path, value)]
+        if len(path) == 3 and value is not DELETE_CONFIG_PATH:
+            # Field by field, so a field this edit leaves alone keeps its ``${VAR}``.
+            changes = [((*path, key), item)
+                       for key, item in keep_placeholders(typed, value).items()]
         if method == "mcp.set_limits":
             changes = [(("mcp", key), getattr(desired.mcp, key)) for key in values]
         previous = {}

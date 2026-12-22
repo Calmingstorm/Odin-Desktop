@@ -77,7 +77,8 @@ TOOLS_SECTION: list[dict] = [
         "is_core": True,
         "description": (
             "Searches audit log of tool executions, one result per call: '[date] tool_name by "
-            "user (approved or denied, Nms, outcome)'. Filterable by tool, user, host, keyword, "
+            "user (approved or denied, Nms, outcome)'. Matching events such as web actions and "
+            "schedule triggers appear separately. Filterable by tool, user, host, keyword, "
             "date, status, errors, duration."
         ),
         "input_schema": {
@@ -104,7 +105,7 @@ TOOLS_SECTION: list[dict] = [
                 },
                 "date": {
                     "type": "string",
-                    "description": "Filter by date prefix (e.g. '2026-03-12')",
+                    "description": "Filter by UTC date prefix (e.g. '2026-03-12')",
                 },
                 "status": {
                     "type": "string",
@@ -123,7 +124,10 @@ TOOLS_SECTION: list[dict] = [
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Max calls returned (default 20)",
+                    "description": (
+                        "Max calls returned (default 20), plus up to that many matching "
+                        "events encountered while searching for the calls"
+                    ),
                 },
             },
         },

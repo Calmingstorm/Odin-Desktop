@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime
 
-from ...audit.call_search import SearchFilters, search_calls
+from ...audit.call_search import CallGroup, SearchFilters, search_calls
 from ...llm.secret_scrubber import scrub_output_secrets
 from ...odin_log import get_logger
 from ...search.errors import InvalidSearchQuery
@@ -21,6 +22,27 @@ from ...tools.input_defaults import default_if_empty, int_or_default
 from ...tools.output_delivery import RankedOutput
 
 log = get_logger("discord")
+
+
+def _audit_time(entry: dict) -> str:
+    """When an audit record was written. The log keeps UTC, which its date filter matches."""
+    stamp = str(entry.get("timestamp") or "")[:19]
+    return f"{stamp} UTC" if stamp else "?"
+
+
+def _audit_event_line(group: CallGroup) -> str:
+    entry = group.canonical
+    kind = entry.get("type") or "event"
+    actor = entry.get("user_name") or entry.get("user_id") or entry.get("actor") or "?"
+    action = entry.get("action") or entry.get("tool_name") or ""
+    status = group.outcome()
+    if kind == "web_action":
+        action = f"{entry.get('method', '')} {entry.get('path', '')}".strip() or action
+        if entry.get("status") is not None:
+            status = f"HTTP {entry['status']}, {status}"
+    line = f"[{_audit_time(entry)}] **{kind}** {action} by {actor} ({status})"
+    detail = str(entry.get("detail") or entry.get("error") or "")[:200]
+    return f"{line}\n  {detail}" if detail else line
 
 
 class KnowledgeTools:
@@ -57,9 +79,9 @@ class KnowledgeTools:
         lines = []
         matches = []
         for r in results:
-            from datetime import datetime
-
-            ts = datetime.fromtimestamp(r["timestamp"]).strftime("%Y-%m-%d %H:%M")
+            # In UTC and said so, like read_channel: the host's own clock need
+            # not be the configured timezone (#893).
+            ts = datetime.fromtimestamp(r["timestamp"], UTC).strftime("%Y-%m-%d %H:%M UTC")
             role = r["type"]
             # Odin 4.14 (#639): every hit names where it was said. On Desktop that is the
             # conversation's title and id (Desktop has no Discord channels or DMs).
@@ -244,16 +266,17 @@ class KnowledgeTools:
             has_error=has_error,
             min_duration_ms=min_dur,
         )
+        events: list[CallGroup] = []
         groups = await search_calls(
-            self.audit.iter_entries_newest_first(), filters, limit,
+            self.audit.iter_entries_newest_first(), filters, limit, events=events,
         )
-        if not groups:
+        if not groups and not events:
             return "No audit log entries found matching the criteria."
 
         lines = []
         for group in groups:
             entry = group.canonical
-            ts = entry.get("timestamp", "?")[:19]
+            ts = _audit_time(entry)
             tool = entry.get("tool_name", "?")
             if group.call is not None:
                 user = entry.get("user_name", "?")
@@ -294,4 +317,9 @@ class KnowledgeTools:
                 line += f"\n  [{rendered}]"
             lines.append(line)
         noun = "call" if len(groups) == 1 else "calls"
-        return f"**Audit log ({len(groups)} {noun}):**\n" + "\n".join(lines)
+        if groups:
+            lines.insert(0, f"**Audit log ({len(groups)} {noun}):**")
+        if events:
+            lines.append(f"**Audit events ({len(events)}):**")
+            lines.extend(_audit_event_line(event) for event in events)
+        return "\n".join(lines)

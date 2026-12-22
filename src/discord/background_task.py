@@ -23,8 +23,11 @@ from ..llm.secret_scrubber import scrub_output_secrets
 from ..odin_log import get_logger
 from ..search.errors import InvalidSearchQuery
 from ..search.hybrid import match_label
+from ..tools.execution_outcome import ToolFailure
+from ..tools.output_delivery import DeliveredOutput
 from ..tools.result_validator import ToolResult, trim_output
 from ..tools.risk_classifier import classify_tool
+from ..tools.runtime_delivery import complete_output_text
 from .tool_loop_helpers import _scrub_tool_input_for_storage, ensure_failure_visible
 
 _EMAIL_BODY_TOOLS = frozenset({"email_send"})
@@ -55,6 +58,8 @@ if TYPE_CHECKING:
 
 # Type for background chat callback: takes (messages, system, output_budget) -> response text
 CodexCallback = Callable[[list[dict], str, int], Awaitable[str]]
+# A skill's name -> the message and file callbacks that post for it.
+SkillCallbacks = Callable[[str], dict[str, Callable]]
 
 log = get_logger("background_task")
 
@@ -112,6 +117,8 @@ class BackgroundTask:
     summary_text: str = ""
     followup_text: str = ""
     publish: Callable | None = field(default=None, repr=False)
+    # The message and file callbacks of the named skill, bound to this task's delivery.
+    skill_callbacks: SkillCallbacks | None = field(default=None, repr=False)
     _cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     _asyncio_task: asyncio.Task | None = field(default=None, repr=False)
 
@@ -171,6 +178,7 @@ async def run_background_task(
 
     variables: dict[str, str] = {}
     prev_output = ""
+    condition_source: str | ToolResult = ""
     last_update = time.monotonic()
     diff_tracker = DiffTracker()
 
@@ -235,9 +243,20 @@ async def run_background_task(
                     break
                 continue
 
-        # Evaluate condition
+        # Only predicates need the full text. Never expand a retained body
+        # into a command, a stored variable, audit, or a progress message.
         if condition:
-            if not _check_condition(condition, prev_output):
+            previous = complete_output_text(executor, condition_source, user_id=task.requester_id)
+            if previous is None:
+                task.results.append(StepResult(
+                    index=i, tool_name=tool_name, description=step_desc, status="error",
+                    output="Cannot evaluate condition: previous step's full output unavailable.",
+                ))
+                if on_failure == "abort":
+                    task.status = "failed"
+                    break
+                continue
+            if not _check_condition(condition, previous):
                 task.results.append(
                     StepResult(
                         index=i,
@@ -292,10 +311,12 @@ async def run_background_task(
                 step_desc=step_desc,
                 mcp_manager=mcp_manager,
                 requester_id=task.requester_id,
+                skill_callbacks=task.skill_callbacks,
             )
             elapsed_ms = int((time.monotonic() - t0) * 1000)
             structured_ok: bool | None = None
             structured_metadata: dict | None = None
+            delivered = output
             if isinstance(output, ToolResult):
                 from ..audio.delivery import text_only
 
@@ -313,6 +334,13 @@ async def run_background_task(
                 output = ensure_failure_visible(output.output, output.ok)
             output = scrub_output_secrets(output)
             prev_output = output
+            # Preserve the trusted reference across text-only media notes,
+            # and a provider's explicit incomplete flag even without a cursor.
+            condition_source = (
+                delivered if isinstance(delivered, ToolResult) and (
+                    delivered.truncated or isinstance(delivered.output, DeliveredOutput)
+                ) else output
+            )
 
             if store_as:
                 variables[store_as] = output
@@ -505,6 +533,7 @@ async def _execute_tool(
     step_desc: str = "",
     mcp_manager: MCPManager | None = None,
     requester_id: str = "",
+    skill_callbacks: SkillCallbacks | None = None,
 ) -> str | ToolResult:
     from ..tools.runtime_delivery import deliver_runtime_result, execution_delivery_scope
 
@@ -520,6 +549,7 @@ async def _execute_tool(
             step_desc,
             mcp_manager,
             requester_id,
+            skill_callbacks,
         )
         return deliver_runtime_result(
             executor,
@@ -541,6 +571,7 @@ async def _execute_tool_captured(
     step_desc: str = "",
     mcp_manager: MCPManager | None = None,
     requester_id: str = "",
+    skill_callbacks: SkillCallbacks | None = None,
 ) -> str | ToolResult:
     """Execute a single tool, routing to the right handler.
 
@@ -645,7 +676,7 @@ async def _execute_tool_captured(
     if tool_name == "bulk_ingest_knowledge" and knowledge_store:
         items = tool_input.get("items")
         if not items or not isinstance(items, list):
-            return "items (array) is required."
+            return ToolFailure("items (array) is required.")
         from ..knowledge.importer import BulkImporter
 
         importer = BulkImporter(knowledge_store, embedder)
@@ -659,9 +690,13 @@ async def _execute_tool_captured(
             detail = f" ({r['chunks']} chunks)" if r["chunks"] else ""
             err = f" — {r['error']}" if r["error"] else ""
             lines.append(f"  [{tag}] {r['source']}{detail}{err}")
-        return "\n".join(lines)
+        text = "\n".join(lines)
+        return ToolFailure(text) if batch.failed else text
 
-    # Skills
+    # Skills. What a skill posts goes to the task's conversation, as it does in chat.
+    def posting(skill: str) -> dict:
+        return skill_callbacks(skill) if skill_callbacks is not None else {}
+
     if tool_name == "invoke_skill":
         target_name = tool_input.get("name")
         if not target_name:
@@ -691,10 +726,12 @@ async def _execute_tool_captured(
         except ValueError as exc:
             return f"Error: invoke_skill invalid selected skill input: {exc}"
         return await skill_manager.execute(
-            target_name, skill_input, requester_id=requester_id or None
+            target_name, skill_input, requester_id=requester_id or None, **posting(target_name)
         )
     if skill_manager.has_skill(tool_name):
-        return await skill_manager.execute(tool_name, tool_input, requester_id=requester_id or None)
+        return await skill_manager.execute(
+            tool_name, tool_input, requester_id=requester_id or None, **posting(tool_name)
+        )
 
     # MCP tools (namespaced as mcp_<server>_<tool>)
     if mcp_manager is not None and mcp_manager.has_tool(tool_name):

@@ -19,11 +19,10 @@ Behavioral contract (pinned by the P0 characterization suite):
   cache here and report ``effects.rebuild_system_prompt=True``; each
   caller decides how to rebuild (the chat loop rebuilds inline via the
   bot; the autonomous loop keeps its own rebuild policy until P8).
-- Skill file delivery differs by pipeline and is a dispatch-time policy:
-  ``skill_file_delivery="send"`` posts files to the conversation immediately
-  (chat behavior); ``"stage"`` appends to the per-conversation pending-files
-  queue (autonomous-loop behavior). ``export_skill`` always stages, in
-  both pipelines — that matches the old code.
+- A skill's own files are posted to the conversation when the skill posts
+  them, in every pipeline (``skill_file_delivery="send"``); ``"stage"``
+  keeps them for the final reply instead. ``export_skill`` always stages:
+  an exported skill goes with the reply.
 - Executor-routed tools (run_command etc.) are NOT handled here —
   ``handles()`` returns False and each caller keeps its own executor
   branch (chat needs the structured ToolResult; the loop wraps it).

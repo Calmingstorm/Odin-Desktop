@@ -27,8 +27,12 @@ from ..config.persistence import (
     DELETE_CONFIG_PATH,
     _config_file_lock,
     _dump_atomic,
+    _is_mapping_entry,
     _load_document,
     _patch_config_paths,
+    _startup_view,
+    preserve_submitted,
+    resolve_submitted,
 )
 from ..config.schema import Config, _ignore_unknown_config_keys
 from .management import MethodError
@@ -78,6 +82,58 @@ def _put(node, path, value):
             node.pop(path[-1], None)
     else:
         node[int(path[-1]) if isinstance(node, list) else path[-1]] = copy.deepcopy(value)
+
+
+def _values(config):
+    """The config as JSON values for revalidation.
+
+    A compatible-provider effort nobody set stays unset (Odin 4.37.0): dumping its
+    default would let an unrelated save change what direct requests send.
+    """
+    values = config.model_dump(mode="json")
+    if "reasoning_effort" not in config.openai_compatible.model_fields_set:
+        values["openai_compatible"].pop("reasoning_effort", None)
+    return values
+
+
+def _saved(paths):
+    """The saved settings as the next start reads them, ``${VAR}`` references filled in."""
+    return _ignore_unknown_config_keys(dict(_startup_view(paths.config_file.read_text())))
+
+
+def _expanded(value, current):
+    """Newly submitted text with its ``${VAR}`` references read, as at the next start.
+
+    What the config already holds was read once and is left alone.
+    """
+    if value == current:
+        return value
+    if isinstance(value, dict):
+        known = current if isinstance(current, dict) else {}
+        resolve_submitted(dict.fromkeys(value))  # a reference cannot name a key
+        return {key: _expanded(item, known.get(key)) for key, item in value.items()}
+    if isinstance(value, list):
+        return [item if isinstance(current, list) and item in current else resolve_submitted(item)
+                for item in value]
+    return resolve_submitted(value)
+
+
+def _align_compatible_endpoint(candidate, before, submitted):
+    """What a new endpoint brings with it (Odin 4.37.0): an exact catalogue address its
+    preset, and another preset its own reasoning protocol, never the previous one's."""
+    from ..llm.compatible_presets import HOSTED_PROVIDER_PRESETS
+
+    section = candidate["openai_compatible"]
+    url = section.get("base_url")
+    if ("openai_compatible.preset" not in submitted and isinstance(url, str)
+            and url.rstrip("/") != before["base_url"]):
+        for name, preset in HOSTED_PROVIDER_PRESETS.items():
+            if preset["base_url"] == url.rstrip("/"):
+                section["preset"] = name
+                break
+    if (section.get("preset") != before["preset"]
+            and "openai_compatible.reasoning_dialect" not in submitted):
+        section["reasoning_dialect"] = None
 
 
 def _handler(path):
@@ -135,9 +191,8 @@ class SettingsService:
         self._lock = threading.RLock()
         self._async_lock = asyncio.Lock()
         if config is None:
-            document, _ = _load_document(paths.config_file)
-            values = fresh_config(paths).model_dump(mode="json")
-            self._merge(values, _ignore_unknown_config_keys(dict(document)))
+            values = _values(fresh_config(paths))
+            self._merge(values, _saved(paths))
             config = Config.model_validate(values, context={"startup": True})
         from .ssh_sockets import normalize_config_sockets
 
@@ -333,7 +388,19 @@ class SettingsService:
 
     def _prepare(self, changes, method, *, secret=False):
         current = self.config.model_dump(mode="json")
-        candidate = copy.deepcopy(current)
+        candidate = _values(self.config)
+        source = {}
+        if not secret:  # a credential goes to the keyring as typed
+            changes, submitted_changes = [], changes
+            for path, value in submitted_changes:
+                if value is not DELETE_CONFIG_PATH and isinstance(path, tuple) and path:
+                    _put(source, path, value)
+                    try:
+                        value = _expanded(value, _get(current, path, None))
+                    except ValueError:
+                        raise _error(f"{'.'.join(map(str, path))}: names an environment variable "
+                                     "that is not set") from None
+                changes.append((path, value))
         defaults = fresh_config(self.paths).model_dump(mode="json")
         facts = schema_facts()
         for path, value in changes:
@@ -398,10 +465,19 @@ class SettingsService:
                 if not allowed:
                     raise _error(f"{leaf}: changed through {right}")
             if value is DELETE_CONFIG_PATH:
+                # An entry of a map, and an effort that then is unset again, are gone after
+                # the next start too; any other setting goes back to its default.
                 default = _get(defaults, path)
-                _put(candidate, path, DELETE_CONFIG_PATH if default is _MISSING else default)
+                gone = (default is _MISSING or _is_mapping_entry(path)
+                        or dotted == "openai_compatible.reasoning_effort")
+                _put(candidate, path, DELETE_CONFIG_PATH if gone else default)
             else:
                 _put(candidate, path, value)
+        submitted = {leaf for path, value in changes
+                     for leaf, _ in flatten(value, ".".join(path))}
+        endpoint = any(path.startswith("openai_compatible.") for path in submitted)
+        if endpoint:
+            _align_compatible_endpoint(candidate, current["openai_compatible"], submitted)
         self._validate_route_values(method, candidate, changes)
         try:
             from .ssh_sockets import normalize_config_sockets
@@ -429,7 +505,16 @@ class SettingsService:
                 normalized.append(
                     (path, DELETE_CONFIG_PATH if value is DELETE_CONFIG_PATH else resolved)
                 )
-        return desired, normalized
+        for key in ("preset", "reasoning_dialect") if endpoint else ():
+            path = ("openai_compatible", key)
+            if ".".join(path) not in submitted and _get(result, path) != _get(current, path):
+                normalized.append((path, _get(result, path)))
+        try:
+            # Owners get the values that take effect; the file keeps ``${VAR}`` as typed.
+            return desired, normalized, preserve_submitted(normalized, source)
+        except ValueError:
+            raise _error("A list with environment variables cannot be saved as written; "
+                         "check its entries") from None
 
     def _validate_route_values(self, method, candidate, changes):
         paths = {".".join(path) for path, _ in changes}
@@ -560,9 +645,9 @@ class SettingsService:
             )
         with self._lock, _config_file_lock(self.paths.config_file):
             self._check_revision(expected_revision)
-            desired, normalized = self._prepare(changes, method)
+            desired, normalized, stored = self._prepare(changes, method)
             try:
-                _patch_config_paths(normalized, path=self.paths.config_file)
+                _patch_config_paths(stored, path=self.paths.config_file)
             except Exception:
                 raise _error("Configuration not saved", "internal_error") from None
             self._publish(desired, normalized, False)
@@ -581,12 +666,12 @@ class SettingsService:
     async def _save_async(self, changes, method, expected_revision):
         with self._lock, _config_file_lock(self.paths.config_file):
             self._check_revision(expected_revision)
-            desired, normalized = self._prepare(changes, method)
+            desired, normalized, stored = self._prepare(changes, method)
             hook = self._owner(method, normalized)
             token = await self._prepare_owner(hook, desired, normalized)
             snapshot = self._snapshot()
             try:
-                _patch_config_paths(normalized, path=self.paths.config_file)
+                _patch_config_paths(stored, path=self.paths.config_file)
             except Exception:
                 await self._discard_owner(token)
                 raise _error("Configuration not saved", "internal_error") from None
@@ -628,7 +713,7 @@ class SettingsService:
             raise _error(f"{path}: secret must be a nonempty bounded string, not a redaction mask")
         owner = _handler(path)
         with self._lock, _config_file_lock(self.paths.config_file):
-            desired, _ = self._prepare([(segments, value)], owner, secret=True)
+            desired, _, _ = self._prepare([(segments, value)], owner, secret=True)
             hook = self._owner(owner, [(segments, value)])
             token = await self._prepare_owner(hook, desired, [(segments, value)])
             snapshot = self._snapshot()
@@ -696,10 +781,10 @@ class SettingsService:
                 )
                 for leaf, op in operations.items()
             ]
-            desired, normalized = self._prepare(changes, "settings.set")
+            desired, normalized, stored = self._prepare(changes, "settings.set")
             try:
                 _patch_config_paths(
-                    normalized, path=self.paths.config_file, image_model_intent=operations
+                    stored, path=self.paths.config_file, image_model_intent=operations
                 )
             except Exception:
                 raise _error("Image model intent not saved", "internal_error") from None
@@ -775,12 +860,11 @@ class SettingsService:
         """
         async with self._async_lock:
             with self._lock, _config_file_lock(self.paths.config_file):
-                document, _ = _load_document(self.paths.config_file)
                 try:
-                    values = fresh_config(self.paths).model_dump(mode="json")
-                    self._merge(values, _ignore_unknown_config_keys(dict(document)))
+                    values = _values(fresh_config(self.paths))
+                    self._merge(values, _saved(self.paths))
                     desired = Config.model_validate(values, context={"startup": True})
-                    values = desired.model_dump(mode="json")
+                    values = _values(desired)
                     for path, value in flatten(values):
                         if is_secret(path) and isinstance(value, str):
                             stored = await secret_call(self.secrets.get, path)

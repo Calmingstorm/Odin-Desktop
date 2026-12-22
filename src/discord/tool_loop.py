@@ -280,7 +280,10 @@ class LoopPolicy:
     characterization pin saying so.
     """
 
-    skill_file_delivery: Literal["send", "stage"]  # chat sends, autonomous stages
+    # How a skill's own files go out: posted when the skill posts them ("send"), or
+    # staged for the final message ("stage"). An exported skill always goes with the
+    # final message.
+    skill_file_delivery: Literal["send", "stage"]
     trajectory_source: str  # "conversation" | "loop"
     audit_event_style: str  # "chat" (tool_start/tool_end) | "loop" (loop_tool)
     iteration_cap_key: str  # config.tools.max_tool_iterations_{chat,loop}
@@ -316,7 +319,7 @@ CHAT_POLICY = LoopPolicy(
 )
 
 AUTONOMOUS_POLICY = LoopPolicy(
-    skill_file_delivery="stage",
+    skill_file_delivery="send",
     trajectory_source="loop",
     audit_event_style="loop",
     iteration_cap_key="loop",
@@ -2280,24 +2283,39 @@ class ToolLoopRunner:
                             emergency_compress_for_window,
                         )
 
-                        target = _ladder[st._rescue_passes]
-                        compressed, report = emergency_compress_for_window(
-                            st.messages,
-                            target_chars=target,
-                            boundary=SurfaceBoundary(
-                                request_start=st._boundary_request_start,
-                                elided_replay=st._boundary_elided_replay,
-                                envelope_len=getattr(st, "_boundary_envelope_len", None),
-                            ),
-                        )
-                        report["attempt"] = st._rescue_passes + 1
-                        report["trigger"] = "overflow"
-                        if st._trajectory is not None:
-                            st._trajectory.context_recoveries.append(report)
-                        if not report.get("fits"):
-                            raise
+                        # The ladder position is committed only with a rung that
+                        # is actually sent; skipped rungs are recorded for it below.
+                        position = st._rescue_passes
+                        skipped: list[int] = []
+                        while True:
+                            target = _ladder[position]
+                            compressed, report = emergency_compress_for_window(
+                                st.messages,
+                                target_chars=target,
+                                boundary=SurfaceBoundary(
+                                    request_start=st._boundary_request_start,
+                                    elided_replay=st._boundary_elided_replay,
+                                    envelope_len=getattr(st, "_boundary_envelope_len", None),
+                                ),
+                            )
+                            report["attempt"] = position + 1
+                            report["trigger"] = "overflow"
+                            if st._trajectory is not None:
+                                st._trajectory.context_recoveries.append(report)
+                            if not report.get("fits"):
+                                raise
+                            position += 1
+                            if report["compressed_chars"] < report["original_chars"]:
+                                break
+                            # The payload already fits this rung, so it comes back
+                            # unchanged: resending it would only be rejected again.
+                            # Try the next, smaller rung; with none left, fail now.
+                            report["unchanged"] = True
+                            skipped.append(position)
+                            if position >= len(_ladder):
+                                raise
                         st.messages = compressed
-                        st._rescue_passes += 1
+                        st._rescue_passes = position
                         _rescued_this_call = True
                         _last_overflow = overflow_exc
                         _last_overflow_facts = _attempt_facts
@@ -2320,7 +2338,14 @@ class ToolLoopRunner:
                                 ),
                                 "attempts": [],
                             }
-                        st._gen_identity.setdefault("attempts", []).append(
+                        attempts = st._gen_identity.setdefault("attempts", [])
+                        # A skipped rung consumed its ladder position without a
+                        # request, so it carries no provider evidence.
+                        attempts.extend(
+                            {"attempt": ordinal, "account_key": None, "server_input_tokens": None}
+                            for ordinal in skipped
+                        )
+                        attempts.append(
                             {
                                 "attempt": st._rescue_passes,
                                 "account_key": getattr(overflow_exc, "account_key", None),
@@ -3163,9 +3188,14 @@ class ToolLoopRunner:
                 error = "computer_observation_rejected"
                 action_receipt = result.get("__computer_action_receipt__")
                 if isinstance(action_receipt, dict):
+                    from ..computer.error_guidance import action_next_step
+
+                    action_receipt = result.get(
+                        "__computer_action_receipt_without_view__", action_receipt
+                    )
                     result = (
-                        "Computer post-action observation rejected; obtain a fresh observation. "
-                        "The action has already settled; do not replay it. Action receipt: "
+                        "Computer post-action observation rejected.\n"
+                        f"Next step: {action_next_step(action_receipt)}\nAction receipt: "
                         + json.dumps(action_receipt, ensure_ascii=True)
                     )
                 else:
@@ -4132,18 +4162,26 @@ class ToolLoopRunner:
                         emergency_compress_for_window,
                     )
 
-                    target = ladder[rescue_passes]
-                    rescue_passes += 1
-                    compressed, report = emergency_compress_for_window(
-                        st.messages,
-                        target_chars=target,
-                        boundary=st._boundary,
-                    )
-                    report["attempt"] = rescue_passes
-                    report["trigger"] = "overflow"
-                    st.context_recoveries.append(report)
-                    if not report.get("fits"):
-                        raise
+                    while True:
+                        target = ladder[rescue_passes]
+                        rescue_passes += 1
+                        compressed, report = emergency_compress_for_window(
+                            st.messages,
+                            target_chars=target,
+                            boundary=st._boundary,
+                        )
+                        report["attempt"] = rescue_passes
+                        report["trigger"] = "overflow"
+                        st.context_recoveries.append(report)
+                        if not report.get("fits"):
+                            raise
+                        if report["compressed_chars"] < report["original_chars"]:
+                            break
+                        # Unchanged payload (it already fits this rung): never
+                        # resend it; try the next rung, or fail with none left.
+                        report["unchanged"] = True
+                        if rescue_passes >= len(ladder):
+                            raise
                     st.messages = compressed
                     if report.get("boundary_request_start") is not None:
                         st._boundary = SurfaceBoundary(
@@ -4799,7 +4837,7 @@ class ToolLoopRunner:
                 tool_input,
                 message=msg_proxy,
                 user_id=user_id,
-                skill_file_delivery="stage",
+                skill_file_delivery="send",
             )
             return result
         # MCP seam (P3): same live-publication predicate as the chat path;

@@ -554,6 +554,8 @@ class CoreService:
         agents._background_admission = self.requests
         agents._work_service = self.work
         agents._publish_background = self._publish_background
+        # What a skill posts from a background task reaches its conversation (Odin 4.41.0).
+        agents._skill_callbacks = deps.native_tools.skills.callbacks
         deps.tool_executor.system_tools._desktop_process_admitted = self._register_process
         deps.tool_executor.system_tools._desktop_process_control = self._control_process
         scheduling = deps.native_owners["scheduling"]
