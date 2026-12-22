@@ -144,7 +144,7 @@ def stage_helpers(bundle_root: Path, cache_dir: Path) -> dict:
                              capture_output=True, text=True, timeout=10, check=True)
     versions["scanner"] = (scanner.stdout + scanner.stderr).strip()
     versions["linker"] = _run(["ld", "--version"], cache).splitlines()[0]
-    pinned_tools = {"compiler": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    pinned_tools = {"compiler": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
                     "scanner": "wayland-scanner 1.22.0",
                     "linker": "GNU ld (GNU Binutils for Ubuntu) 2.42"}
     if versions != pinned_tools:
