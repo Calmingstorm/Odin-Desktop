@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.config import persistence
-from src.config.config import load_config
+from src.config.schema import load_config
 from src.desktop.platform import windows_exec as wx
 from src.desktop.platform import windows_tools as tools
 from src.tools.command_shell import CommandUnavailable
@@ -87,8 +87,7 @@ async def test_a_command_that_never_ran_says_so(tmp_path, monkeypatch):
                 command_timeout_seconds=5, ssh_retry=SimpleNamespace(
                     max_retries=1, base_delay=0, max_delay=0),
                 ssh_key_path="k", ssh_known_hosts_path="kh"),
-            ssh_pool=None, _command_shell_mode=lambda: "auto",
-            _ensure_local_workspace=lambda: str(tmp_path))
+            _command_shell_mode=lambda: "auto", _ensure_local_workspace=lambda: str(tmp_path))
         code, output = await tools.exec_command(fake, address, "echo hi")
         assert code == 1 and "bulkhead full" in output
         assert isinstance(output, CommandUnavailable)
@@ -96,26 +95,24 @@ async def test_a_command_that_never_ran_says_so(tmp_path, monkeypatch):
     async def broken(*_args, **_kwargs):
         raise OSError("no process today")
 
-    monkeypatch.setattr(wx, "start_command", broken, raising=False)
-    monkeypatch.setattr(wx, "start", broken, raising=False)
+    monkeypatch.setattr(wx, "spawn", broken)
     code, output = await wx.run_local_command("Write-Output hi", timeout=5)
-    if code:  # the start itself failed
-        assert output.startswith("Local exec error: ") and isinstance(output, CommandUnavailable)
+    assert code == 1 and output.startswith("Local exec error: ")
+    assert isinstance(output, CommandUnavailable)
 
 
-@pytest.mark.parametrize("processes, expected", [
-    ([FakeProcess, (255, b"kex_exchange_identification: Connection closed\n")], 255),
-    ([FakeProcess, (-9, b"half a line")], -9),
-    ([OSError, ("no such program",)], 1),
-])
-async def test_a_lost_connection_is_not_the_commands_own_answer(monkeypatch, processes, expected):
-    kind, arguments = processes
-    spawning(monkeypatch, kind(*arguments))
+@pytest.mark.parametrize("exit_code, printed", [
+    (255, b"kex_exchange_identification: Connection closed\n"), (-9, b"half a line"),
+    (None, b"")])
+async def test_a_lost_connection_is_not_the_commands_own_answer(monkeypatch, exit_code, printed):
+    spawning(monkeypatch, OSError("no such program") if exit_code is None
+             else FakeProcess(exit_code, printed))
     code, output = await ssh(max_retries=1)
-    assert code == expected and isinstance(output, CommandUnavailable)
+    assert code == (1 if exit_code is None else exit_code)
+    assert isinstance(output, CommandUnavailable)
 
 
-async def test_a_commands_own_failure_stays_its_answer(monkeypatch):
+async def test_only_a_commands_own_exit_is_its_answer(monkeypatch):
     spawning(monkeypatch, FakeProcess(3, b"not today\n"))
     code, output = await ssh(max_retries=1)
     assert (code, output) == (3, "not today\n") and not isinstance(output, CommandUnavailable)
