@@ -193,18 +193,25 @@ class SkillsService:
             raise MethodError("not_found", "unknown skills method")
         if type(params) is not dict:
             raise MethodError("bad_request", "params must be an object")
+        if method in ("skills.list", "skills.get"):
+            # A save can install packages for minutes; the skills in use stay readable
+            # meanwhile (Odin #863).
+            return await self._answer(method, params)
         async with self._lock:
-            self._ready()
-            if method not in READ_METHODS:
-                self._owner()
-            try:
-                return await self._handle(method, params)
-            except MethodError:
-                raise
-            except Exception:
-                raise MethodError("unavailable", "skill operation failed",
-                                  "rejected" if method in READ_METHODS
-                                  else "outcome_unknown") from None
+            return await self._answer(method, params)
+
+    async def _answer(self, method, params):
+        self._ready()
+        if method not in READ_METHODS:
+            self._owner()
+        try:
+            return await self._handle(method, params)
+        except MethodError:
+            raise
+        except Exception:
+            raise MethodError("unavailable", "skill operation failed",
+                              "rejected" if method in READ_METHODS
+                              else "outcome_unknown") from None
 
     @staticmethod
     def _test_output(result):
