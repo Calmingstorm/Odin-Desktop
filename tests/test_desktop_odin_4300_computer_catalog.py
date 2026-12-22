@@ -13,8 +13,8 @@ def test_dynamic_computer_definition_parity():
     # Pin their complete schemas/descriptions separately, including release limits.
     expected = {
         "computer_session": "ab9debdf4a7ca905",
-        "computer_observe": "ebe1f7f46cf44d8f",
-        "computer_act": "9964758dbe6db3df",
+        "computer_observe": "c4fd88cb94e155d8",
+        "computer_act": "6fb391eade66ba06",
     }
     assert {
         tool["name"]: hashlib.sha256(

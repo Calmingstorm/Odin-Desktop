@@ -50,6 +50,23 @@ async def execute(inp, context):
 '''
 
 
+def stage_files(core):
+    """Keep the skill's files for the final result, the retained callback's other policy.
+
+    What a skill posts is sent at once by default (Odin 4.41.0). This passes the same callback's
+    explicit policy input under the same independently admitted manager identity.
+    """
+    dispatcher = core.engine.deps.native_tools
+    original_dispatch = dispatcher.dispatch
+
+    async def select_stage(tool_name, tool_input, **kwargs):
+        if tool_name == "invoke_skill" and tool_input.get("name") == SKILL_NAME:
+            kwargs["skill_file_delivery"] = "stage"
+        return await original_dispatch(tool_name, tool_input, **kwargs)
+
+    dispatcher.dispatch = select_stage
+
+
 async def wait_until(predicate, *, timeout=30):
     async with asyncio.timeout(timeout):
         while not predicate():
@@ -132,7 +149,7 @@ class IndependentProvider(Provider):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind,mode,fail_after_stage", [
     ("schedule", "stage", False), ("schedule", "send", False),
-    ("schedule", "stage", True), ("agent", "send", False),
+    ("schedule", "stage", True), ("schedule", "send", True), ("agent", "send", False),
     ("agent", "stage", False), ("loop", "send", False), ("loop", "stage", False)])
 async def test_independent_background_skill_delivery_preserves_authority_and_stages_final(
         tmp_path, kind, mode, fail_after_stage):
@@ -153,20 +170,8 @@ async def test_independent_background_skill_delivery_preserves_authority_and_sta
         manager = core.engine.deps.skill_manager
         assert "created" in manager.create_skill(SKILL_NAME, SKILL_SOURCE).lower()
         module = sys.modules[manager._skills[SKILL_NAME].module_name]
-        if mode == "send":
-            # Exercise the retained callback's explicit supported policy input,
-            # not an alternative executor or owner/admission seam. Autonomous
-            # production defaults remain stage; this case qualifies immediate
-            # send under the very same independently admitted manager identity.
-            dispatcher = core.engine.deps.native_tools
-            original_dispatch = dispatcher.dispatch
-
-            async def select_send(tool_name, tool_input, **kwargs):
-                if tool_name == "invoke_skill" and tool_input.get("name") == SKILL_NAME:
-                    kwargs["skill_file_delivery"] = "send"
-                return await original_dispatch(tool_name, tool_input, **kwargs)
-
-            dispatcher.dispatch = select_send
+        if mode == "stage":
+            stage_files(core)
         created = await request(reader, writer, "conversations.create")
         other = created["result"]["conversation"]["id"]
 
@@ -358,6 +363,7 @@ async def test_real_loop_stop_after_skill_staging_flushes_once_without_success_t
         manager = core.engine.deps.skill_manager
         assert "created" in manager.create_skill(SKILL_NAME, SKILL_SOURCE).lower()
         module = sys.modules[manager._skills[SKILL_NAME].module_name]
+        stage_files(core)
         admitted = await request(reader, writer, "submission.send", {
             "client_submission_id": "admit-cancellable-loop", "conversation_id": cid,
             "text": "Admit independent staged delivery"})
