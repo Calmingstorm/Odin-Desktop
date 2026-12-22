@@ -770,24 +770,22 @@ def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
                 f"({_dotted((wrong or list(spellings))[0])})"
             )
 
-    # Maintenance tools also patch fragments without the required discord
-    # token. Never turn a complete configuration into one of those fragments.
-    token = ("discord", "token")
-    if _lookup(new, token) is not _MISSING or _lookup(old, token) is not _MISSING:
-        try:
-            # As startup reads it: sections Desktop doesn't know are ignored.
-            effective = Config.model_validate(
-                startup_model_selections(_known_config_data(new)), context={"startup": True}
-            ).model_dump()
-        except Exception as exc:
+    # Odin checks only a file with a Discord token, so that a maintenance tool can patch a
+    # fragment. Desktop needs no token: every file is a complete configuration.
+    try:
+        # As startup reads it: sections Desktop doesn't know are ignored.
+        effective = Config.model_validate(
+            startup_model_selections(_known_config_data(new or {})), context={"startup": True}
+        ).model_dump()
+    except Exception as exc:
+        raise ConfigPersistError(
+            f"refusing to save: startup configuration validation failed ({type(exc).__name__})"
+        ) from None
+    for path in removed:
+        if _lookup(effective, path) is not _MISSING:
             raise ConfigPersistError(
-                f"refusing to save: startup configuration validation failed ({type(exc).__name__})"
-            ) from None
-        for path in removed:
-            if _lookup(effective, path) is not _MISSING:
-                raise ConfigPersistError(
-                    f"refusing to save: {_dotted(path)} would return at the next start"
-                )
+                f"refusing to save: {_dotted(path)} would return at the next start"
+            )
 
 
 def _is_mapping_entry(path: tuple) -> bool:
