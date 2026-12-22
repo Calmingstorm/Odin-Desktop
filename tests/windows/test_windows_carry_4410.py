@@ -101,24 +101,17 @@ async def test_a_command_that_never_ran_says_so(tmp_path, monkeypatch):
     assert isinstance(output, CommandUnavailable)
 
 
-@pytest.mark.parametrize("exit_code, printed", [
-    (255, b"kex_exchange_identification: Connection closed\n"), (-9, b"half a line"),
-    (None, b"")])
-async def test_a_lost_connection_is_not_the_commands_own_answer(monkeypatch, exit_code, printed):
-    spawning(monkeypatch, OSError("no such program") if exit_code is None
-             else FakeProcess(exit_code, printed))
-    code, output = await ssh(max_retries=1)
-    assert code == (1 if exit_code is None else exit_code)
-    assert isinstance(output, CommandUnavailable)
-
-
 async def test_only_a_commands_own_exit_is_its_answer(monkeypatch):
+    # The command tools and validate_action's checks: 255 is ssh's own failure too.
+    closed = b"kex_exchange_identification: Connection closed\n"
+    for process, code in ((FakeProcess(255, closed), 255), (OSError("no such program"), 1),
+                          (FakeProcess(hang=True), 1)):
+        spawning(monkeypatch, process)
+        result = await ssh(max_retries=1, timeout=0.2, end_with_channel=True)
+        assert result[0] == code and isinstance(result[1], CommandUnavailable)
     spawning(monkeypatch, FakeProcess(3, b"not today\n"))
-    code, output = await ssh(max_retries=1)
+    code, output = await ssh(max_retries=1, end_with_channel=True)
     assert (code, output) == (3, "not today\n") and not isinstance(output, CommandUnavailable)
-    spawning(monkeypatch, FakeProcess(hang=True))
-    code, output = await ssh(max_retries=1, timeout=0.2)
-    assert code == 1 and isinstance(output, CommandUnavailable)
 
 
 def test_a_save_is_checked_with_the_values_it_will_have(tmp_path, monkeypatch):

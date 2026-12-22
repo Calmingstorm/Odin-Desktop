@@ -771,13 +771,14 @@ def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
             )
 
     # Odin checks only a file with a Discord token, so that a maintenance tool can patch a
-    # fragment. Desktop needs no token: every file is a complete configuration.
+    # fragment. Desktop needs no token, so it checks every file that could start before.
     try:
-        # As startup reads it: sections Desktop doesn't know are ignored.
-        effective = Config.model_validate(
-            startup_model_selections(_known_config_data(new or {})), context={"startup": True}
-        ).model_dump()
+        effective = _as_started(new).model_dump()
     except Exception as exc:
+        try:
+            _as_started(old)
+        except Exception:
+            return  # it could not start before either (edited by hand): not this save's doing
         raise ConfigPersistError(
             f"refusing to save: startup configuration validation failed ({type(exc).__name__})"
         ) from None
@@ -786,6 +787,13 @@ def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
             raise ConfigPersistError(
                 f"refusing to save: {_dotted(path)} would return at the next start"
             )
+
+
+def _as_started(view: Any) -> Config:
+    """The configuration startup makes of a file; sections Desktop doesn't know are ignored."""
+    return Config.model_validate(
+        startup_model_selections(_known_config_data(view or {})), context={"startup": True}
+    )
 
 
 def _is_mapping_entry(path: tuple) -> bool:

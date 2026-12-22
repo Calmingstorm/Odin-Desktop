@@ -405,6 +405,21 @@ def test_a_file_that_would_not_start_is_never_written(service, monkeypatch):
     assert text(service) == original
 
 
+def test_a_file_broken_by_hand_can_still_be_saved_to(service):
+    # It could not start before this save either, so the save is not what stops the app; the
+    # part that is wrong stays as written, and the save that repairs it is checked again.
+    service.paths.config_file.write_text(
+        "outbound_webhooks:\n  targets:\n    - scalar\nlogging:\n  level: INFO\n")
+    write(service, (("logging", "level"), "DEBUG"))
+    assert "- scalar" in text(service) and "level: DEBUG" in text(service)
+    write(service, (("outbound_webhooks", "targets"), []))
+    assert restarted(service).logging.level == "DEBUG"
+    before = text(service)
+    with pytest.raises(persistence.ConfigPersistError, match="startup configuration validation"):
+        write(service, (("logging", "level"), ["not", "a", "level"]))
+    assert text(service) == before
+
+
 def test_an_unset_reference_already_in_the_file_does_not_stop_other_edits(service):
     original = 'timezone: "${ODIN_828_ABSENT}"\n'
     service.paths.config_file.write_text(original)

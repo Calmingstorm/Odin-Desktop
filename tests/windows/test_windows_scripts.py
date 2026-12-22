@@ -102,7 +102,8 @@ async def test_a_remote_host_keeps_bash_and_the_shell_pipeline(tmp_path):
 
     fake = tool(tmp_path, address="192.0.2.10", exec_override=remote)
     assert await run(fake, "echo hi") == (0, "remote")
-    assert "mktemp /tmp/odin_script.sh." in sent[0] and 'bash "$TMPF"' in sent[0]
+    assert "mktemp /tmp/odin_script.XXXXXXXX)" in sent[0] and 'bash "$TMPF"' in sent[0]
+    assert 'TMPF="$TMPF".sh' in sent[0]  # the name keeps a real extension (Odin #900)
 
 
 def test_python_falls_back_from_the_store_stub_to_odins_own(tmp_path, monkeypatch):
