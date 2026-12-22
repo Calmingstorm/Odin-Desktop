@@ -21,13 +21,14 @@
 - **Saving settings.**
   - A save is checked the way the next start will read the file. If it would stop the app from starting, or change
     another setting, it is refused with the reason and nothing is written.
-  - A `${VAR}` reference in the configuration file stays there through later edits, also in an MCP server's other
-    fields, and its value is never shown in an error.
+  - A `${VAR}` reference in the configuration file stays there through later edits, also in lists, webhooks and MCP
+    servers and in their addresses. A refused save does not show its value.
   - Changing the agent model no longer applies another model's thinking mode. Switching a custom endpoint's preset or
     address is checked together with the rest of the settings.
 - **Skills.**
-  - The Skills page opens while another skill is still installing its packages. A second change to that skill is
-    refused until it is done, and changes nothing. New code replaces the skill's file only after it has loaded.
+  - The Skills page opens while Odin is still installing a skill's packages. Saving or deleting that skill from the
+    page is refused until he is done, and changes nothing. New code replaces the skill's file only after it has
+    loaded.
   - Files and messages from a skill reach the conversation at once from loops, schedules and agents, and also from
     background tasks, which used to drop them.
   - `http_get` and `http_post` return audio, PDFs, archives and Office documents as `bytes`, ready for `post_file`,
@@ -66,7 +67,8 @@
 - **Smaller fixes.** `manage_list` prefers an exact item name and asks when a partial one fits several items. A
   message to an agent that has ended says that it was not delivered, and what to do instead. A mail folder the server
   refuses is named. `search_history` and the recent actions show UTC, and say so. `search_audit` lists schedule events
-  apart from tool calls. Editing or deleting a learned entry changes the one you chose, also when two share a key.
+  apart from tool calls. Editing or deleting a learned entry changes the one you chose, also when two share a key. A
+  loop that ends because the model refuses its goal says so in the conversation.
 
 Upgrade notes:
 

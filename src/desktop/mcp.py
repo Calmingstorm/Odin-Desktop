@@ -32,6 +32,7 @@ from ..config.persistence import (
     DELETE_CONFIG_PATH,
     _config_file_lock,
     _patch_config_paths,
+    _placeholder_still_accurate,
     keep_placeholders,
     resolve_submitted,
 )
@@ -42,6 +43,7 @@ from ..tools.mcp.manager import MCPManager, validate_server_config
 from ..tools.mcp.outcomes import OUTCOME_FAILED, MCPToolOutcome
 from .management import MethodError
 from .secrets import SecretStoreError, secret_call
+from .settings import address_in_file
 
 METHODS = frozenset({
     "mcp.list", "mcp.status", "mcp.tools", "mcp.save", "mcp.set_enabled",
@@ -185,6 +187,7 @@ class MCPService:
                 continue
             present.add(field)
             if field == "url":
+                stored = resolve_submitted(stored)  # kept as typed, like the file's part
                 if _public_url(stored) != value["url"]:
                     raise ValueError("MCP endpoint keyring binding changed")
                 value[field] = stored
@@ -497,8 +500,8 @@ class MCPService:
                         "before credential edits",
                     )
                 if method == "mcp.save":
-                    # ``${VAR}`` in a public field takes effect at once and stays in the
-                    # file as typed (Odin 4.37.0). Keyring values are never expanded.
+                    # ``${VAR}`` in a public field takes effect at once and stays as typed
+                    # (Odin 4.37.0). Headers and variables for the server are never expanded.
                     typed = {field: params[field] for field in _PUBLIC_FIELDS if field in params}
                     try:
                         params = {**params, **resolve_submitted(typed)}
@@ -527,14 +530,22 @@ class MCPService:
                     public["url"] = _public_url(raw_url) if raw_url else ""
                 except ValueError:
                     raise MethodError("bad_request", "Invalid MCP endpoint") from None
-                if raw_url != public["url"]:
-                    typed.pop("url", None)
                 if len(raw_url.encode()) > 65536:
                     raise MethodError("bad_request", "MCP endpoint exceeds keyring bounds")
                 if method != "mcp.set_enabled":
-                    vault[_secret_path(name, "url")] = (
-                        raw_url if raw_url != public["url"] else None
-                    )
+                    private = raw_url != public["url"]
+                    if private and "url" in typed:
+                        # The file and the keyring each keep their part with its references.
+                        raw_url = typed["url"]
+                        try:
+                            typed["url"] = address_in_file(raw_url, _public_url)
+                        except ValueError:
+                            raise MethodError(
+                                "bad_request",
+                                "This address uses a variable that also holds its sign-in or "
+                                "query. Enter the address itself; that part goes to the keyring",
+                            ) from None
+                    vault[_secret_path(name, "url")] = raw_url if private else None
                     marker_name = name
                     marker_fields = {
                         field for field in _CREDENTIAL_FIELDS
@@ -596,7 +607,10 @@ class MCPService:
                     ) | marker_fields)
                 for key, item in vault.items():
                     previous[key] = await secret_call(self.settings.secrets.get, key)
-                    if previous[key] == item:
+                    if previous[key] == item or (
+                        key == _secret_path(marker_name, "url")
+                        and _placeholder_still_accurate(previous[key], item)
+                    ):
                         continue
                     touched.append(key)  # failed-after-effect is also rolled back
                     result = (await secret_call(self.settings.secrets.set, key, item)

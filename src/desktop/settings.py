@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
+import os
+import re
 import threading
 
 from pydantic import TypeAdapter, ValidationError
@@ -28,12 +30,19 @@ from ..config.persistence import (
     _config_file_lock,
     _dump_atomic,
     _load_document,
+    _lookup,
     _patch_config_paths,
+    _placeholder_still_accurate,
     _startup_view,
     preserve_submitted,
     resolve_submitted,
 )
-from ..config.schema import Config, _ignore_unknown_config_keys, _known_config_data
+from ..config.schema import (
+    _ENV_PLACEHOLDER,
+    Config,
+    _ignore_unknown_config_keys,
+    _known_config_data,
+)
 from .management import MethodError
 from .provisioning import fresh_config
 from .secrets import SecretStoreError, secret_call
@@ -118,6 +127,56 @@ def _expanded(value, current):
         return [item if isinstance(current, list) and item in current else resolve_submitted(item)
                 for item in value]
     return resolve_submitted(value)
+
+
+def _still_reads(saved, value):
+    """Whether what the file has, its ``${VAR}`` references read, is *value*."""
+    if isinstance(saved, dict) and isinstance(value, dict):
+        return all(_still_reads(item, value.get(key, _MISSING)) for key, item in saved.items())
+    if isinstance(saved, list) and isinstance(value, list):
+        return len(saved) == len(value) and all(map(_still_reads, saved, value))
+    return saved == value or _placeholder_still_accurate(saved, value)
+
+
+def as_saved(saved, value):
+    """*value*, with the ``${VAR}`` references *saved* has wherever it changes nothing.
+
+    A list or map comes back whole from its page, references read. Written like that, saving
+    one entry would replace the others' references in the file.
+    """
+    if isinstance(saved, dict) and isinstance(value, dict):
+        return {key: as_saved(saved.get(key), item) for key, item in value.items()}
+    if isinstance(saved, list) and isinstance(value, list):
+        rows, kept = list(saved), []
+        for item in value:
+            row = next((row for row in rows if _still_reads(row, item)), None)
+            if row is not None:
+                rows.remove(row)
+            kept.append(as_saved(row, item))
+        return kept
+    return str(saved) if _placeholder_still_accurate(saved, value) else value
+
+
+def address_in_file(typed, public_url):
+    """The part of a typed address that may stand in the file, its references as typed.
+
+    The keyring keeps the whole address when *public_url* leaves something out. ValueError
+    when one variable holds both parts, so that the file could only get what it stands for.
+    """
+    shown = public_url(typed)
+    if resolve_submitted(shown) != public_url(resolve_submitted(typed)):
+        raise ValueError("the variable holds a private part of the address")
+    return shown
+
+
+def _shows_a_variable(message, text):
+    """Whether *message* has the value of a ``${VAR}`` in *text*, or a word of it."""
+    for name, default in _ENV_PLACEHOLDER.findall(text):
+        value = os.environ.get(name, default)
+        words = [word for word in re.split(r"[\s:/]+", value) if len(word) > 3]
+        if any(word in message for word in (*words, value) if word):
+            return True
+    return False
 
 
 def _align_compatible_endpoint(candidate, before, submitted):
@@ -223,10 +282,14 @@ class SettingsService:
                 pass
 
     @staticmethod
-    def _merge(base, updates):
+    def _merge(base, updates, prefix=""):
+        """Lay the saved file over the defaults. As at a start, a map it has (model profiles,
+        hosts) is all there is of it: no default entry is added."""
         for key, value in updates.items():
-            if isinstance(value, dict) and isinstance(base.get(key), dict):
-                SettingsService._merge(base[key], value)
+            path = f"{prefix}{key}"
+            if (isinstance(value, dict) and isinstance(base.get(key), dict)
+                    and schema_facts().get(path, {}).get("type") != "object"):
+                SettingsService._merge(base[key], value, f"{path}.")
             else:
                 base[key] = value
 
@@ -418,12 +481,10 @@ class SettingsService:
             if path[0] == "computer" and dotted not in COMPUTER_SETTINGS:
                 raise _error("Computer native configuration is derived from the session")
             present = _get(current, path)
-            if present is _MISSING and dotted not in facts:
-                if not any(
-                    facts.get(".".join(path[:i]), {}).get("type") == "object"
-                    for i in range(1, len(path))
-                ):
-                    raise _error(f"{dotted}: no such setting")
+            in_map = any(facts.get(".".join(path[:i]), {}).get("type") == "object"
+                         for i in range(1, len(path)))
+            if present is _MISSING and dotted not in facts and not in_map:
+                raise _error(f"{dotted}: no such setting")
             leaves = flatten(present if value is DELETE_CONFIG_PATH else value, dotted) or [
                 (dotted, value)
             ]
@@ -469,11 +530,11 @@ class SettingsService:
                 if not allowed:
                     raise _error(f"{leaf}: changed through {right}")
             if value is DELETE_CONFIG_PATH:
-                # An entry nobody shipped, and an effort that then is unset again, are gone
-                # after the next start too; any other setting goes back to its default.
-                default = _get(defaults, path)
-                gone = default is _MISSING or dotted == "openai_compatible.reasoning_effort"
-                _put(candidate, path, DELETE_CONFIG_PATH if gone else default)
+                # An entry of a map, and an effort that then is unset again, are gone after
+                # the next start too; any other setting goes back to its default.
+                gone = in_map or dotted == "openai_compatible.reasoning_effort"
+                default = DELETE_CONFIG_PATH if gone else _get(defaults, path)
+                _put(candidate, path, DELETE_CONFIG_PATH if default is _MISSING else default)
             else:
                 _put(candidate, path, value)
         submitted = {leaf for path, value in changes
@@ -481,11 +542,6 @@ class SettingsService:
         endpoint = any(path.startswith("openai_compatible.") for path in submitted)
         if endpoint:
             _align_compatible_endpoint(candidate, current["openai_compatible"], submitted)
-            # The next start adds the shipped profiles to the saved ones, so this save does too.
-            shipped = defaults["openai_compatible"]["model_profiles"]
-            profiles = candidate["openai_compatible"].get("model_profiles")
-            if isinstance(profiles, dict):
-                candidate["openai_compatible"]["model_profiles"] = {**shipped, **profiles}
         self._validate_route_values(method, candidate, changes)
         try:
             from .ssh_sockets import normalize_config_sockets
@@ -496,8 +552,9 @@ class SettingsService:
             path = ".".join(map(str, first["loc"])) or (
                 ".".join(changes[0][0]) if changes else "config"
             )
-            # The message may quote what a variable holds.
-            reason = "not valid with what its variable holds" if referenced else first["msg"]
+            reason = first["msg"]
+            if referenced or _shows_a_variable(reason, self.paths.config_file.read_text()):
+                reason = "not valid with what a variable holds"
             raise _error(f"{path}: {reason}") from None
         result = desired.model_dump(mode="json")
         normalized = []
@@ -521,10 +578,15 @@ class SettingsService:
                 normalized.append((path, _get(result, path)))
         try:
             # Owners get the values that take effect; the file keeps ``${VAR}`` as typed.
-            return desired, normalized, preserve_submitted(normalized, source)
+            stored = preserve_submitted(normalized, source)
         except ValueError:
             raise _error("A list with environment variables cannot be saved as written; "
                          "check its entries") from None
+        document, _ = _load_document(self.paths.config_file)
+        return desired, normalized, [
+            (path, value if value is DELETE_CONFIG_PATH
+             else as_saved(_lookup(document, path), value)) for path, value in stored
+        ]
 
     def _validate_route_values(self, method, candidate, changes):
         paths = {".".join(path) for path, _ in changes}

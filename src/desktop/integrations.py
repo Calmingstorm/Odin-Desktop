@@ -15,12 +15,20 @@ from copy import deepcopy
 from typing import Any
 from urllib.parse import urlparse
 
-from ..config.persistence import _config_file_lock, _load_document
+from ..config.persistence import (
+    _config_file_lock,
+    _has_placeholder,
+    _load_document,
+    _placeholder_still_accurate,
+    keep_placeholders,
+    resolve_submitted,
+)
 from ..config.schema import OutboundWebhookTarget
 from ..notifications.outbound_webhooks import OutboundWebhookDispatcher
 from .errors import refusal_reason
 from .management import MethodError
 from .secrets import secret_call
+from .settings import address_in_file, as_saved
 
 METHODS = frozenset({
     "webhooks.outbound.list", "webhooks.outbound.save", "webhooks.outbound.delete",
@@ -28,6 +36,8 @@ METHODS = frozenset({
 })
 READ_METHODS = frozenset({"webhooks.outbound.list", "integrations.email.get"})
 _FIELDS = ("name", "url", "secret", "events", "enabled", "scrub_secrets", "verify_ssl")
+# Where ``${VAR}`` is read. A signing secret goes to the keyring as typed.
+_REFERENCES = ("name", "url", "events")
 _TARGET_PATH = ("outbound_webhooks", "targets")
 
 
@@ -107,8 +117,8 @@ class ProfileOutboundWebhookDispatcher(OutboundWebhookDispatcher):
                         if row.signing_key_stored and not secret:
                             raise ValueError("stored signing key is missing")
                     if row.private_url_stored is not False:
-                        private_url = (self._secrets.get(_url_secret_name(ident))
-                                       if self._secrets else None)
+                        private_url = resolve_submitted(
+                            self._secrets.get(_url_secret_name(ident)) if self._secrets else None)
                         if row.private_url_stored and not private_url:
                             raise ValueError("stored private URL is missing")
                         if private_url and _public_url(private_url) != row.url:
@@ -294,31 +304,42 @@ class IntegrationsService:
     def _saved_rows(self):
         """Read desired state, not rejected/stale boot state, before whole-list edits.
 
-        Revision checks and SettingsService's commit check fence concurrent saves.
-        Never adopt a saved rejected row here; it remains desired state only.
+        Each row as the next start reads it, and as the file spells it. Revision checks and
+        SettingsService's commit check fence concurrent saves. Never adopt a saved rejected
+        row here; it remains desired state only.
         """
+        live = deepcopy(self.settings.config.outbound_webhooks.targets)
         if not hasattr(self.settings, "paths"):
             # In-memory settings owners have no separate durable document.
-            return deepcopy(self.settings.config.outbound_webhooks.targets)
+            return live, [{}] * len(live)
         try:
             document, _ = _load_document(self.settings.paths.config_file)
             section = document.get("outbound_webhooks", {})
             if not isinstance(section, dict):
                 raise ValueError("invalid outbound webhook section")
             if "targets" not in section:
-                return deepcopy(self.settings.config.outbound_webhooks.targets)
+                return live, [{}] * len(live)
             values = section["targets"]
             if not isinstance(values, list):
                 raise ValueError("invalid outbound webhook targets")
-            rows = [OutboundWebhookTarget.model_validate(value) for value in values]
+            rows = [OutboundWebhookTarget.model_validate(resolve_submitted(value))
+                    for value in values]
             if any(row.secret or urlparse(row.url).username is not None for row in rows):
                 raise ValueError("saved credentials require keyring storage")
-            return rows
+            return rows, values
         except Exception:
             raise MethodError("unavailable", "could not read outbound webhook targets") from None
 
-    def _desired_rows(self, original, candidate, *, ident, deleted):
-        """Preserve rejected rows and upstream id-less index/URL identities."""
+    def _desired_rows(self, original, spelled, candidate, *, ident, deleted, typed):
+        """Preserve rejected rows and upstream id-less index/URL identities.
+
+        The dispatcher only knows the values. What an edit sets is written as *typed*, and what
+        it leaves alone as the file has it (*spelled*), also when the form sends it back.
+        """
+        def as_typed(row):
+            return {**row, **{field: keep_placeholders(item, row[field])
+                              for field, item in typed.items()}}
+
         rows = []
         remapped = {}
         moves = {}
@@ -360,14 +381,16 @@ class IntegrationsService:
                 raise MethodError(
                     "unavailable", "outbound webhook credentials require keyring storage",
                 )
-            rows.append(updated)
+            rows.append(as_saved(
+                spelled[index], as_typed(updated) if old_id == ident else updated))
         for old_id, target in candidate._webhooks.items():
             if old_id not in configured_ids:
-                rows.append({field: getattr(target, field) for field in (
+                added = {field: getattr(target, field) for field in (
                     "id", "created_at", *_FIELDS,
                 )} | {"secret": "", "url": _public_url(target.url),
                       "signing_key_stored": bool(target.secret),
-                      "private_url_stored": urlparse(target.url).username is not None})
+                      "private_url_stored": urlparse(target.url).username is not None}
+                rows.append(as_typed(added) if old_id == ident else added)
                 remapped[target.id] = target
                 moves[old_id] = target.id
         return rows, remapped, moves
@@ -394,8 +417,16 @@ class IntegrationsService:
         deleting = method == "webhooks.outbound.delete"
         updating = "id" in params
         ident = self._identifier(params) if deleting or updating else None
+        typed = {field: params[field] for field in _REFERENCES if params.get(field) is not None}
         if not deleting:
+            try:
+                params = {**params, **resolve_submitted(typed)}
+            except ValueError:
+                raise MethodError(
+                    "bad_request", "The webhook names an environment variable that is not set",
+                ) from None
             self._validate(params, updating=updating)
+        address = typed.get("url")
         candidate = OutboundWebhookDispatcher()
         candidate._webhooks = deepcopy(dispatcher._webhooks)
         try:
@@ -423,9 +454,19 @@ class IntegrationsService:
             raise MethodError("bad_request", "invalid webhook configuration") from None
         if result is None or result is False:
             raise MethodError("not_found", "webhook not found")
-        original_rows = self._saved_rows()
+        if address:
+            try:
+                typed["url"] = address_in_file(address, _public_url)
+            except ValueError:
+                raise MethodError(
+                    "bad_request", "This address uses a variable that also holds its sign-in. "
+                    "Enter the address itself; the sign-in goes to the keyring",
+                ) from None
+            if not updating and not typed.get("name"):
+                typed["name"] = typed["url"]
+        original_rows, spelled = self._saved_rows()
         rows, targets, moves = self._desired_rows(
-            original_rows, candidate, ident=ident, deleted=deleting,
+            original_rows, spelled, candidate, ident=ident, deleted=deleting, typed=typed,
         )
         previous_targets = deepcopy(dispatcher._webhooks)
         stored_keys = set()
@@ -435,12 +476,14 @@ class IntegrationsService:
                 stored_keys.add(_secret_name(old_id))
             if row.private_url_stored is not False:
                 stored_keys.add(_url_secret_name(old_id))
-        desired_secrets = {}
+        desired_secrets, addresses = {}, set()
         for key, target in targets.items():
+            private = target.url if urlparse(target.url).username is not None else ""
+            if private and address and _has_placeholder(address) and key == moves.get(ident):
+                private = address
+            addresses.add(_url_secret_name(key))
             for vault_key, value in (
-                (_secret_name(key), target.secret),
-                (_url_secret_name(key),
-                 target.url if urlparse(target.url).username is not None else ""),
+                (_secret_name(key), target.secret), (_url_secret_name(key), private),
             ):
                 if value or vault_key in stored_keys:
                     desired_secrets[vault_key] = value
@@ -455,7 +498,9 @@ class IntegrationsService:
             for key, value in desired_secrets.items():
                 before = self.settings.secrets.get(key)
                 previous_secrets[key] = before
-                if (before or "") == value:
+                if (before or "") == value or (
+                    key in addresses and _placeholder_still_accurate(before, value)
+                ):
                     continue
                 # Include the key before writing: a backend can fail after effect.
                 changed_secrets.append(key)
@@ -477,7 +522,8 @@ class IntegrationsService:
             if persisted:
                 try:
                     self.settings.save_changes(
-                        [(_TARGET_PATH, [row.model_dump() for row in original_rows])],
+                        [(_TARGET_PATH, [as_saved(saved, row.model_dump())
+                                         for saved, row in zip(spelled, original_rows)])],
                         method=method, expected_revision=self.settings.revision,
                     )
                 except Exception:

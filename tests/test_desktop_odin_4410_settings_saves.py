@@ -11,10 +11,13 @@ import pytest
 import yaml
 
 from src.config import persistence, schema
+from src.desktop.authority import OwnerAuthority
 from src.desktop.integrations import IntegrationsService
 from src.desktop.management import MethodError
+from src.desktop.mcp import MCPService
 from src.desktop.model_settings import ModelSettingsService
 from src.desktop.paths import ProfilePaths
+from src.desktop.provisioning import ensure_profile
 from src.desktop.secrets import ProfileSecretStore
 from src.desktop.settings import SettingsService, saved_settings
 from src.llm import system_prompt
@@ -30,9 +33,10 @@ COMPAT = "providers.compat.set"
 
 def profile(tmp_path, text=ORIGINAL):
     paths = ProfilePaths.from_xdg(home=tmp_path, environ={})
-    paths.create_private()
+    OwnerAuthority(paths)  # a profile has its identity before it has settings
     paths.config_file.write_text(text)
-    service = SettingsService(paths, ProfileSecretStore(paths, backend=MemoryKeyring()))
+    service = SettingsService(paths, ProfileSecretStore(paths, backend=MemoryKeyring()),
+                              config=ensure_profile(paths))
     for method in ("providers.codex.set", "providers.ollama.set", COMPAT, "runtime.reload"):
         service.owners[method] = lambda *args: True
     return service
@@ -56,8 +60,8 @@ def text(service):
 
 
 def restarted(service):
-    """The settings the next start reads from this profile."""
-    return SettingsService(service.paths, service.secrets).config
+    """The settings the app's next start reads from this profile, by that start's own code."""
+    return ensure_profile(service.paths)
 
 
 def endpoint(preset):
@@ -171,24 +175,37 @@ async def test_a_personality_keeps_its_reference_through_later_saves(service, mo
     assert restarted(service).personality == service.config.personality
 
 
-@pytest.mark.parametrize("name, change, output", [
-    ("deepseek-v4-flash", {"path": ".deepseek-v4-flash.max_output_tokens", "value": 2000}, 2000),
-    ("deepseek-v4-flash", {"path": ".deepseek-v4-flash", "delete": True}, None),
-    ("local", {"path": ".local", "value": {
-        "total_window_tokens": 8000, "max_output_tokens": 2000}}, 2000),
-    ("local", {"path": "", "value": {"local": {
-        "total_window_tokens": 8000, "max_output_tokens": 2000}}}, 2000),
+PROFILES = "openai_compatible.model_profiles"
+LOCAL = {"total_window_tokens": 8000, "max_output_tokens": 2000}
+
+
+@pytest.mark.parametrize("saved, change, names", [
+    # Nothing in the file: both shipped profiles are in force.
+    (None, {"path": f"{PROFILES}.deepseek-v4-flash.max_output_tokens", "value": 2000}, "FP"),
+    (None, {"path": f"{PROFILES}.deepseek-v4-flash.supports_thinking_mode", "delete": True}, "FP"),
+    (None, {"path": f"{PROFILES}.deepseek-v4-flash", "delete": True}, "P"),
+    (None, {"path": f"{PROFILES}.local", "value": LOCAL}, "FPL"),
+    (None, {"path": PROFILES, "value": {"local": LOCAL}}, "L"),
+    (None, {"path": PROFILES, "value": {}}, ""),
+    # A map in the file is all there is, whatever else is saved.
+    ({"local": LOCAL}, {"path": "openai_compatible.max_tokens", "value": 2000}, "L"),
+    ({"local": LOCAL}, {"path": f"{PROFILES}.local", "delete": True}, ""),
+    ({"local": LOCAL}, {"path": PROFILES, "delete": True}, "FP"),
+    ({}, {"path": "openai_compatible.max_tokens", "value": 2000}, ""),
 ])
-async def test_a_model_profile_edit_keeps_the_shipped_ones(service, name, change, output):
-    """A shipped profile that is removed goes back to what ships, at once as at a restart."""
-    shipped = service.config.openai_compatible.model_profiles
-    await save(service, COMPAT, [
-        {**change, "path": "openai_compatible.model_profiles" + change["path"]}])
+async def test_model_profiles_in_force_are_those_of_the_next_start(
+    tmp_path, saved, change, names
+):
+    section = {} if saved is None else {"openai_compatible": {"model_profiles": saved}}
+    service = profile(tmp_path, ORIGINAL + (yaml.safe_dump(section) if section else ""))
+    expected = {{"F": "deepseek-v4-flash", "P": "deepseek-v4-pro", "L": "local"}[letter]
+                for letter in names}
+    await save(service, COMPAT, [change])
     live = service.config.openai_compatible.model_profiles
-    assert set(live) == {"deepseek-v4-flash", "deepseek-v4-pro", name}
-    assert live["deepseek-v4-pro"] == shipped["deepseek-v4-pro"]
-    assert live[name].max_output_tokens == (output or shipped[name].max_output_tokens)
+    assert set(live) == expected
     assert restarted(service).openai_compatible.model_profiles == live
+    await service.reload()
+    assert service.config.openai_compatible.model_profiles == live
 
 
 @pytest.mark.parametrize("value", [{"gpt-5.6-luna": 600_000}, {}])
@@ -316,6 +333,55 @@ async def test_the_apps_odin_may_open_are_a_short_list_of_exact_ids(service):
     assert restarted(service).computer.open_app_allowlist == ["org.example.Editor.desktop"]
 
 
+async def test_adding_an_entry_leaves_the_others_as_they_are_in_the_file(tmp_path, monkeypatch):
+    """The page sends a whole list or map back, with what its references stand for."""
+    monkeypatch.setenv("ODIN_828_APP", "private-fixture.desktop")
+    monkeypatch.setenv("ODIN_828_MODEL", "gpt-5.6-sol")
+    monkeypatch.setenv("ODIN_828_HINT", "private-fixture-hint")
+    service = profile(tmp_path, ORIGINAL + """\
+computer:
+  open_app_allowlist: [first.desktop, "${ODIN_828_APP}"]
+agents:
+  auto_model_allowlist:
+    - {model: "${ODIN_828_MODEL}", reasoning_effort: high}
+    - gpt-5.6-luna
+  model_selection_hints: {gpt-5.6-luna: "${ODIN_828_HINT}"}
+""")
+    apps = service.config.computer.open_app_allowlist
+    await save(service, "settings.set", [
+        {"path": "computer.open_app_allowlist", "value": ["other.desktop", *reversed(apps)]}])
+    agents = service.config.agents.model_dump(mode="json")
+    await ModelSettingsService(service).handle("models.agents.set", {
+        "auto_model_allowlist": ["gpt-5.6-terra", *agents["auto_model_allowlist"]],
+        "model_selection_hints": {**agents["model_selection_hints"], "gpt-5.6-terra": "typed"}})
+    written = yaml.safe_load(text(service))
+    assert written["computer"]["open_app_allowlist"] == [
+        "other.desktop", "${ODIN_828_APP}", "first.desktop"]
+    assert written["agents"]["auto_model_allowlist"][0] == "gpt-5.6-terra"
+    assert written["agents"]["auto_model_allowlist"][1]["model"] == "${ODIN_828_MODEL}"
+    assert written["agents"]["auto_model_allowlist"][1]["reasoning_effort"] == "high"
+    assert written["agents"]["model_selection_hints"] == {
+        "gpt-5.6-luna": "${ODIN_828_HINT}", "gpt-5.6-terra": "typed"}
+    assert "private-fixture" not in text(service)
+    assert restarted(service) == service.config
+
+
+async def test_a_refusal_does_not_show_what_a_saved_variable_holds(tmp_path, monkeypatch):
+    """The endpoint is what is saved; the reason is about a model the file has as a reference."""
+    monkeypatch.setenv("ODIN_828_MODEL", "compat: private-fixture-id")
+    service = profile(tmp_path, yaml.safe_dump({"openai_compatible": endpoint("deepseek")}) + (
+        "agents:\n  auto_model_allowlist:\n"
+        '    - {model: "${ODIN_828_MODEL}", thinking_mode: enabled}\n'))
+    before = text(service)
+    with pytest.raises(MethodError, match="base_url: not valid with what a variable") as error:
+        await save(service, COMPAT, [
+            {"path": "openai_compatible.base_url", "value": endpoint("openrouter")["base_url"]}])
+    assert "private-fixture-id" not in str(error.value) and text(service) == before
+    # A reason that has nothing to do with the variable is still given.
+    with pytest.raises(MethodError, match="logging.level: .*'typed-level'"):
+        await save(service, "settings.set", [{"path": "logging.level", "value": "typed-level"}])
+
+
 async def test_a_reload_and_the_first_run_check_read_references_too(service, monkeypatch, caplog):
     monkeypatch.setenv("ODIN_828_LABEL", "Harbor")
     service.paths.config_file.write_text(
@@ -351,6 +417,139 @@ async def test_an_outbound_webhook_saves_changes_and_deletes(service, monkeypatc
     await hooks.handle("webhooks.outbound.delete", {"id": row["id"]})
     assert not service.config.outbound_webhooks.targets
     assert not restarted(service).outbound_webhooks.targets
+
+
+def targets(service):
+    return yaml.safe_load(text(service))["outbound_webhooks"]["targets"]
+
+
+def sent_back(row, **changes):
+    """What the app's form sends for an edit: every field of the row it was given but the
+    address and the signing key."""
+    return {"id": row["id"], **{field: row[field] for field in (
+        "name", "events", "enabled", "scrub_secrets", "verify_ssl")}, **changes}
+
+
+async def deliveries(service):
+    """The addresses a webhook owner started from this profile would deliver to."""
+    settings = SettingsService(service.paths, service.secrets, config=restarted(service))
+    hooks = IntegrationsService(settings)
+    status = await hooks.handle("webhooks.outbound.list", {})
+    assert not status.get("skipped_webhooks")
+    return [target.url for target in hooks.dispatcher.list_webhooks()]
+
+
+@pytest.mark.parametrize("hand_written", [False, True])
+async def test_a_webhooks_references_outlive_edits_to_it_and_to_others(
+    tmp_path, monkeypatch, hand_written
+):
+    monkeypatch.setenv("ODIN_828_PATH", "private-fixture-path")
+    monkeypatch.setenv("ODIN_828_NAME", "Harbor office")
+    row = {"name": "${ODIN_828_NAME}", "url": "https://example.invalid/${ODIN_828_PATH}"}
+    service = profile(tmp_path, ORIGINAL + (  # by hand there is no id: the address is one
+        yaml.safe_dump({"outbound_webhooks": {"targets": [row]}}) if hand_written else ""))
+    hooks = IntegrationsService(service)
+    if not hand_written:
+        await hooks.handle("webhooks.outbound.save", row)
+    first = (await hooks.handle("webhooks.outbound.list", {}))["webhooks"][0]
+    assert first["name"] == "Harbor office"
+    second = await hooks.handle("webhooks.outbound.save", {
+        "name": "second", "url": "https://example.invalid/second"})
+    await hooks.handle("webhooks.outbound.save", sent_back(first, enabled=False))
+    assert [(saved["name"], saved["url"]) for saved in targets(service)] == [
+        (row["name"], row["url"]), ("second", "https://example.invalid/second")]
+    assert targets(service)[0]["enabled"] is False
+    await hooks.handle("webhooks.outbound.delete", {"id": second["id"]})
+    assert [(saved["name"], saved["url"]) for saved in targets(service)] == [
+        (row["name"], row["url"])]
+    assert "private-fixture-path" not in text(service) and "Harbor" not in text(service)
+    assert restarted(service).outbound_webhooks == service.config.outbound_webhooks
+    assert await deliveries(service) == ["https://example.invalid/private-fixture-path"]
+
+
+async def test_a_webhook_is_checked_with_what_its_references_stand_for(service, monkeypatch):
+    monkeypatch.setenv("ODIN_828_LONG", "x" * 135)
+    monkeypatch.setenv("ODIN_828_URL", "https://example.invalid/private-fixture-path")
+    hooks = IntegrationsService(service)
+    for params, reason in (
+        ({"name": "${ODIN_828_LONG}", "url": "https://example.invalid/hook"}, "name exceeds"),
+        ({"url": "https://example.invalid/${ODIN_828_ABSENT}"}, "variable that is not set"),
+        ({"url": "${ODIN_828_LONG}"}, "http:// or https://"),
+        ({"url": "${ODIN_828_URL}", "events": [
+            "all", "${ODIN_828_ABSENT:-all}"]}, "must be used alone"),
+    ):
+        with pytest.raises(MethodError, match=reason) as error:
+            await hooks.handle("webhooks.outbound.save", params)
+        assert "xxxx" not in str(error.value) and text(service) == ORIGINAL
+    # A whole address may come from a variable, and names the target until it has a name.
+    row = await hooks.handle("webhooks.outbound.save", {"url": "${ODIN_828_URL}"})
+    assert [(saved["name"], saved["url"]) for saved in targets(service)] == [
+        ("${ODIN_828_URL}", "${ODIN_828_URL}")]
+    with pytest.raises(MethodError, match="Name must be"):
+        await hooks.handle("webhooks.outbound.save", {"id": row["id"], "name": "${ODIN_828_LONG}"})
+    assert len(await deliveries(service)) == 1
+
+
+async def test_a_webhooks_sign_in_goes_to_the_keyring_with_its_references(service, monkeypatch):
+    monkeypatch.setenv("ODIN_828_PASS", "private-fixture-pass")
+    monkeypatch.setenv("ODIN_828_PATH", "north")
+    monkeypatch.setenv("ODIN_828_URL", "https://user:private-fixture-pass@example.invalid/x")
+    hooks = IntegrationsService(service)
+    with pytest.raises(MethodError, match="Enter the address itself"):
+        await hooks.handle("webhooks.outbound.save", {"url": "${ODIN_828_URL}"})
+    assert text(service) == ORIGINAL
+    await hooks.handle("webhooks.outbound.save", {
+        "name": "one", "url": "https://user:${ODIN_828_PASS}@example.invalid/${ODIN_828_PATH}"})
+    await hooks.handle("webhooks.outbound.save", {
+        "name": "two", "url": "https://example.invalid/two"})
+    assert [saved["url"] for saved in targets(service)] == [
+        "https://example.invalid/${ODIN_828_PATH}", "https://example.invalid/two"]
+    assert "private-fixture-pass" not in text(service)
+    assert (await deliveries(service))[0] == (
+        "https://user:private-fixture-pass@example.invalid/north")
+    monkeypatch.setenv("ODIN_828_PASS", "rotated")  # both parts are read at each start
+    monkeypatch.setenv("ODIN_828_PATH", "south")
+    assert (await deliveries(service))[0] == "https://user:rotated@example.invalid/south"
+    # "Remove the sign-in" sends the public part back, as it reads now.
+    monkeypatch.setenv("ODIN_828_PATH", "north")
+    row = (await hooks.handle("webhooks.outbound.list", {}))["webhooks"][0]
+    await hooks.handle("webhooks.outbound.save", sent_back(
+        row, url="https://example.invalid/north"))
+    assert targets(service)[0]["url"] == "https://example.invalid/${ODIN_828_PATH}"
+    assert (await deliveries(service))[0] == "https://example.invalid/north"
+
+
+async def test_an_mcp_address_keeps_its_references_beside_its_private_part(  # noqa: F811
+    harness, monkeypatch  # noqa: F811
+):
+    service, *_ = harness
+    monkeypatch.setenv("ODIN_828_PATH", "private-fixture-path")
+    monkeypatch.setenv("ODIN_828_TOKEN", "first")
+    monkeypatch.setenv("ODIN_828_URL", "https://stub.invalid/mcp?key=private-fixture-key")
+    file = service.settings.paths.config_file
+
+    def address():
+        row = restarted(service.settings).mcp.servers["stub"]
+        return row.url, MCPService._hydrate_server(service, "stub", row)["url"]
+
+    before = file.read_text()
+    with pytest.raises(MethodError, match="Enter the address itself") as error:
+        await save_mcp(service, transport="http", url="${ODIN_828_URL}")
+    assert "private-fixture" not in str(error.value) and file.read_text() == before
+    await save_mcp(service, transport="http",
+                   url="https://stub.invalid/${ODIN_828_PATH}/mcp?key=${ODIN_828_TOKEN}")
+    await save_mcp(service, timeout_seconds=45)  # leaves both parts alone
+    written = file.read_text()
+    assert "https://stub.invalid/${ODIN_828_PATH}/mcp" in written
+    assert "private-fixture-path" not in written and "key=" not in written
+    public, whole = address()
+    assert public == "https://stub.invalid/private-fixture-path/mcp"
+    assert whole == public + "?key=first"
+    assert service.manager.desired_servers()["stub"]["url"] == whole
+    monkeypatch.setenv("ODIN_828_TOKEN", "rotated")
+    monkeypatch.setenv("ODIN_828_PATH", "moved")
+    assert address() == ("https://stub.invalid/moved/mcp",
+                         "https://stub.invalid/moved/mcp?key=rotated")
 
 
 async def test_an_mcp_server_starts_with_what_its_references_say(harness, monkeypatch):  # noqa: F811
