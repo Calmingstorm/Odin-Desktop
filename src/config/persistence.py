@@ -49,6 +49,7 @@ from .model_retirement import startup_model_selections
 from .schema import (
     _ENV_PLACEHOLDER,
     Config,
+    _known_config_data,
     _substitute_config_env_vars,
     _substitute_env_vars,
     active_config_path,
@@ -774,8 +775,9 @@ def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
     token = ("discord", "token")
     if _lookup(new, token) is not _MISSING or _lookup(old, token) is not _MISSING:
         try:
+            # As startup reads it: sections Desktop doesn't know are ignored.
             effective = Config.model_validate(
-                startup_model_selections(new), context={"startup": True}
+                startup_model_selections(_known_config_data(new)), context={"startup": True}
             ).model_dump()
         except Exception as exc:
             raise ConfigPersistError(
