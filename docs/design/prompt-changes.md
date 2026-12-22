@@ -147,6 +147,12 @@ model-visible strings outside parts A to D. Aaron approved them on 2026-10-05 ("
 | Skill API text | "channel" in the SkillContext docstrings and the `search_history` result field `channel_id` | "conversation" and `conversation_id`; `list_hosts`: "List host aliases admitted by the authenticated owner context." |
 | Settings text | `See config.yml comments for examples.` / `Let admins proceed past a governor refusal.` | `See the desktop configuration documentation for examples.` / `Let the authorized owner proceed past a governor refusal.` |
 
+Added under the standing rule below:
+
+| Kind | Odin | Desktop |
+|---|---|---|
+| Skill changes (2026-12-22, Odin 4.41.0) | `Skill '{name}' is still being saved, which can take minutes when it installs packages. Nothing was changed; try again when that is done.` | The same, and while Desktop reloads every skill at once, which Odin has no step for: `Skills are being reloaded. Nothing was changed; try again when that is done.` |
+
 **Standing rule (D19).** Claude approves mechanical wording swaps of this kind without asking: "channel" becoming
 "conversation", admin or tier wording becoming owner wording, and install hints becoming bundled-app wording. Anything
 that changes what Odin is told to do still goes to Aaron.
