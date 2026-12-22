@@ -125,7 +125,9 @@ async def test_a_probe_answers_within_its_own_limit():
         {"type": "http", "target": f"http://127.0.0.1:{shut}/", "timeout_seconds": 1})
     port, page = results[f"127.0.0.1:{shut}"], results[f"http://127.0.0.1:{shut}/"]
     assert (port["status"], port["error"]) == ("fail", "port closed")
-    assert page["status"] == "fail" and page["error"].startswith("curl failed (exit 7)")
+    # Refused (7), or given up by curl itself at the check's limit (28): its own answer either way.
+    assert page["status"] == "fail"
+    assert page["error"].startswith(("curl failed (exit 7)", "curl failed (exit 28)"))
 
 
 def test_a_save_is_checked_with_the_values_it_will_have(tmp_path, monkeypatch):
