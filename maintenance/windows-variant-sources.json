@@ -97,7 +97,7 @@
   "src/tools/mcp/transport_stdio.py:_shutdown_inner -> src.desktop.platform.windows_mcp:shutdown_inner": "4c8358266578b4bcc78150c000ce9039e810a6d3b5fd6863144eaa5ab026a69f",
   "src/tools/mcp/transport_stdio.py:build_child_env -> src.desktop.platform.windows_mcp:build_child_env": "4c8a2340e983b511d6a16f150ef2897d827bf99ffafb641272f9f9a35f1fbf2d",
   "src/tools/mcp/transport_stdio.py:start -> src.desktop.platform.windows_mcp:start": "aba23ee3c154827e9f60aa5b9c16068e069da56e2b9af82b42ccade5e8ec61f1",
-  "src/tools/post_validation.py:_build_command -> src.desktop.platform.windows_validate:build_command": "ab470a5f64e35bb32d87c13974a4fb2d0f9ad396a7f5850e985c8130b8dae1b2",
+  "src/tools/post_validation.py:_build_command -> src.desktop.platform.windows_validate:build_command": "e5cf4ee4c561f1ad7289c267887ba7e8027e8a467a8cb4d760e6a474e32ff613",
   "src/turn_state/store.py:__init__ -> src.desktop.platform.windows_engine:turn_state_init": "a232b622315edc2e3f94f934b3df752c4d15ef63d42259c469c738eed3f135ea",
   "src/turn_state/store.py:_restrict_db_modes -> src.desktop.platform.windows_engine:restrict_db_modes": "dfe4955e606a37f8e627c6ccc5044035dbc76f4cd79944c6cad634fd1dcdca72",
   "src/turn_state/store.py:close -> src.desktop.platform.windows_engine:turn_state_close": "55389fbddad053ef0f4b7b1ebf611bd7295def8e80428250181020055cc1838f",
