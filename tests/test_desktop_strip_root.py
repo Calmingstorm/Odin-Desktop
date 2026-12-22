@@ -151,6 +151,25 @@ ODIN_431_434_MODULE_EDITS = {
          'onfig, "email", None)\n'),
     ),
 }
+# Odin 4.39.0's own edit, carried in Desktop 1.13.0: the direct-text lane sends a reasoning
+# effort the owner chose to an OpenAI-compatible provider.
+ODIN_437_441_MODULE_EDITS = {
+    'llm_gateway': (
+        ('        serving = self.capture_serving_identity()\n',
+         '        config = self.get_config()\n'
+         '        serving = self.capture_serving_identity(config)\n'),
+        ('            kwargs["model"] = serving.model\n',
+         '            kwargs["model"] = serving.model\n'
+         '        if serving.provider in {"compat", "kimi"} and serving.reasoning_effort is no'
+         't None:\n'
+         "            # An omitted setting leaves the direct preset's wire default alone.\n"
+         '            # An explicit medium is a real choice, even though it is also the\n'
+         '            # schema default. Legacy in-memory adapters have no field tracking.\n'
+         '            fields = getattr(config.openai_compatible, "model_fields_set", None)\n'
+         '            if fields is None or "reasoning_effort" in fields:\n'
+         '                kwargs["reasoning_effort"] = serving.reasoning_effort\n'),
+    ),
+}
 
 @pytest.mark.parametrize("path", [
     "completion", "housekeeping", "llm_gateway", "mcp_dispatch", "turn_recorder",
@@ -334,9 +353,10 @@ def test_retained_neutral_modules_byte_identical(path):
         for before, after in substitutions:
             assert expected.count(before) == 1
             expected = expected.replace(before, after, 1)
-    for before, after in ODIN_431_434_MODULE_EDITS.get(path, ()):
-        assert expected.count(before) == 1, (path, before)
-        expected = expected.replace(before, after, 1)
+    for edits in (ODIN_431_434_MODULE_EDITS, ODIN_437_441_MODULE_EDITS):
+        for before, after in edits.get(path, ()):
+            assert expected.count(before) == 1, (path, before)
+            expected = expected.replace(before, after, 1)
     assert (ROOT / source).read_text() == expected
 
 

@@ -69,7 +69,7 @@ def test_saved_default_corrected_without_writing_yaml(runtime, tmp_path, monkeyp
     assert config.tools.ssh_pool.socket_dir == socket_directory(paths)
     settings = SettingsService(paths, Mock())
     assert settings.config.tools.ssh_pool.socket_dir == socket_directory(paths)
-    desired, _ = settings._prepare(
+    desired, _, _ = settings._prepare(
         [(('tools', 'ssh_pool', 'socket_dir'), legacy)], 'settings.set'
     )
     assert desired.tools.ssh_pool.socket_dir == socket_directory(paths)

@@ -484,10 +484,69 @@ ODIN_435_LOOP_ADDED = {
         '0288787556d2112b6bc64a498374e9677d3875863307dde75d8b21e38128a995',
 }
 
+# Odin 4.37.0-4.41.0's own edits, carried in Desktop 1.13.0: a rescue never resends an unchanged
+# payload, a loop's skill files are sent at once, and a suspended resumed turn keeps its marker.
+ODIN_437_441_LOOP_EDITS = {
+    '_call_loop_llm': (
+        ('                    target = ladder[rescue_passes]\n'
+         '                    rescue_passes += 1\n'
+         '                    compressed, report = emergency_compress_for_window(\n'
+         '                        st.messages,\n'
+         '                        target_chars=target,\n'
+         '                        boundary=st._boundary,\n'
+         '                    )\n'
+         '                    report["attempt"] = rescue_passes\n'
+         '                    report["trigger"] = "overflow"\n'
+         '                    st.context_recoveries.append(report)\n'
+         '                    if not report.get("fits"):\n'
+         '                        raise\n',
+         '                    while True:\n'
+         '                        target = ladder[rescue_passes]\n'
+         '                        rescue_passes += 1\n'
+         '                        compressed, report = emergency_compress_for_window(\n'
+         '                            st.messages,\n'
+         '                            target_chars=target,\n'
+         '                            boundary=st._boundary,\n'
+         '                        )\n'
+         '                        report["attempt"] = rescue_passes\n'
+         '                        report["trigger"] = "overflow"\n'
+         '                        st.context_recoveries.append(report)\n'
+         '                        if not report.get("fits"):\n'
+         '                            raise\n'
+         '                        if report["compressed_chars"] < report["original_chars"]:\n'
+         '                            break\n'
+         '                        # Unchanged payload (it already fits this rung): never\n'
+         '                        # resend it; try the next rung, or fail with none left.\n'
+         '                        report["unchanged"] = True\n'
+         '                        if rescue_passes >= len(ladder):\n'
+         '                            raise\n'),
+    ),
+    '_dispatch_loop_tool_captured': (
+        ('                skill_file_delivery="stage",\n',
+         '                skill_file_delivery="send",\n'),
+    ),
+}
+ODIN_437_441_RESUME_EDITS = {
+    '_append_session': (
+        ('        self, channel_id: str, text: str, is_error: bool, tools_used: list\n',
+         '        self, channel_id: str, text: str, is_error: bool, tools_used: list,\n'
+         '        *, suspended: bool = False,\n'),
+        ('            if is_error:\n',
+         '            if suspended:\n'
+         "                # A preserved turn also returns is_error, but it hasn't ended.\n"
+         '                from .intake_pipeline import preserved_turn_marker\n'
+         '\n'
+         '                body = preserved_turn_marker(tools_used, self)\n'
+         '            elif is_error:\n'),
+    ),
+}
+
+
 def _later(name, text, edits=None):
-    """``text`` with Odin 4.31.0-4.34.0's edits to ``name``, then 4.35.0's, when those releases
-    edited it (an explicit ``edits`` map is applied alone)."""
-    stages = (ODIN_431_434_LOOP_EDITS, ODIN_435_LOOP_EDITS) if edits is None else (edits,)
+    """``text`` with Odin 4.31.0-4.34.0's edits to ``name``, then 4.35.0's and 4.37.0-4.41.0's,
+    when those releases edited it (an explicit ``edits`` map is applied alone)."""
+    stages = ((ODIN_431_434_LOOP_EDITS, ODIN_435_LOOP_EDITS, ODIN_437_441_LOOP_EDITS)
+              if edits is None else (edits,))
     for stage in stages:
         for old, new in stage.get(name, ()):
             assert text.count(old) == 1, (name, old)
@@ -545,6 +604,9 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
     for name in (ODIN_435_LOOP_EDITS.keys() - families - ODIN_431_434_LOOP_EDITS.keys()
                  - {"_run_chat_iterations"}):
         assert desktop[name] == _later(name, baseline[name]), name
+    for name in (ODIN_437_441_LOOP_EDITS.keys() - families - ODIN_431_434_LOOP_EDITS.keys()
+                 - ODIN_435_LOOP_EDITS.keys()):
+        assert desktop[name] == _later(name, baseline[name]), name
     for name, digest in (*ODIN_431_434_LOOP_ADDED.items(), *ODIN_435_LOOP_ADDED.items()):
         assert hashlib.sha256(desktop[name].encode()).hexdigest() == digest, name
     adapted = {
@@ -558,8 +620,8 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
         "_audit_loop_tool_outcome", "_run_with_guards",
         "_run_chat_iterations", "_stopped", "_suspend_turn",
         *ODIN_421_LOOP_EDITS, *ODIN_422_LOOP_EDITS, *ODIN_427_LOOP_EDITS,
-        # Exactly Odin 4.31.0-4.34.0's and 4.35.0's edits, pinned above.
-        *ODIN_431_434_LOOP_EDITS, *ODIN_435_LOOP_EDITS,
+        # Exactly Odin 4.31.0-4.34.0's, 4.35.0's and 4.37.0-4.41.0's edits, pinned above.
+        *ODIN_431_434_LOOP_EDITS, *ODIN_435_LOOP_EDITS, *ODIN_437_441_LOOP_EDITS,
     }
     assert (baseline.keys() | ODIN_431_434_LOOP_ADDED.keys() | ODIN_435_LOOP_ADDED.keys()
             == desktop.keys())
@@ -575,7 +637,8 @@ def test_resume_no_replay_revision_and_waiter_logic_is_byte_identical():
         "_repair_unmatched_tool_use", "_unresolved_ops", "_auto_resume_waiter",
         "_session_revision", "_release_calibration", "_append_session",
     ):
-        assert desktop[name] == _later(name, baseline[name], ODIN_431_434_RESUME_EDITS), name
+        earlier = _later(name, baseline[name], ODIN_431_434_RESUME_EDITS)
+        assert desktop[name] == _later(name, earlier, ODIN_437_441_RESUME_EDITS), name
 
 
 def test_loop_policy_preserves_all_behavioral_asymmetries():
@@ -592,6 +655,9 @@ def test_loop_policy_preserves_all_behavioral_asymmetries():
         if name == "CHAT_POLICY":
             next(keyword for keyword in old.value.keywords
                  if keyword.arg == "trajectory_source").value.value = "conversation"
+        else:  # Odin 4.41.0: what a skill sends in a loop is posted at once.
+            next(keyword for keyword in old.value.keywords
+                 if keyword.arg == "skill_file_delivery").value.value = "send"
         assert ast.dump(new) == ast.dump(old), name
 
 

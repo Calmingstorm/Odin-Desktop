@@ -98,18 +98,27 @@ def disabled_record(manager):
     return json.loads(path.read_text()) if path.exists() else []
 
 
+def still_saving(name):
+    """What another change of a name in use is told (Odin 4.41.0's words)."""
+    return (f"Skill '{name}' is still being saved, which can take minutes when it installs "
+            "packages. Nothing was changed; try again when that is done.")
+
+
+RELOADING = "Skills are being reloaded. Nothing was changed; try again when that is done."
+
+
 def pause_loading(manager, monkeypatch, name, inspect=None):
-    """Hold the first load of ``name`` (after its source is written, before it is published)."""
+    """Hold the first load of ``name`` (its name is reserved, nothing is written yet)."""
     loading, resume = threading.Event(), threading.Event()
     real_load = manager._load_skill
 
-    def load(path):
+    def load(path, source=None):
         if path.stem == name and not loading.is_set():
             if inspect:
                 inspect()
             loading.set()
             assert resume.wait(10)
-        return real_load(path)
+        return real_load(path, source)
 
     monkeypatch.setattr(manager, "_load_skill", load)
     return loading, resume
@@ -311,7 +320,7 @@ async def test_a_second_delete_of_a_name_being_deleted_is_refused(graph, monkeyp
         monkeypatch.setattr(Path, "unlink", unlink)
         deleting = asyncio.create_task(asyncio.to_thread(manager.delete_skill, "quiet"))
         assert await asyncio.to_thread(unlinking.wait, 10)
-        assert manager.delete_skill("quiet") == "Skill 'quiet' is busy; try again."
+        assert manager.delete_skill("quiet") == still_saving("quiet")
         resume.set()
         assert await deleting == "Skill 'quiet' deleted."
         assert manager.delete_skill("quiet") == "Skill 'quiet' not found."
@@ -329,30 +338,31 @@ async def test_an_edit_holds_its_skill_against_delete_and_reimport(graph, monkey
     await graph.service.start()
     token = owner(graph)
     manager = graph.service.skill_manager
-    writing, resume = threading.Event(), threading.Event()
-    real_write = Path.write_text
+    loading, resume = threading.Event(), threading.Event()
+    real_load = manager._load_skill
     source = manager.skills_dir / "quiet.py"
     original = code(name="quiet")
     edit = {"updated": code(name="quiet", body="return 'edited'"),
             "name_mismatch": code(name="other"), "load_failure": "VALUE = 1\n"}[outcome]
 
-    def write(path, content, *args, **kwargs):
-        # Hold the native edit after it captured its skill, before it writes.
-        if path == source and content == edit and not writing.is_set():
-            writing.set()
+    def load(path, content=None):
+        # Hold the native edit while it tries its new code, before it writes anything.
+        if path == source and content == edit and not loading.is_set():
+            loading.set()
             assert resume.wait(10)
-        return real_write(path, content, *args, **kwargs)
+        return real_load(path, content)
 
     imported = code(name="quiet", body="return 'imported'")
     request = {"name": "quiet", "code": imported, "create": True, "enabled": False}
     editing = restarted = None
     try:
         await graph.service.handle("skills.save", {"name": "quiet", "code": original})
-        monkeypatch.setattr(Path, "write_text", write)
+        monkeypatch.setattr(manager, "_load_skill", load)
         editing = asyncio.create_task(asyncio.to_thread(manager.edit_skill, "quiet", edit))
-        assert await asyncio.to_thread(writing.wait, 10)
-        # While the edit holds the name nothing else changes that skill.
-        assert manager.delete_skill("quiet") == "Skill 'quiet' is busy; try again."
+        assert await asyncio.to_thread(loading.wait, 10)
+        # While the edit holds the name nothing else changes that skill, and its file is untouched.
+        assert source.read_text() == original
+        assert manager.delete_skill("quiet") == still_saving("quiet")
         for params in ({"name": "quiet"}, {"name": "quiet", "code": imported}):
             method = "skills.delete" if "code" not in params else "skills.save"
             with pytest.raises(MethodError) as error:
@@ -394,13 +404,13 @@ async def test_a_reload_waits_for_changes_and_never_shows_disabled_skills_on(gra
     seen = []
     real_load = manager._load_skill
 
-    def load(path):
+    def load(path, source=None):
         if path.stem == "zzz_late" and not loading.is_set():
-            loading.set()  # the native create of zzz_late, held after writing its source
+            loading.set()  # the native create of zzz_late, held while it tries its code
             assert resume.wait(10)
         elif path.stem == "bbb_live":
             seen.append(manager.is_enabled("aaa_quiet"))
-        return real_load(path)
+        return real_load(path, source)
 
     creating = reloading = None
     try:
@@ -416,10 +426,9 @@ async def test_a_reload_waits_for_changes_and_never_shows_disabled_skills_on(gra
         done, _ = await asyncio.wait({reloading}, timeout=0.5)
         assert not done  # it waits for the create in progress
         # Nothing new starts while the reload waits.
-        busy = "is busy; try again."
-        assert manager.edit_skill("bbb_live", code(name="bbb_live")).endswith(busy)
-        assert manager.delete_skill("bbb_live").endswith(busy)
-        assert manager.create_skill("ccc_new", code(name="ccc_new")).endswith(busy)
+        assert manager.edit_skill("bbb_live", code(name="bbb_live")) == RELOADING
+        assert manager.delete_skill("bbb_live") == RELOADING
+        assert manager.create_skill("ccc_new", code(name="ccc_new")) == RELOADING
         resume.set()
         assert "created" in await creating
         await reloading
@@ -446,11 +455,11 @@ async def test_reloads_run_one_at_a_time(graph, monkeypatch):  # noqa: F811
     loading, resume = threading.Event(), threading.Event()
     real_load = manager._load_skill
 
-    def load(path):
+    def load(path, source=None):
         if not loading.is_set():
             loading.set()  # the first reload, held while it loads
             assert resume.wait(10)
-        return real_load(path)
+        return real_load(path, source)
 
     first = second = None
     try:
@@ -482,11 +491,11 @@ async def test_a_failed_module_delete_waits_for_a_create_of_its_name(graph, monk
     loading, resume = threading.Event(), threading.Event()
     real_load = manager._load_skill
 
-    def load(path):
-        if path.stem == "broken" and not loading.is_set() and "execute" in path.read_text():
+    def load(path, source=None):
+        if path.stem == "broken" and not loading.is_set() and source is not None:
             loading.set()
             assert resume.wait(10)
-        return real_load(path)
+        return real_load(path, source)
 
     creating = None
     try:
@@ -498,7 +507,7 @@ async def test_a_failed_module_delete_waits_for_a_create_of_its_name(graph, monk
         creating = asyncio.create_task(
             asyncio.to_thread(manager.create_skill, "broken", code(name="broken")))
         assert await asyncio.to_thread(loading.wait, 10)
-        assert manager.delete_failed_skill("broken") == "Skill 'broken' is busy; try again."
+        assert manager.delete_failed_skill("broken") == still_saving("broken")
         resume.set()
         assert "created" in await creating
         assert manager.delete_failed_skill("broken") == "Skill 'broken' not found."
@@ -517,7 +526,7 @@ async def test_create_only_and_native_create_never_write_over_each_other(graph, 
     token = owner(graph)
     manager = graph.service.skill_manager
     try:
-        # The native create_skill tool's own call, held after writing its source.
+        # The native create_skill tool's own call, held while it tries its code.
         local = code(name="race", body="return 'local user content'")
         loading, resume = pause_loading(manager, monkeypatch, "race")
         native = asyncio.create_task(asyncio.to_thread(manager.create_skill, "race", local))
@@ -531,7 +540,7 @@ async def test_create_only_and_native_create_never_write_over_each_other(graph, 
         resume.set()
         assert "created" in await native
         assert (await graph.service.handle("skills.get", {"name": "race"}))["code"] == local
-        # The other way round: an import in flight makes the native create report that it exists.
+        # The other way round: an import in flight makes the native create say so.
         imported = code(name="other", body="return 'imported'")
         loading, resume = pause_loading(manager, monkeypatch, "other")
         save = asyncio.create_task(graph.service.handle(
@@ -539,7 +548,7 @@ async def test_create_only_and_native_create_never_write_over_each_other(graph, 
         assert await asyncio.to_thread(loading.wait, 10)
         refused = await asyncio.to_thread(
             manager.create_skill, "other", code(name="other", body="return 'local'"))
-        assert refused.startswith("Skill 'other' already exists")
+        assert refused == still_saving("other")
         resume.set()
         await save
         assert (await graph.service.handle("skills.get", {"name": "other"}))["code"] == imported

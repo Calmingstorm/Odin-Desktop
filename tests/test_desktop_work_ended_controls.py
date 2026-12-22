@@ -362,8 +362,13 @@ async def test_messaging_an_ended_or_unknown_agent_is_odins_failure(work, monkey
     done.transition(AgentState.TIMEOUT)
 
     for agent_id, text in (
-            ("done", "Error: Agent 'done' is not running (status: timeout)."),
-            ("nobody", "Error: Agent 'nobody' not found.")):
+            ("done", "Error: Agent 'done' (test) ended (status: timeout). Your message was not "
+             "delivered. Use get_agent_results to read its result or error. For additional work, "
+             "use spawn_agent with the relevant findings and follow-up instructions."),
+            ("nobody", "Error: Agent 'nobody' not found. Use the agent ID returned by spawn_agent "
+             "or shown by list_agents; labels are not accepted. Ended agents normally leave the "
+             "live registry after about five minutes. If you have a previously valid ID, try "
+             "get_agent_results for its retained result.")):
         result = await handler._handle_send_to_agent(
             message, {"agent_id": agent_id, "message": "hello"})
         _failure(result, text)

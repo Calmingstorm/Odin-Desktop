@@ -28,10 +28,11 @@ from tests.test_desktop_d17_parity_visibility import graph as d17_parity_graph
 
 d17_graph = d17_parity_graph  # the real engine: executor, output store, delivery, artifacts
 
-# Lifted from Odin 4.24.0 byte for byte; change them only by carrying Odin's bytes.
-ODIN_V4_24_0_SHA256 = {
+# Lifted from Odin byte for byte (retained_files.py as in 4.24.0, output_delivery.py as in
+# 4.41.0); change them only by carrying Odin's bytes.
+ODIN_LIFTED_SHA256 = {
     "retained_files.py": "8c1da66774d50b27c7188a3b1d28ba54fbded3635892f2344499bca70c7f7cba",
-    "output_delivery.py": "8d204c5b337dd2c2c678b27447d0e494c34d2a75256819888361ef6e8c1b8b77",
+    "output_delivery.py": "31d2432c36c1be713e0e495365cb170da2a329cc1bf59163905d2892a32fedcf",
 }
 
 PHOTO = b"\xff\xd8\xff\xe0" + bytes(range(256)) * 4  # a JPEG signature, then opaque bytes
@@ -87,9 +88,9 @@ def artifact_bytes(graph, artifact):
     return data
 
 
-def test_lifted_odin_files_are_odins_4_24_0_bytes():
+def test_lifted_odin_files_are_odins_bytes():
     root = Path(__file__).resolve().parents[1] / "src/tools"
-    for name, digest in ODIN_V4_24_0_SHA256.items():
+    for name, digest in ODIN_LIFTED_SHA256.items():
         assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest, name
 
 

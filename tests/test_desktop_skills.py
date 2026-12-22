@@ -250,7 +250,7 @@ async def test_test_runs_real_skill_with_empty_input_and_owner_scope(graph):
         denied = await graph.service.handle("skills.test", {"name": "demo"})
         assert denied == {
             "result": "Permission denied: selected skill scope revoked or unavailable.",
-            "is_error": False,  # Retained Odin's exact prefix rule.
+            "is_error": True,  # A refusal, by the same rule as a real call (Odin 4.39.0).
         }
         assert graph.service.skill_manager._skills["demo"].total_executions == 2
     finally:
@@ -293,8 +293,9 @@ async def test_test_requires_real_owner_and_preserves_disabled_unknown_semantics
     ("raise RuntimeError('api_key=test-only-placeholder')", True),
     ("from src.tools.output_delivery import DeliveredOutput\n"
      "    return DeliveredOutput('api_key=test-only-placeholder')", False),
-    ("return 'Skill error: api_key=test-only-placeholder'", True),
-    ("return \"Skill 'demo' reports a failure\"", True),
+    # Words a healthy skill prints are not a failure (Odin 4.39.0, #880).
+    ("return 'Skill error: api_key=test-only-placeholder'", False),
+    ("return \"Skill 'demo' reports a failure\"", False),
     ("return 'x' * 100000 + ' api_key=test-only-placeholder'", False),
 ])
 async def test_test_scrubs_and_bounds_real_skill_output(graph, body, is_error):

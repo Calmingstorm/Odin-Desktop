@@ -29,11 +29,11 @@ def test_a_float_restatement_is_skipped_only_while_startup_reads_the_file(tmp_pa
     # the written result is read normally afterwards.
     real, calls = persistence._startup_view, []
 
-    def unreadable_once(text):
+    def unreadable_once(text, staged_env=None):
         calls.append(text)
         if len(calls) == 1:
             raise yaml.YAMLError("the startup reader cannot read this file")
-        return real(text)
+        return real(text, staged_env)
 
     monkeypatch.setattr(persistence, "_startup_view", unreadable_once)
     _patch_config_paths(change, path=config)

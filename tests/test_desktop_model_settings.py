@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from aiohttp import web
 
+from src.config.persistence import DELETE_CONFIG_PATH
 from src.config.schema import Config, ToolsConfig
 from src.desktop.management import MethodError
 from src.desktop.model_settings import METHODS, READ_METHODS, ModelSettingsService
@@ -32,8 +33,11 @@ class Settings:
         for path, value in changes:
             target = values
             for segment in path[:-1]:
-                target = target[segment]
-            target[path[-1]] = value
+                target = target.setdefault(segment, {})
+            if value is DELETE_CONFIG_PATH:
+                target.pop(path[-1], None)
+            else:
+                target[path[-1]] = value
         self.config = Config.model_validate(values)
         self.writes.append((method, changes))
         self.revision = f"r{len(self.writes)}"

@@ -23,6 +23,7 @@ from src.llm import codex_auth as ca
 from src.scheduler import scheduler as scheduler_module
 from src.scheduler.scheduler import ScheduleConnectionUnavailableError, Scheduler
 from src.tools import apply_patch as ap
+from src.tools import skill_manager
 from src.tools.skill_manager import SkillManager
 from tests.test_apply_patch import _patch
 from tests.test_desktop_codex_unsaved_rotation import credential, make, unsaved  # noqa: F401
@@ -181,34 +182,29 @@ def _failed_skill(tmp_path):
     return manager, skills / "custom.py"
 
 
-def test_a_failed_skill_that_cannot_be_read_back_is_left_alone(tmp_path, monkeypatch):
+def test_a_failed_skill_whose_replacement_cannot_be_written_is_left_alone(tmp_path, monkeypatch):
     manager, path = _failed_skill(tmp_path)
-    read_bytes = type(path).read_bytes
 
-    def unreadable(self):
-        if self == path:
-            raise OSError(13, "Permission denied")
-        return read_bytes(self)
+    def full(source, target):
+        raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(type(path), "read_bytes", unreadable)
+    monkeypatch.setattr(skill_manager.os, "replace", full)
     result = manager.create_skill("custom", _skill_code("custom"))
-    assert result.startswith("Failed to read the existing skill file:")
+    assert result.startswith("Failed to write skill file:")
     assert path.read_text() == "def (:::" and not manager.has_skill("custom")
+    assert [entry.name for entry in path.parent.glob("*.tmp")] == []
 
 
-def test_a_rejected_candidate_whose_restore_fails_says_so(tmp_path, monkeypatch):
+def test_a_rejected_candidate_never_writes_over_the_failed_file(tmp_path, monkeypatch):
     manager, path = _failed_skill(tmp_path)
-    write_bytes = type(path).write_bytes
 
-    def unwritable(self, data):
-        if self == path:
-            raise OSError(28, "No space left on device")
-        return write_bytes(self, data)
+    def never(*_args, **_kwargs):
+        raise AssertionError("a candidate that does not load reached the disk")
 
-    monkeypatch.setattr(type(path), "write_bytes", unwritable)
+    monkeypatch.setattr(skill_manager, "_write_skill_source", never)
     result = manager.create_skill("custom", "def (still broken")
-    assert "The previous custom.py could not be restored" in result
-    assert not manager.has_skill("custom")
+    assert result.endswith("The previous custom.py was kept unchanged.")
+    assert path.read_text() == "def (:::" and not manager.has_skill("custom")
 
 
 

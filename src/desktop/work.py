@@ -568,12 +568,10 @@ class WorkService:
         if item is not None and self._owner_destination(kind, item)[0] != message.owner_id:
             return UNAVAILABLE
         status = _get(item, "status")
-        if kind == "agent" and action == "steer":  # send_to_agent, as AgentManager.send
-            if item is None:
-                return ToolFailure(f"Error: Agent '{manager_id}' not found.")
-            if status in TERMINAL:
-                return ToolFailure(
-                    f"Error: Agent '{manager_id}' is not running (status: {status}).")
+        if kind == "agent" and action == "steer":  # send_to_agent
+            if item is None or status in TERMINAL:
+                # The manager's own words. It queues nothing for an unknown or ended agent.
+                return ToolFailure(self.agents.send(manager_id, ""))
         elif kind == "agent" and action == "cancel":  # kill_agent
             return await self._kill_ended_agent(message, manager_id, item)
         elif kind == "task" and action == "cancel":  # cancel_task

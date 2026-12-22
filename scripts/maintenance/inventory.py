@@ -334,6 +334,13 @@ UPSTREAM_CARRIES = {
          b'            out_bytes = b.group(1) if b else ""\n'),
         (b'                f"{exit_code or \'\'}:{out_bytes or \'\'}"\n',
          b'                f"{exit_code or \'\'}:{out_bytes}"\n'),
+        # Odin 4.37.0: a remote job's negative public handle is a PID too
+        # (carried in Desktop 1.13.0).
+        (b'_WAIT_MP_STATUS = re.compile('
+         b'r"\\[PID (\\d+)\\] status=(\\w+)(?: exit_code=(-?\\d+))?")\n',
+         b'# Remote jobs carry negative public handles ("[PID -1]"), so the PID is signed.\n'
+         b'_WAIT_MP_STATUS = re.compile('
+         b'r"\\[PID (-?\\d+)\\] status=(\\w+)(?: exit_code=(-?\\d+))?")\n'),
     ),
 }
 
