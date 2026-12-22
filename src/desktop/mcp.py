@@ -558,9 +558,13 @@ class MCPService:
         )
         changes = [(path, value)]
         if len(path) == 3 and value is not DELETE_CONFIG_PATH:
-            # Field by field, so a field this edit leaves alone keeps its ``${VAR}``.
+            # Only the fields this edit changes, so one it leaves alone keeps its ``${VAR}``
+            # (Odin 4.37.0). The credential fields always go in empty.
+            live = self.settings.config.mcp.servers.get(path[-1])
+            before = {} if live is None else live.model_dump()
             changes = [((*path, key), item)
-                       for key, item in keep_placeholders(typed, value).items()]
+                       for key, item in keep_placeholders(typed, value).items()
+                       if key in _CREDENTIAL_FIELDS or key not in before or before[key] != item]
         if method == "mcp.set_limits":
             changes = [(("mcp", key), getattr(desired.mcp, key)) for key in values]
         previous = {}

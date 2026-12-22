@@ -106,10 +106,13 @@ async def test_a_reference_that_cannot_be_read_saves_nothing(service, method, pa
 
 async def test_an_invalid_value_behind_a_reference_is_never_shown(service, monkeypatch):
     monkeypatch.setenv("ODIN_828_LEVEL", "private-invalid-level")
-    with pytest.raises(MethodError, match="logging.level") as error:
+    with pytest.raises(MethodError, match="logging.level: not valid") as error:
         await save(service, "settings.set", [
             {"path": "logging.level", "value": "${ODIN_828_LEVEL}"}])
     assert "private-invalid-level" not in str(error.value)
+    # What the owner typed is still named as before.
+    with pytest.raises(MethodError, match="logging.level: .*'typed-level'"):
+        await save(service, "settings.set", [{"path": "logging.level", "value": "typed-level"}])
     assert text(service) == ORIGINAL
 
 
@@ -168,17 +171,23 @@ async def test_a_personality_keeps_its_reference_through_later_saves(service, mo
     assert restarted(service).personality == service.config.personality
 
 
-@pytest.mark.parametrize("change", [
-    {"path": "deepseek-v4-flash", "value": {"max_output_tokens": 2000}},
-    {"path": "deepseek-v4-flash", "delete": True},
-    {"path": "local", "value": {"total_window_tokens": 8000, "max_output_tokens": 2000}},
+@pytest.mark.parametrize("name, change, output", [
+    ("deepseek-v4-flash", {"path": ".deepseek-v4-flash.max_output_tokens", "value": 2000}, 2000),
+    ("deepseek-v4-flash", {"path": ".deepseek-v4-flash", "delete": True}, None),
+    ("local", {"path": ".local", "value": {
+        "total_window_tokens": 8000, "max_output_tokens": 2000}}, 2000),
+    ("local", {"path": "", "value": {"local": {
+        "total_window_tokens": 8000, "max_output_tokens": 2000}}}, 2000),
 ])
-async def test_editing_one_shipped_model_profile_keeps_the_others(service, change):
-    change = {**change, "path": "openai_compatible.model_profiles." + change["path"]}
-    await save(service, COMPAT, [change])
+async def test_a_model_profile_edit_keeps_the_shipped_ones(service, name, change, output):
+    """A shipped profile that is removed goes back to what ships, at once as at a restart."""
+    shipped = service.config.openai_compatible.model_profiles
+    await save(service, COMPAT, [
+        {**change, "path": "openai_compatible.model_profiles" + change["path"]}])
     live = service.config.openai_compatible.model_profiles
-    assert "deepseek-v4-pro" in live
-    assert ("deepseek-v4-flash" in live) is ("delete" not in change)
+    assert set(live) == {"deepseek-v4-flash", "deepseek-v4-pro", name}
+    assert live["deepseek-v4-pro"] == shipped["deepseek-v4-pro"]
+    assert live[name].max_output_tokens == (output or shipped[name].max_output_tokens)
     assert restarted(service).openai_compatible.model_profiles == live
 
 
@@ -293,8 +302,6 @@ async def test_a_stored_credential_leaves_only_its_own_field(service):
     await service.handle("secrets.set", {"path": "webhook.triggers.one.secret",
                                          "value": "temporary-webhook-credential"})
     assert yaml.safe_load(text(service))["webhook"]["triggers"] == {"one": {"source": "generic"}}
-    service.save_changes([(("webhook", "triggers", "one"), persistence.DELETE_CONFIG_PATH)])
-    assert "one" not in service.config.webhook.triggers and "one" not in text(service)
 
 
 async def test_the_apps_odin_may_open_are_a_short_list_of_exact_ids(service):

@@ -27,7 +27,6 @@ from ..config.persistence import (
     DELETE_CONFIG_PATH,
     _config_file_lock,
     _dump_atomic,
-    _is_mapping_entry,
     _load_document,
     _patch_config_paths,
     _startup_view,
@@ -393,14 +392,15 @@ class SettingsService:
     def _prepare(self, changes, method, *, secret=False):
         current = self.config.model_dump(mode="json")
         candidate = _values(self.config)
-        source = {}
+        source, referenced = {}, False
         if not secret:  # a credential goes to the keyring as typed
             changes, submitted_changes = [], changes
             for path, value in submitted_changes:
                 if value is not DELETE_CONFIG_PATH and isinstance(path, tuple) and path:
                     _put(source, path, value)
                     try:
-                        value = _expanded(value, _get(current, path, None))
+                        typed, value = value, _expanded(value, _get(current, path, None))
+                        referenced = referenced or typed != value
                     except ValueError:
                         raise _error(f"{'.'.join(map(str, path))}: names an environment variable "
                                      "that is not set") from None
@@ -469,11 +469,10 @@ class SettingsService:
                 if not allowed:
                     raise _error(f"{leaf}: changed through {right}")
             if value is DELETE_CONFIG_PATH:
-                # An entry of a map, and an effort that then is unset again, are gone after
-                # the next start too; any other setting goes back to its default.
+                # An entry nobody shipped, and an effort that then is unset again, are gone
+                # after the next start too; any other setting goes back to its default.
                 default = _get(defaults, path)
-                gone = (default is _MISSING or _is_mapping_entry(path)
-                        or dotted == "openai_compatible.reasoning_effort")
+                gone = default is _MISSING or dotted == "openai_compatible.reasoning_effort"
                 _put(candidate, path, DELETE_CONFIG_PATH if gone else default)
             else:
                 _put(candidate, path, value)
@@ -482,6 +481,11 @@ class SettingsService:
         endpoint = any(path.startswith("openai_compatible.") for path in submitted)
         if endpoint:
             _align_compatible_endpoint(candidate, current["openai_compatible"], submitted)
+            # The next start adds the shipped profiles to the saved ones, so this save does too.
+            shipped = defaults["openai_compatible"]["model_profiles"]
+            profiles = candidate["openai_compatible"].get("model_profiles")
+            if isinstance(profiles, dict):
+                candidate["openai_compatible"]["model_profiles"] = {**shipped, **profiles}
         self._validate_route_values(method, candidate, changes)
         try:
             from .ssh_sockets import normalize_config_sockets
@@ -492,6 +496,8 @@ class SettingsService:
             path = ".".join(map(str, first["loc"])) or (
                 ".".join(changes[0][0]) if changes else "config"
             )
+            if referenced:  # the message may quote what a variable holds
+                raise _error(f"{path}: not valid with what its environment variable holds") from None
             raise _error(f"{path}: {first['msg']}") from None
         result = desired.model_dump(mode="json")
         normalized = []
