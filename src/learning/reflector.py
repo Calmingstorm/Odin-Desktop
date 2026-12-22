@@ -429,6 +429,8 @@ class ConversationReflector:
         match = None
         for index, entry in enumerate(entries):
             entry_key, owner = self._entry_identity(entry)
+            if owner is not None:
+                owner = str(owner)  # an older file may have a number
             if entry_key != key or (user_id is not _ANY_OWNER and owner != user_id):
                 continue
             if match is not None:

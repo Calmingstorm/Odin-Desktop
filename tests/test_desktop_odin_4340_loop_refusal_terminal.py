@@ -8,6 +8,7 @@ time is handled, not crashed.
 """
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace as N
 from unittest.mock import AsyncMock
 
@@ -55,6 +56,29 @@ async def test_a_refusal_raised_by_the_callback_ends_the_loop():
     assert cb.await_count == 1
     assert info.status == "error"
     assert any(LLM_REFUSED_TEXT in p for p in posts)
+
+
+async def test_the_notice_of_a_refusal_goes_where_the_loop_posts():
+    """The conversation that started the loop has ended its turn: posting there is refused."""
+    @asynccontextmanager
+    async def execution(info):
+        yield
+
+    posts, ended = [], []
+
+    async def publish(info, text):
+        posts.append((info.status, text))
+
+    manager = LoopManager()
+    started_in = N(id=1, send=AsyncMock(side_effect=PermissionError("the turn has ended")))
+    loop_id = manager.start_admitted_loop(
+        "goal", started_in, "1", "test",
+        AsyncMock(side_effect=LLMRequestError("no", code="content_filter")),
+        before_start=lambda info: None, execution=execution, publish=publish,
+        on_settled=lambda info: ended.append(info.status), max_iterations=5)
+    await manager._loops[loop_id]._task
+    assert [status for status, _ in posts] == ["error"] == ended
+    assert posts[0][1].startswith(f"Loop `{loop_id}` stopped: ")
 
 
 async def test_a_transport_error_without_retry_time_is_handled_not_crashed():

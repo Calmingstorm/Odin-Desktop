@@ -428,6 +428,20 @@ describe('State knowledge details and learned context', () => {
     expect(v.setup.editing).toBeNull()
   })
 
+  it('never sends the shared lesson for one whose owner an older file has as a number', async () => {
+    odin.learnedList!.mockImplementation(async () => ok({ entries: [
+      { key: 'editor', content: 'Shared advice', category: 'operational', user_id: null },
+      { key: 'editor', content: 'Prefers tabs', category: 'preference', user_id: 1234 }
+    ], count: 2, categories: null, last_reflection: null }))
+    const v = await view()
+    v.root.named('Delete learned entry editor (personal)…').fire('click')
+    await flush()
+    await answerDialog(true)
+    await flush()
+    expect(odin.learnedDelete).toHaveBeenCalledTimes(1)
+    expect(odin.learnedDelete).toHaveBeenCalledWith({ key: 'editor', user_id: '1234' })
+  })
+
   it('tells a personal lesson from a shared one with the same key, in both edits and deletions', async () => {
     odin.learnedList!.mockImplementation(async () => ok({ entries: [
       { key: 'editor', content: 'Shared advice', category: 'operational', user_id: null },

@@ -487,7 +487,7 @@ class LoopManager:
                             or is_content_refusal(e)):
                         info.status = "error"
                         try:
-                            await channel.send(f"Loop `{info.id}` stopped: {err_msg}")
+                            await self._publish(info, f"Loop `{info.id}` stopped: {err_msg}")
                         except Exception:
                             pass
                         break

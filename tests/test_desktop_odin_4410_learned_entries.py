@@ -46,6 +46,17 @@ async def test_an_entry_is_changed_for_the_one_it_belongs_to(learned, whose, lef
     assert contents() == []
 
 
+async def test_an_owner_an_older_file_has_as_a_number_is_still_an_owner(learned):
+    """The page names it as text. It must not reach the shared entry with the same key."""
+    service, contents = learned
+    service.reflector._path.write_text(json.dumps({"version": 2, "last_reflection": None,
+                                                   "entries": [SHARED, {**OWN, "user_id": 1234}]}))
+    await service.handle("learned.update", {"key": "tone", "content": "Mine", "user_id": "1234"})
+    assert contents() == ["Shared lesson", "Mine"]
+    await service.handle("learned.delete", {"key": "tone", "user_id": "1234"})
+    assert contents() == ["Shared lesson"]
+
+
 @pytest.mark.parametrize("params, code", [
     ({}, "conflict"), ({"user_id": 7}, "bad_request"), ({"user_id": "somebody"}, "not_found")])
 async def test_an_entry_nobody_named_is_left_alone(learned, params, code):

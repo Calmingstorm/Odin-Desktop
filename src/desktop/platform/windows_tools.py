@@ -1275,8 +1275,9 @@ async def handle_validate_action(self, inp: dict) -> str:
         # whatever its workspace and shell choices.
         target = lease.target
         local = is_local_address(target.address)
-        # Windows: a fixed probe here ends by itself at the check's limit, with its answer.
-        # PowerShell's own start is not part of that limit (a closed port takes 2 s to refuse).
+        # Windows: PowerShell's own start is not part of the check's limit. The address and port
+        # probes end by themselves at that limit, with their answer (a closed port takes 2 s to
+        # refuse); the service, process and log ones have no limit but this.
         limit = timeout + POWERSHELL_START if local and not use_command_shell else timeout
         return await lease.run(
             lambda: self._exec_command(
