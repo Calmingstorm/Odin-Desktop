@@ -17,6 +17,7 @@
   - Closing a window, confirming a dialog, dragging and open submenus are recognized as done instead of reported as
     failed. Slow repaints are waited for, and a batch of steps stops less often because of its own redraws. When one
     does stop, the report names the step and what to do next.
+  - The `.deb` now recommends `libxkbcommon-x11-0`. On a desktop without that library, Odin could click but not type.
 - **Saving settings.**
   - A save is checked the way the next start will read the file. If it would stop the app from starting, or change
     another setting, it is refused with the reason and nothing is written.

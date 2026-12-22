@@ -82,6 +82,9 @@ class InstallPrerequisiteBehaviour(unittest.TestCase):
         # Audio input's system tools are recommended, never required: without them audio stays off.
         self.assertIn('  recommends:\n    - ffmpeg (>= 7:6.1)\n    - bubblewrap (>= 0.8.0)\n'
                       '    - util-linux\n', text)
+        # Computer use cannot type on X11 without it (Odin's own package recommends it too).
+        recommended = text.split('  recommends:\n', 1)[1].split('publish:', 1)[0]
+        self.assertIn('    - libxkbcommon-x11-0\n', recommended)
         self.assertNotIn('python3-minimal', text)
 
     def test_real_distro_staging_excludes_host_configuration_and_site_packages(self):

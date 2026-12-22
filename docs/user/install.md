@@ -36,6 +36,11 @@ stays off (audio attachments are kept as ordinary files) and the app's log names
 missing piece. AppImage users install those packages themselves to hear audio. The
 macOS and Windows apps bundle their own minimal FFmpeg build.
 
+Computer use on X11 types and presses shortcuts only where `libxkbcommon-x11` is
+installed; without it Odin can still look and click. Cinnamon, GNOME and most KDE
+desktops already have it. The `.deb` recommends it (`libxkbcommon-x11-0`); AppImage
+users on a lighter desktop install it themselves.
+
 A working **Linux Secret Service keyring** is required to save credentials. There
 is no plaintext fallback. The app bundles its normal Python runtime, engine
 dependencies, tool browser and search resources; you do not need Python or Node
