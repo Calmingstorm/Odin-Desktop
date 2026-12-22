@@ -104,7 +104,8 @@ async def test_success_is_not_decided_by_a_skills_name(graph, name):
     await graph.service.start()
     with signed_in(graph) as skills:
         for body in ("return 'ok'", "return 'updated'"):
-            saved = await skills.handle("skills.save", {"name": name, "code": code(name, body=body)})
+            saved = await skills.handle(
+                "skills.save", {"name": name, "code": code(name, body=body)})
             assert "successfully" in saved["result"]
         assert (await skills.handle("skills.get", {"name": name}))["code"] == code(
             name, body="return 'updated'")
@@ -150,7 +151,8 @@ async def test_a_change_is_judged_by_its_marker_not_its_words(
 async def test_the_test_button_settles_like_a_real_call(graph, result, failed):
     await graph.service.start()
     with signed_in(graph) as skills:
-        await skills.handle("skills.save", {"name": "demo", "code": code(body=f"return {result!r}")})
+        await skills.handle(
+            "skills.save", {"name": "demo", "code": code(body=f"return {result!r}")})
         assert await skills.handle("skills.test", {"name": "demo"}) == {
             "result": result, "is_error": failed}
 
