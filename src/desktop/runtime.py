@@ -13,8 +13,7 @@ import time
 from types import SimpleNamespace
 
 from ..config.apply_registry import flatten, is_secret
-from ..config.persistence import _load_document
-from ..config.schema import Config, _known_config_data
+from ..config.schema import Config
 from ..discord.slash_commands import (
     USAGE_RANGES,
     collect_status,
@@ -29,6 +28,7 @@ from ..usage.rollup import UsageRollup
 from .management import MethodError
 from .provisioning import fresh_config
 from .secrets import SecretStoreError, secret_call
+from .settings import saved_settings
 
 
 def _number(value=None, kind="unknown") -> dict:
@@ -116,9 +116,8 @@ class RuntimeService:
         try:
             paths = self.settings.paths
             defaults = fresh_config(paths)
-            document, _ = _load_document(paths.config_file)
             values = defaults.model_dump(mode="json")
-            self.settings._merge(values, _known_config_data(dict(document)))
+            self.settings._merge(values, saved_settings(paths, warn=False))
             saved = Config.model_validate(values, context={"startup": True})
             desired = parse_model_ref(self.config.llm_provider.model, allow_auto=False)
             section_name = {"codex": "openai_codex", "ollama": "ollama",

@@ -401,7 +401,12 @@ async def run_local_command(command: str, timeout: int = 30, on_output=None,
     """``ssh.run_local_command`` on Windows: PowerShell, the job, the same result contract."""
     from ...observability.diagnostics import command_display, safe_error
     from ...odin_log import get_logger
-    from ...tools.command_shell import CommandOutput, ShellUnavailableError, resolve_local_shell
+    from ...tools.command_shell import (
+        CommandOutput,
+        CommandUnavailable,
+        ShellUnavailableError,
+        resolve_local_shell,
+    )
     from ...tools.execution_outcome import mark_dispatch_uncertain
     from ...tools.ssh import _truncate_output
 
@@ -440,7 +445,7 @@ async def run_local_command(command: str, timeout: int = 30, on_output=None,
             mark_dispatch_uncertain()
             await terminate(running)
         log.error("Local command failed: %s", safe_error(exc))
-        return 1, f"Local exec error: {safe_error(exc)}"
+        return 1, CommandUnavailable(f"Local exec error: {safe_error(exc)}")
     finally:
         if running is not None:
             release(running)
@@ -605,8 +610,13 @@ def write_script(script: str, filename: str | None, interpreter: str, owner: Scr
     until it's removed. Some handle without delete sharing is open from creation on, so the
     name holds the governed script throughout. PowerShell's gets a BOM. A script that can't
     be written leaves no file."""
+    from ...tools.handlers.system import _NODE_SCRIPTS
+
     extension = SCRIPT_EXTENSIONS[interpreter]
     stem = os.path.basename(filename or "") or "odin_script"
+    if interpreter == "node" and os.path.splitext(stem)[1] in _NODE_SCRIPTS:
+        # Node runs `import` and top-level await only by the file's own extension.
+        extension = os.path.splitext(stem)[1]
     if stem.lower().endswith(extension):
         stem = stem[:-len(extension)]
     stem = re.sub(r"[^A-Za-z0-9_.-]", "_", stem)[:64] or "odin_script"

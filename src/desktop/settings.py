@@ -34,13 +34,15 @@ from ..config.persistence import (
     preserve_submitted,
     resolve_submitted,
 )
-from ..config.schema import Config, _ignore_unknown_config_keys
+from ..config.schema import Config, _ignore_unknown_config_keys, _known_config_data
 from .management import MethodError
 from .provisioning import fresh_config
 from .secrets import SecretStoreError, secret_call
 
 _MISSING = object()
 _LAX_INTEGER = TypeAdapter(int)
+# Everything else under ``computer`` is derived from the app's own session.
+COMPUTER_SETTINGS = frozenset({"computer.enabled", "computer.open_app_allowlist"})
 _PROVIDERS = frozenset(
     {
         "providers.codex.set",
@@ -96,9 +98,10 @@ def _values(config):
     return values
 
 
-def _saved(paths):
+def saved_settings(paths, *, warn=True):
     """The saved settings as the next start reads them, ``${VAR}`` references filled in."""
-    return _ignore_unknown_config_keys(dict(_startup_view(paths.config_file.read_text())))
+    data = dict(_startup_view(paths.config_file.read_text()))
+    return _ignore_unknown_config_keys(data) if warn else _known_config_data(data)
 
 
 def _expanded(value, current):
@@ -192,7 +195,7 @@ class SettingsService:
         self._async_lock = asyncio.Lock()
         if config is None:
             values = _values(fresh_config(paths))
-            self._merge(values, _saved(paths))
+            self._merge(values, saved_settings(paths))
             config = Config.model_validate(values, context={"startup": True})
         from .ssh_sockets import normalize_config_sockets
 
@@ -321,11 +324,12 @@ class SettingsService:
             payload["revision"] = self.revision
             payload["status"]["desired_revision"] = payload["revision"]
             counts = dict.fromkeys(payload["status"]["counts"], 0)
-            # Desktop v1 has one computer-use setting. Native attachment is
-            # derived from the app's session, never user-supplied platform paths.
+            # Native attachment is derived from the app's session, never
+            # user-supplied platform paths. Turning computer use on and which
+            # apps Odin may open are the owner's choices.
             payload["fields"] = [field for field in payload["fields"]
                 if not field["path"].startswith("computer.")
-                or field["path"] == "computer.enabled"]
+                or field["path"] in COMPUTER_SETTINGS]
             for field in payload["fields"]:
                 field["apply_handler"] = _handler(field["path"])
                 if field["apply_mode"] == "live_apply":
@@ -411,7 +415,7 @@ class SettingsService:
             ):
                 raise _error("Invalid setting path")
             dotted = ".".join(path)
-            if path[0] == "computer" and dotted != "computer.enabled":
+            if path[0] == "computer" and dotted not in COMPUTER_SETTINGS:
                 raise _error("Computer native configuration is derived from the session")
             present = _get(current, path)
             if present is _MISSING and dotted not in facts:
@@ -862,7 +866,7 @@ class SettingsService:
             with self._lock, _config_file_lock(self.paths.config_file):
                 try:
                     values = _values(fresh_config(self.paths))
-                    self._merge(values, _saved(self.paths))
+                    self._merge(values, saved_settings(self.paths))
                     desired = Config.model_validate(values, context={"startup": True})
                     values = _values(desired)
                     for path, value in flatten(values):

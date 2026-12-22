@@ -59,11 +59,25 @@ class LearnedContextService:
         reflector = self.reflector
         if method == "learned.list":
             return {"entries": reflector.get_all_entries(), **reflector.get_metadata()}
+        from ..learning.reflector import AmbiguousLearnedEntryError
+
         key = params.get("key")
         if not isinstance(key, str) or not key:
             raise MethodError("bad_request", "key is required")
+        # A shared lesson and the owner's own may have one key: ``user_id`` names which,
+        # null for the shared one. Left out, the key alone must be unique.
+        owner = {}
+        if "user_id" in params:
+            if params["user_id"] is not None and not isinstance(params["user_id"], str):
+                raise MethodError("bad_request", "user_id must be a string or null")
+            owner["user_id"] = params["user_id"]
+        ambiguous = "More than one learned entry has this key; say whose"
         if method == "learned.delete":
-            if await reflector.delete_entry_async(key):
+            try:
+                deleted = await reflector.delete_entry_async(key, **owner)
+            except AmbiguousLearnedEntryError:
+                raise MethodError("conflict", ambiguous) from None
+            if deleted:
                 return {"status": "deleted", "key": key}
             raise MethodError("not_found", "entry not found")
         if not {"content", "category"}.intersection(params):
@@ -71,9 +85,12 @@ class LearnedContextService:
         for name in ("content", "category"):
             if name in params and not isinstance(params[name], str):
                 raise MethodError("bad_request", f"{name} must be a string")
-        updated = await reflector.update_entry_async(
-            key, content=params.get("content"), category=params.get("category"),
-        )
+        try:
+            updated = await reflector.update_entry_async(
+                key, content=params.get("content"), category=params.get("category"), **owner,
+            )
+        except AmbiguousLearnedEntryError:
+            raise MethodError("conflict", ambiguous) from None
         if updated:
             return updated
         raise MethodError("not_found", "entry not found")

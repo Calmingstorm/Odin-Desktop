@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
+from ...tools.command_shell import CommandUnavailable
 from ...tools.ssh_options import KEEPALIVE_OPTIONS
 from .windows_engine import _publish_path
 from .windows_ssh import (
@@ -70,7 +71,10 @@ async def read_lines_with_callback(
 
     def noted(result: tuple[int, str], confirmed: bool) -> tuple[int, str]:
         code, text = result
-        return (code, text if confirmed else text + UNCONFIRMED_EXIT_NOTE)
+        if confirmed:
+            return code, text
+        kind = CommandUnavailable if isinstance(text, CommandUnavailable) else str
+        return code, kind(text + UNCONFIRMED_EXIT_NOTE)
 
     async def emit(text: str) -> None:
         lines.append(text)
@@ -319,6 +323,10 @@ async def run_ssh_command(
                 # may have run, so its outcome stays uncertain.
                 if exit_code == 255:
                     mark_dispatch_uncertain()
+                # Neither an ambiguous SSH exit nor a killed local client
+                # supplies evidence for a command comparison.
+                if exit_code == 255 or exit_code < 0:
+                    return exit_code, CommandUnavailable(_truncate_output(output))
                 return exit_code, _truncate_output(output)
             if lost:
                 # Never sent again: its outcome is unknown, as a timeout's was.
@@ -378,7 +386,7 @@ async def run_ssh_command(
                 )
                 await asyncio.sleep(wait)
             else:
-                return 1, last_output
+                return 1, CommandUnavailable(last_output)
 
         except asyncio.CancelledError:
             # Loop drain at shutdown/restart: the ssh client must not
@@ -394,7 +402,7 @@ async def run_ssh_command(
                 if not await end_client_settled(proc):
                     note = UNCONFIRMED_EXIT_NOTE
             log.error("SSH command failed: %s", safe_error(e))
-            return 1, f"SSH error: {safe_error(e)}{note}"
+            return 1, CommandUnavailable(f"SSH error: {safe_error(e)}{note}")
         finally:
             stdin = getattr(proc, "stdin", None) if proc is not None else None
             if stdin is not None:

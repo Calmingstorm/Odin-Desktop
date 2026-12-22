@@ -76,7 +76,7 @@ def with_privacy_hint(code: int, output):
     privacy says which setting may allow it, once. EPERM has other causes too (an immutable
     flag, for one), so the hint is offered only where a protected place is named, and never
     retries anything itself."""
-    from src.tools.command_shell import CommandOutput
+    from src.tools.command_shell import CommandOutput, CommandUnavailable
 
     text = str(output)
     if (code == 0 or "Operation not permitted" not in text or PRIVACY_HINT in text
@@ -85,6 +85,8 @@ def with_privacy_hint(code: int, output):
     if isinstance(output, CommandOutput):
         return CommandOutput(text + PRIVACY_HINT, shell=output.effective_shell,
                              reason=output.termination_reason, returncode=output.raw_returncode)
+    if isinstance(output, CommandUnavailable):
+        return CommandUnavailable(text + PRIVACY_HINT)
     return text + PRIVACY_HINT
 
 
@@ -247,7 +249,12 @@ async def run_local_command(
     )
 
     log.info("Local exec: %s", command_display(command))
-    from src.tools.command_shell import CommandOutput, ShellUnavailableError, resolve_local_shell
+    from src.tools.command_shell import (
+        CommandOutput,
+        CommandUnavailable,
+        ShellUnavailableError,
+        resolve_local_shell,
+    )
 
     proc = None
     choice = None
@@ -264,6 +271,9 @@ async def run_local_command(
         # (`sh -c 'x & ...'`) instead of just the shell leader.
         proc = await create_supervised_shell(
             command,
+            # Nobody can answer a prompt here, and an Odin started from a
+            # terminal would otherwise hand the command that terminal.
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             start_new_session=True,
@@ -312,7 +322,7 @@ async def run_local_command(
             mark_dispatch_uncertain()
             await terminate_process_tree(proc, owned_pgid=proc.pid)
         log.error("Local command failed: %s", safe_error(e))
-        return 1, f"Local exec error: {safe_error(e)}"
+        return 1, CommandUnavailable(f"Local exec error: {safe_error(e)}")
 
 
 async def exec_command(
@@ -335,6 +345,7 @@ async def exec_command(
     """
     from src.tools.executor import (
         BulkheadFullError,
+        CommandUnavailable,
         ToolExecutor,
         _current_tool_timeout_ctx,
         is_local_address,
@@ -361,7 +372,8 @@ async def exec_command(
                     command, timeout=timeout, on_output=on_output, cwd=cwd,
                     command_shell=shell, internal=internal)
         except BulkheadFullError:
-            return 1, "Error: subprocess bulkhead full — too many concurrent local commands"
+            return 1, CommandUnavailable(
+                "Error: subprocess bulkhead full — too many concurrent local commands")
     else:
         code, output = await run_local_command(command, timeout=timeout, on_output=on_output,
                                                cwd=cwd, command_shell=shell, internal=internal)
