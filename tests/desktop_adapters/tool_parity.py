@@ -29,7 +29,7 @@ REPINNED_TOOL_HASHES = {
     "post_file": "13e3821eb39f5d76",  # C: post_file row; Odin 4.24.0 (#737): attachment source
     "generate_file": "11fc964044da81c5",  # C: generate_file row
     "schedule_task": "6e091d03f0a4a333",  # C: schedule_task.report_format + interface
-    "update_schedule": "663992258ad57254",  # C: update_schedule.report_format + interface; Odin 4.41.0: run_at
+    "update_schedule": "663992258ad57254",  # C: update_schedule.report_format + interface; Odin 4.41.0 (#887): keeps its zone
     "search_history": "884752bfda013ff5",  # C: search_history row
     "delegate_task": "2fafd699ad19ee4c",  # C: delegate_task row
     "browser_screenshot": "67b9253438eb2e4a",  # C: browser_screenshot row
@@ -40,12 +40,12 @@ REPINNED_TOOL_HASHES = {
     "manage_list": "2142fd3e97fa29c0",  # Odin 4.14 #641: delete removes a list; clear only empties it
     "apply_patch": "ef2d5df0f3e3b668",  # Odin 4.15 #655/#657: Linux/macOS no-replace, case-only moves
     "validate_action": "30730425312ab5f3",  # Odin 4.15 #655: launchd targets and states
-    "send_to_agent": "2a52cd55271a3b46",  # Odin 4.19: interim reports use report_to_parent; 4.41.0: an ended agent
+    "send_to_agent": "2a52cd55271a3b46",  # Odin 4.19: interim reports use report_to_parent; 4.41.0 (#771): an ID, not a label
     "search_audit": "8d5b6526775ad71f",  # Odin 4.20.0 (PR #671): one result per call; 4.37.0 (#819): two limits
     "kill_agent": "a09fb31f1e55ef0c",  # Odin 4.20.0 (PR #671): a kill stops the agents' jobs
     "wait_for_agents": "0c3332bec54626bf",  # Odin 4.26.0 (PR #748): return_when any, fuller previews
     "analyze_audio": "ebe04276e7456e58",  # Odin 4.33.0 (PR #835): the new built-in, Odin's own bytes
-    # Odin 4.37.0-4.41.0 (PRs #850-#918), Odin's own bytes: zones and dayparts, page links, page ranges.
+    # Odin 4.37.0-4.41.0 (PRs #850-#918), Odin's own bytes: UTC offsets, page links, page lists.
     "parse_time": "e6c8eb695950fdbd",
     "browser_read_page": "e805751fdd5198f9",
     "fetch_url": "625a3b7ce3439eae",

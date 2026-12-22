@@ -1234,7 +1234,7 @@ def _full_adapter(root: Path, selector: str, path: str, inherited_hash: str,
             "tests/test_tool_parity.py":
                 "e734b9f088569c37109de900f8bbecf48d6d76885d29c23def4fadd8bf4b3849",
             "tests/desktop_adapters/tool_parity.py":
-                "fd57c14e0df8fe8c54e68f55dea7810922f70eec6f9b24ab044d23ab9a83f2c5",
+                "1607791161c97e0ac0a28897fc984596decad3d2ad9570b668047fb0a80bf1df",
             "tests/test_desktop_tool_parity_adaptation.py":
                 "45e412d526b4f8d8a64a2ae0691a472bf62fe5ed7768915b54ffdd0c90dc0370",
         }
