@@ -77,7 +77,7 @@ def test_governor_and_imports_keep_the_bytes_supported_by_upstream_ci():
 # Odin 4.37.0-4.41.0's own edits to these definitions, carried in Desktop 1.13.0: the old and the
 # new text of the tool's description (None) or of one property's description.
 ODIN_437_441_WORDING = {
-    "update_schedule": (("timezone", "Defaults to UTC.",
+    "update_schedule": (("cron_timezone", "Defaults to UTC.",
                          "When omitted, the schedule keeps its current timezone."),),
     "parse_time": ((None, "IANA zones (for example, America/New_York), EST/ET,",
                     "IANA zones (for example, America/New_York), UTC offsets (UTC+02:00), "

@@ -155,7 +155,9 @@ ODIN_431_434_MODULE_EDITS = {
 # effort the owner chose to an OpenAI-compatible provider.
 ODIN_437_441_MODULE_EDITS = {
     'llm_gateway': (
-        ('        serving = self.capture_serving_identity()\n',
+        ('        """Direct-text lane with the same canonical selection as tool dispatch."""\n'
+         '        serving = self.capture_serving_identity()\n',
+         '        """Direct-text lane with the same canonical selection as tool dispatch."""\n'
          '        config = self.get_config()\n'
          '        serving = self.capture_serving_identity(config)\n'),
         ('            kwargs["model"] = serving.model\n',
