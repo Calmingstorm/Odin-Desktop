@@ -290,6 +290,24 @@ describe('SettingEditor writes only deliberate drafts', () => {
     expect(saveField).not.toHaveBeenCalled()
   })
 
+  it('limits a list by its lines, never by the characters typed to list them', async () => {
+    const root = editor(field({ path: 'computer.open_app_allowlist', type: 'array', desired: ['*'], constraints: { max_length: 2 } }))
+    const area = root.find('textarea')!
+    expect(area.value).toBe('*')
+    expect(area.props.maxlength).toBeUndefined()
+    area.type('org.kde.krita.desktop\norg.gnome.TextEditor.desktop\nfirefox.desktop')
+    await flush()
+    root.button('Save').fire('click')
+    await flush()
+    expect(root.textContent()).toContain('Enter no more than 2 lines.')
+    expect(saveField).not.toHaveBeenCalled()
+    area.type('org.kde.krita.desktop\n\n org.gnome.TextEditor.desktop ')
+    await flush()
+    root.button('Save').fire('click')
+    await land()
+    expect(saveField).toHaveBeenCalledWith(expect.objectContaining({ path: 'computer.open_app_allowlist' }), ['org.kde.krita.desktop', 'org.gnome.TextEditor.desktop'])
+  })
+
   it('uses structured metadata for a long JSON draft without copying routes', async () => {
     const root = editor(field({ type: 'object', desired: { enabled: true } }))
     const area = root.find('textarea')!

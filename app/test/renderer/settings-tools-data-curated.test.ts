@@ -115,6 +115,21 @@ describe('curated Tools', () => {
     expect(bridge.settingsSet).not.toHaveBeenCalled()
   })
 
+  it('chooses which apps Odin may open beside the computer-use switch, through ordinary settings', async () => {
+    await install([field('computer.enabled', 'boolean', true, { apply_handler: 'computer.activation.set' }), field('computer.open_app_allowlist', 'array', ['*'], { default: ['*'], apply_handler: null, constraints: { max_length: 64 } })])
+    const v = await view('Tools')
+    const section = v.root.findAll((n) => n.tag === 'section' && n.props['aria-label'] === 'Computer use')[0]!
+    expect(section.textContent()).toContain('Apps Odin may open')
+    const { settingsControlId } = await import('../../src/renderer/src/settings-accessibility')
+    const list = input(section, settingsControlId('curated', 'computer.open_app_allowlist'))
+    expect(list.value).toBe('*')
+    list.type('')
+    await flush()
+    v.root.named('Save Apps Odin may open').fire('click')
+    await flush()
+    expect(bridge.settingsSet).toHaveBeenCalledWith({ expected_revision: 'r1', changes: [{ path: 'computer.open_app_allowlist', value: [] }] })
+  })
+
   it('cancels timeout drafts without writing', async () => {
     const v = await view('Tools')
     v.setup.defaultTimeout = '200'

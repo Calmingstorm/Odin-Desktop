@@ -246,10 +246,26 @@ Hyprland, but **computer use is supported on X11 only, at parity with Odin**.
 Wayland computer use is planned for **1.1**; until then the app refuses it with
 guidance. Read the actual session readiness and any refusal reason. Turning
 computer use on does not start a native desktop session, grant consent or make an
-unsupported backend usable. Only its enabled flag can be changed through the
-current management service; other native configuration
+unsupported backend usable. Its switch and **Apps Odin may open** are the only
+computer-use settings the app changes; other native configuration
 changes are refused. This screen is not a start/resume-input workflow. For a
 recovery warning, follow [Computer-input safety](recovery.md#computer-input-safety).
+
+#### Choose which apps Odin may open
+
+Since **1.13.0** Odin can switch to a window that is already open, open an
+installed app when you ask for it, and look at part of the screen in detail to
+read small text. **Apps Odin may open** controls only the second of these:
+
+- A single `*` (the default) means any installed app Odin can open safely.
+- A list of app IDs, one per line, means only those apps. Use the exact ID, such
+  as `org.kde.krita.desktop`; up to 64 are allowed, and `*` cannot be mixed in.
+- An empty box turns opening apps off.
+
+The change applies after Odin restarts. It never turns computer use on, and it
+does not stop Odin from working in windows that are already open. An app that is
+hidden, runs in a terminal, or was installed only for your user account is not
+offered, even when you list it.
 
 The [Linux release checklist](../release/linux-v1-checklist.md) defines the current
 release gate, replacing the earlier Phase 3/native matrix. #97 and #98 are
@@ -280,6 +296,11 @@ skill's declared package dependencies. Read its diagnostics before proceeding.
    keyring. An unavailable keyring is not an empty saved configuration.
 4. Use **Turn off** or **Turn on** to change whether it is offered. **Delete…**
    requires confirmation and removes its code; it does not undo earlier effects.
+
+New code replaces the skill's file only after it has loaded, so refused code never
+reaches an export or the next start. While a chat is changing the same skill, a
+change here is refused and does nothing, and the other way round; try again when
+that save is done.
 
 The **Test** button executes the saved, loaded skill with empty input. It is not
 another validation or a sandbox: it can cause real effects through the available
@@ -440,11 +461,14 @@ attachment's **Add to knowledge** requests ingestion rather than guaranteeing it
 Existing local search is not a promise every embedding, provider or tool path
 stays offline.
 
-The current curated screen does not expose the former Knowledge details or
-learned-entry management controls. Learned context remains distinct from explicit
-Memory and Knowledge; a stored entry count does not prove reflection success or
-model training. If using a knowledge tool instead, inspect its actual result and
-source/version identifiers. Unavailable or unread does not mean zero duplicates.
+**Knowledge details** shows a document's chunks, versions and repeated content,
+and merges two documents. **Learned context** lists the lessons Odin saved from
+past work, with **Edit** and **Delete…** for each. An entry marked **personal** is
+about you; the others are general. One key can have an entry of each kind, and a
+change applies only to the one you chose. Learned context remains distinct from
+explicit Memory and Knowledge; a stored entry count does not prove reflection
+success or model training. If using a knowledge tool instead, inspect its actual
+result and source/version identifiers. Unavailable or unread does not mean zero duplicates.
 A merge operation that deletes another source without copying its content is
 destructive, not a document union; do not infer retention from the word "merge".
 

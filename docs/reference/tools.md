@@ -182,7 +182,7 @@ No input properties.
 | <code>schedule&#95;id</code> | string | Yes | Schedule ID to update (from list&#95;schedules) |
 | <code>description</code> | string | No | New description |
 | <code>cron</code> | string | No | New cron expression (replaces previous timing) |
-| <code>cron&#95;timezone</code> | string | No | IANA timezone for the cron expression (e.g. &#x27;America/New&#95;York&#x27;). Defaults to UTC. |
+| <code>cron&#95;timezone</code> | string | No | IANA timezone for the cron expression (e.g. &#x27;America/New&#95;York&#x27;). When omitted, the schedule keeps its current timezone. |
 | <code>run&#95;at</code> | string | No | New offset-aware ISO datetime for one-time (replaces previous timing) |
 | <code>trigger</code> | object | No | New webhook trigger (replaces previous timing)<br>Constraints: <code>&#123;&quot;additionalProperties&quot;:false&#125;</code> |
 | <code>trigger.source</code> | string | No | <br>Constraints: <code>&#123;&quot;enum&quot;:&#91;&quot;gitea&quot;,&quot;generic&quot;,&quot;github&quot;,&quot;gitlab&quot;&#93;&#125;</code> |
@@ -217,7 +217,7 @@ No input properties.
 
 **Core:** Yes
 
-<pre v-pre style="white-space: pre-wrap; overflow-wrap: anywhere; font: inherit;">Converts natural language time to ISO datetime (e.g. &#x27;in 2 hours&#x27;, &#x27;tomorrow at 9am&#x27;, &#x27;next Friday at 3pm&#x27;). Uses bot timezone unless the expression ends in a recognized timezone. IANA zones (for example, America/New_York), EST/ET, and New York time are supported; ambiguous or unknown explicit zones are rejected. For schedule_task&#x27;s run_at parameter.</pre>
+<pre v-pre style="white-space: pre-wrap; overflow-wrap: anywhere; font: inherit;">Converts natural language time to ISO datetime (e.g. &#x27;in 2 hours&#x27;, &#x27;tomorrow at 9am&#x27;, &#x27;next Friday at 3pm&#x27;). Uses bot timezone unless the expression ends in a recognized timezone. IANA zones (for example, America/New_York), UTC offsets (UTC+02:00), EST/ET, and New York time are supported; ambiguous or unknown explicit zones are rejected. For schedule_task&#x27;s run_at parameter.</pre>
 
 <p v-pre><small>[affordances: cost=free risk=none latency=instant]</small></p>
 
@@ -261,7 +261,7 @@ Source: [`src/tools/defs/memory_skills.py`](https://github.com/Calmingstorm/Odin
 
 **Core:** Yes
 
-<pre v-pre style="white-space: pre-wrap; overflow-wrap: anywhere; font: inherit;">Searches audit log of tool executions, one result per call: &#x27;[date] tool_name by user (approved or denied, Nms, outcome)&#x27;. Filterable by tool, user, host, keyword, date, status, errors, duration.</pre>
+<pre v-pre style="white-space: pre-wrap; overflow-wrap: anywhere; font: inherit;">Searches audit log of tool executions, one result per call: &#x27;[date] tool_name by user (approved or denied, Nms, outcome)&#x27;. Matching events such as web actions and schedule triggers appear separately. Filterable by tool, user, host, keyword, date, status, errors, duration.</pre>
 
 <p v-pre><small>[affordances: cost=low risk=none latency=fast]</small></p>
 
@@ -271,11 +271,11 @@ Source: [`src/tools/defs/memory_skills.py`](https://github.com/Calmingstorm/Odin
 | <code>user</code> | string | No | Filter by user name or ID |
 | <code>host</code> | string | No | Filter by host alias |
 | <code>keyword</code> | string | No | Free-text search across a call&#x27;s records, including its result text; command and script bodies are not stored |
-| <code>date</code> | string | No | Filter by date prefix (e.g. &#x27;2026-03-12&#x27;) |
+| <code>date</code> | string | No | Filter by UTC date prefix (e.g. &#x27;2026-03-12&#x27;) |
 | <code>status</code> | string | No | Filter by outcome: succeeded, failed, denied, cancelled, outcome&#95;unknown or started (&#x27;error&#x27; and &#x27;success&#x27; also work) |
 | <code>has&#95;error</code> | boolean | No | If true, only return entries with non-empty error fields |
 | <code>min&#95;duration&#95;ms</code> | integer | No | Only return entries that took at least this many milliseconds |
-| <code>limit</code> | integer | No | Max calls returned (default 20) |
+| <code>limit</code> | integer | No | Max calls returned (default 20), plus up to that many matching events encountered while searching for the calls |
 
 ### create_skill
 
@@ -547,7 +547,7 @@ Source: [`src/tools/defs/browser_web.py`](https://github.com/Calmingstorm/Odin/b
 
 **Core:** No
 
-<pre v-pre style="white-space: pre-wrap; overflow-wrap: anywhere; font: inherit;">Reads a URL&#x27;s text content (renders JavaScript). Returns &#x27;Title (url)\n\ntext&#x27;. Works on SPAs/dynamic pages unlike fetch_url. Scope via CSS selector. For tables, use browser_read_table. For screenshots, use browser_screenshot. Large results have retained previews; use get_tool_output(cursor=...) without reloading the page.</pre>
+<pre v-pre style="white-space: pre-wrap; overflow-wrap: anywhere; font: inherit;">Reads a URL&#x27;s text content (renders JavaScript). Returns &#x27;Title (url)\n\ntext&#x27;. Works on SPAs/dynamic pages unlike fetch_url. Scope via CSS selector. links=true also gives the addresses behind the links. For tables, use browser_read_table. For screenshots, use browser_screenshot. Large results have retained previews; use get_tool_output(cursor=...) without reloading the page.</pre>
 
 <p v-pre><small>[affordances: cost=high risk=low latency=seconds] (requires: browser enabled; installed Chromium or reachable configured CDP endpoint)</small></p>
 
@@ -555,6 +555,7 @@ Source: [`src/tools/defs/browser_web.py`](https://github.com/Calmingstorm/Odin/b
 | --- | --- | --- | --- |
 | <code>url</code> | string | Yes | URL to read |
 | <code>selector</code> | string | No | CSS selector to scope extraction (e.g. &#x27;#main-content&#x27;, &#x27;.results&#x27;) |
+| <code>links</code> | anyOf(boolean, string) | No | true adds a list of the links after the text: link text and absolute address, at most 100; with a selector, only the links inside it (default false)<br>Constraints: <code>&#123;&quot;anyOf&quot;:&#91;&#123;&quot;type&quot;:&quot;boolean&quot;&#125;,&#123;&quot;type&quot;:&quot;string&quot;,&quot;pattern&quot;:&quot;^&#92;&#92;s&#42;$&quot;&#125;&#93;&#125;</code> |
 | <code>wait&#95;seconds</code> | integer | No | Extra wait for dynamic content (default 0, max 10) |
 | <code>max&#95;chars</code> | integer | No | Legacy direct-helper text limit (default 16000, max 32000); retained tool delivery uses the shared preview budget. |
 | <code>wait&#95;timeout&#95;seconds</code> | anyOf(number, string) | No | Selector wait timeout in seconds (default 10; 0 or blank uses default). Clamped to browser.max&#95;wait&#95;timeout&#95;seconds, hard max 60. Separate from the extra wait&#95;seconds delay.<br>Constraints: <code>&#123;&quot;anyOf&quot;:&#91;&#123;&quot;type&quot;:&quot;number&quot;,&quot;minimum&quot;:0&#125;,&#123;&quot;type&quot;:&quot;string&quot;,&quot;pattern&quot;:&quot;^&#92;&#92;s&#42;$&quot;&#125;&#93;&#125;</code> |
@@ -635,12 +636,13 @@ Source: [`src/tools/defs/browser_web.py`](https://github.com/Calmingstorm/Odin/b
 
 **Core:** No
 
-<pre v-pre style="white-space: pre-wrap; overflow-wrap: anywhere; font: inherit;">Fetches a URL and returns text (HTML→readable text, JSON passed through). Static only — for JS-rendered pages use browser_read_page. Large results have retained previews; use get_tool_output(cursor=...) without fetching again.</pre>
+<pre v-pre style="white-space: pre-wrap; overflow-wrap: anywhere; font: inherit;">Fetches a URL and returns text (HTML→readable text, JSON passed through). links=true also gives the addresses behind the page&#x27;s links. Static only — for JS-rendered pages use browser_read_page. Large results have retained previews; use get_tool_output(cursor=...) without fetching again.</pre>
 
 <p v-pre><small>[affordances: cost=medium risk=none latency=seconds]</small></p>
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
+| <code>links</code> | anyOf(boolean, string) | No | true adds a list of the page&#x27;s links after the text: link text and absolute address, at most 100, menus included (default false)<br>Constraints: <code>&#123;&quot;anyOf&quot;:&#91;&#123;&quot;type&quot;:&quot;boolean&quot;&#125;,&#123;&quot;type&quot;:&quot;string&quot;,&quot;pattern&quot;:&quot;^&#92;&#92;s&#42;$&quot;&#125;&#93;&#125;</code> |
 | <code>url</code> | string | Yes | URL to fetch |
 
 ### analyze_pdf
@@ -656,7 +658,7 @@ Source: [`src/tools/defs/browser_web.py`](https://github.com/Calmingstorm/Odin/b
 | <code>url</code> | string | No | URL to fetch PDF from |
 | <code>host</code> | string | No | Host alias for file-based PDF |
 | <code>path</code> | string | No | File path on host |
-| <code>pages</code> | string | No | Page range, e.g. &#x27;1-5&#x27; or &#x27;3&#x27; (default: all) |
+| <code>pages</code> | string | No | Pages, e.g. &#x27;3&#x27;, &#x27;1-5&#x27;, &#x27;4-&#x27; or &#x27;1,3,5&#x27; (default: all) |
 
 ## channel_process_loops
 
@@ -815,7 +817,7 @@ Source: [`src/tools/defs/agents.py`](https://github.com/Calmingstorm/Odin/blob/e
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
-| <code>agent&#95;id</code> | string | Yes | Agent ID (from spawn&#95;agent) |
+| <code>agent&#95;id</code> | string | Yes | Agent ID returned by spawn&#95;agent or shown by list&#95;agents. Labels are not accepted. |
 | <code>message</code> | string | Yes | Message text to inject |
 
 ### list_agents

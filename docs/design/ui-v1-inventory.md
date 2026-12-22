@@ -31,8 +31,9 @@ Core metadata remains authoritative for values, enums, limits, revisions,
 sensitivity and apply modes. Owners are verified against Desktop `_handler`,
 not upstream web routes. Host enrollment and image follow-default intent use
 their existing specialized transactions. Native computer configuration other
-than `computer.enabled` is rejected by Desktop; availability, consent and
-cleanup remain separate management capabilities.
+than `computer.enabled` and `computer.open_app_allowlist` (which installed apps
+Odin may open) is rejected by Desktop; availability, consent and cleanup remain
+separate management capabilities.
 
 The three global outbound webhook fields are unsupported on Desktop: although
 `_handler` names `webhooks.outbound.save`, its actual contract edits targets only
