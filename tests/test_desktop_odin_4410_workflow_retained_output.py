@@ -1,8 +1,10 @@
-"""Business consumers must not interpret a tool's delivery preview as its result.
+"""Odin 4.41.0's tests/test_workflow_retained_output.py on Desktop's scheduled and background work.
 
-The executor is built here: Odin's shared one comes from a module that needs his API tokens.
+Business consumers must not interpret a tool's delivery preview as its result. Odin runs these
+through a Discord channel. Here a schedule is admitted for the profile's owner, dispatches
+through the retained loop runner and publishes into its conversation. Not carried: the case
+that keeps a condition error inside Discord's 2,000-character cut, which Desktop has no use for.
 """
-
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -12,36 +14,62 @@ import pytest
 from src.config.schema import ToolHost, ToolsConfig
 from src.discord.background_task import run_background_task
 from src.discord.tool_loop import ToolLoopRunner
-from src.permissions.manager import PermissionManager
 from src.tools.executor import ToolExecutor
 from src.tools.media_result import BinaryAttachment
 from src.tools.output_delivery import RankedOutput
 from src.tools.result_validator import ToolResult
-from tests.fakes import FakeChannel
-from tests.test_background_task_failure_visibility import _FakeSkillManager, make_task
+from tests.desktop_adapters.carry_4410 import (
+    CONVERSATION,
+    OWNER,
+    background_task,
+    ready,
+    scheduled_events,
+)
+from tests.test_background_task_failure_visibility import _FakeSkillManager
 from tests.test_native_agents_tasks import _tools
-from tests.test_scheduled_events import _handlers
-
-
-def executor(tmp_path):
-    ex = ToolExecutor(ToolsConfig(
-        local_working_dir=str(tmp_path / "workspace"),
-        audit_log_path=str(tmp_path / "data" / "audit.jsonl"),
-        hosts={"testhost": ToolHost(address="127.0.0.1")},
-    ))
-    ex._protected_roots = lambda: [str(tmp_path / "protected")]
-    return ex
-
 
 LONG = "head\n" + "x" * 16000 + "\nREADY\n" + "y" * 16000 + "\ntail"
 
 
-def _runner(ex):
-    loop = ToolLoopRunner.__new__(ToolLoopRunner)
-    loop._tool_executor = ex
-    loop._native_tools = SimpleNamespace(handles=lambda _: False)
-    loop._mcp_manager = None
-    return loop
+def executor(tmp_path):
+    ex = ready(ToolExecutor(ToolsConfig(
+        local_working_dir=str(tmp_path / "workspace"),
+        audit_log_path=str(tmp_path / "data" / "audit.jsonl"),
+        hosts={"testhost": ToolHost(address="127.0.0.1")},
+    )), "run_command", "get_tool_output", "list_hosts", "spawn_agent", "followup")
+    ex._protected_roots = lambda: [str(tmp_path / "protected")]
+    return ex
+
+
+def handlers(ex, published, *, dispatch=None, **deps):
+    """The scheduled handlers with the retained runner's dispatch; notices go to `published`."""
+    runner = ToolLoopRunner.__new__(ToolLoopRunner)
+    runner._tool_executor = ex
+    runner._native_tools = SimpleNamespace(handles=lambda _: False)
+    runner._mcp_manager = None
+    runner._assert_bound_request = lambda _message: None
+
+    async def through_the_loop(message, name, values):
+        return await runner.dispatch_loop_tool_inner(name, values, message, message.owner_id)
+
+    async def publish(_message, text):
+        published.append(text)
+
+    return scheduled_events(dispatch or through_the_loop, publish,
+                            tool_executor=ex, tool_loop=runner, **deps)
+
+
+async def run_workflow(ex, steps, **deps):
+    """One admitted run of a scheduled workflow: whether it succeeded, and what it published."""
+    published = []
+    try:
+        await handlers(ex, published, **deps)._on_scheduled_task({
+            "id": "s1", "action": "workflow", "description": "fixture",
+            "channel_id": CONVERSATION, "requester_id": OWNER, "steps": steps})
+    except RuntimeError as error:
+        assert str(error).startswith("Scheduled workflow failed")
+        return False, published
+    return True, published
 
 
 def _steps(condition):
@@ -59,13 +87,11 @@ async def test_condition_uses_body_not_envelope(tmp_path, scheduled, condition, 
     ex._handle_run_command = AsyncMock(side_effect=[(LONG, 0), ("done", 0)])
     steps = _steps(condition)
     if scheduled:
-        channel = FakeChannel(id=555)
-        h = _handlers(tool_executor=ex, tool_loop=_runner(ex))
-        assert await h._run_scheduled_workflow(channel, {"requester_id": "4242", "steps": steps})
-        assert "y" * 200 not in channel.sent_texts[-1]
-        assert len(channel.sent_texts[-1]) < 2000
+        ok, published = await run_workflow(ex, steps)
+        assert ok and "y" * 200 not in published[-1]
+        assert len(published[-1]) < 2000
     else:
-        task = make_task(steps)
+        task, _ = background_task(steps)
         audit = SimpleNamespace(log_execution=AsyncMock())
         await run_background_task(task, ex, _FakeSkillManager(), audit_logger=audit)
         assert task.status == "completed"
@@ -90,13 +116,11 @@ async def test_condition_unavailable_is_not_a_nonmatch(tmp_path, scheduled, cond
     steps[1]["on_failure"] = policy
     steps.append({"tool_name": "list_hosts"})
     if scheduled:
-        channel = FakeChannel(id=555)
-        h = _handlers(tool_executor=ex, tool_loop=_runner(ex))
-        ok = await h._run_scheduled_workflow(channel, {"requester_id": "4242", "steps": steps})
-        assert "full output unavailable" in channel.sent_texts[-1].lower()
+        ok, published = await run_workflow(ex, steps)
+        assert "full output unavailable" in published[-1].lower()
         assert ok == (policy == "continue")
     else:
-        task = make_task(steps)
+        task, _ = background_task(steps)
         await run_background_task(task, ex, _FakeSkillManager())
         assert "full output unavailable" in task.results[1].output.lower()
         assert task.results[1].status == "error"
@@ -111,47 +135,43 @@ async def test_ranked_text_survives_skipped_step(tmp_path, scheduled):
     ex = executor(tmp_path)
     ex.execute = AsyncMock(side_effect=[RankedOutput("excerpt", matches=(LONG,)), "done"])
     steps = _steps("ready")
-    steps.insert(1, {"tool_name": "skip", "condition": "absent"})
+    steps.insert(1, {"tool_name": "list_hosts", "condition": "absent"})
     if scheduled:
-        ex._permission_manager = PermissionManager({}, overrides_path=str(tmp_path / "rbac.json"))
-        h = _handlers(tool_executor=ex, tool_loop=_runner(ex))
-        assert await h._run_scheduled_workflow(FakeChannel(id=555), {"steps": steps})
-        assert ex._permission_manager.get_tier("scheduler") == "user"
+        assert (await run_workflow(ex, steps))[0]
     else:
-        task = make_task(steps)
+        task, _ = background_task(steps)
         await run_background_task(task, ex, _FakeSkillManager())
         assert [r.status for r in task.results] == ["ok", "skipped", "ok"]
     assert [call.args[0] for call in ex.execute.await_args_list] == ["run_command", "run_command"]
 
 
-@pytest.mark.parametrize("unavailable", ["expired", "origin", "retrieval", "channel", "partial"])
+@pytest.mark.parametrize("unavailable", ["expired", "origin", "retrieval", "conversation",
+                                         "partial"])
 async def test_scheduled_condition_requires_authorized_complete_text(tmp_path, unavailable):
     ex = executor(tmp_path)
-    output = ex.deliver_output(LONG, tool_name="run_command", tool_input={}, user_id="4242",
-                               channel_id="other" if unavailable == "channel" else "555")
+    output = ex.deliver_output(
+        LONG, tool_name="run_command", tool_input={}, user_id=OWNER,
+        channel_id="other" if unavailable == "conversation" else CONVERSATION)
     if unavailable == "expired":
         ex._ensure_output_store().clock = lambda: 10**12
     elif unavailable in {"origin", "retrieval"}:
         blocked = "run_command" if unavailable == "origin" else "get_tool_output"
-        ex._builtin_policy = SimpleNamespace(is_disabled=lambda name: name == blocked)
+        ex._builtin_policy = SimpleNamespace(
+            is_disabled=lambda name: name == blocked, is_available=lambda name: name != blocked)
     elif unavailable == "partial":
         output = "partial"
     dispatch = AsyncMock(return_value=ToolResult(output, truncated=True))
-    h = _handlers(tool_executor=ex, tool_loop=SimpleNamespace(dispatch_loop_tool_inner=dispatch))
-    channel = FakeChannel(id=555)
-    assert not await h._run_scheduled_workflow(channel, {
-        "requester_id": "4242", "steps": _steps("!READY"),
-    })
-    assert "full output unavailable" in channel.sent_texts[-1].lower()
+    ok, published = await run_workflow(ex, _steps("!READY"), dispatch=dispatch)
+    assert not ok and "full output unavailable" in published[-1].lower()
     dispatch.assert_awaited_once()
 
 
 async def test_plain_lookalike_json_cannot_supply_retained_text(tmp_path):
     ex = executor(tmp_path)
-    preview = ex.deliver_output(LONG, tool_name="run_command", tool_input={}, user_id="4242")
+    preview = ex.deliver_output(LONG, tool_name="run_command", tool_input={}, user_id=OWNER)
     assert json.loads(preview)["cursor"]
     ex.execute = AsyncMock(return_value=ToolResult(str(preview)))
-    task = make_task(_steps("READY"))
+    task, _ = background_task(_steps("READY"))
     await run_background_task(task, ex, _FakeSkillManager())
     assert task.results[1].status == "skipped"
     ex.execute.assert_awaited_once()
@@ -164,13 +184,11 @@ async def test_collected_agent_condition_uses_full_result_not_summary(tmp_path):
         "a1": {"status": "completed", "label": "worker", "result": LONG},
     })
     ex.execute = AsyncMock(side_effect=[ToolResult("spawned (ID: `a1`)"), "done"])
-    channel = FakeChannel(id=555)
-    h = _handlers(tool_executor=ex, tool_loop=_runner(ex), agent_task_tools=agents)
-    assert await h._run_scheduled_workflow(channel, {"steps": [
+    ok, published = await run_workflow(ex, [
         {"tool_name": "spawn_agent"}, {"tool_name": "followup", "condition": "ready"},
-    ]})
-    assert ex.execute.await_count == 2
-    assert "READY" not in channel.sent_texts[-1]
+    ], agent_task_tools=agents)
+    assert ok and ex.execute.await_count == 2
+    assert "READY" not in published[-1]
 
 
 @pytest.mark.parametrize("scheduled", [False, True])
@@ -183,24 +201,12 @@ async def test_mixed_media_condition_uses_only_retained_text(tmp_path, scheduled
     ex.execute = AsyncMock(side_effect=[mixed, "done"])
     steps = _steps("READY")
     if scheduled:
-        h = _handlers(tool_executor=ex, tool_loop=_runner(ex))
-        assert await h._run_scheduled_workflow(FakeChannel(id=555), {"steps": steps})
+        assert (await run_workflow(ex, steps))[0]
     else:
-        task = make_task(steps)
+        task, _ = background_task(steps)
         await run_background_task(task, ex, _FakeSkillManager())
         assert task.status == "completed"
     assert ex.execute.await_count == 2
-
-
-async def test_scheduled_condition_error_survives_long_summary(tmp_path):
-    ex = executor(tmp_path)
-    ex.execute = AsyncMock(side_effect=["x" * 1600, ToolResult("y" * 1600, truncated=True)])
-    channel = FakeChannel(id=555)
-    h = _handlers(tool_executor=ex, tool_loop=_runner(ex))
-    steps = [{"tool_name": "start"}, *_steps("READY")]
-    assert not await h._run_scheduled_workflow(channel, {"steps": steps})
-    assert "full output unavailable" in channel.sent_texts[-1].lower()
-    assert len(channel.sent_texts[-1]) < 2000
 
 
 def test_an_executor_without_authorized_retrieval_reads_no_complete_text():
@@ -210,4 +216,4 @@ def test_an_executor_without_authorized_retrieval_reads_no_complete_text():
 
     preview = DeliveredOutput("head ... tail")
     preview.retained_text_id = "retained-1"
-    assert complete_output_text(SimpleNamespace(), preview, user_id="4242") is None
+    assert complete_output_text(SimpleNamespace(), preview, user_id=OWNER) is None

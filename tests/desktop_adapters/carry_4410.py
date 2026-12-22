@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+from src.computer.models import RequestContext
 from src.discord.background_task import BackgroundTask
 from src.discord.native_tools.scheduling import SchedulingTools
 from src.discord.scheduled_events import ScheduledEventHandlers, ScheduledEventsDeps
@@ -21,11 +22,19 @@ OWNER = "owner"
 CONVERSATION = "conv-1"
 
 
+def owned(executor):
+    """The same executor for an authenticated owner; without one it resolves no host."""
+    executor._permission_manager = SimpleNamespace(
+        is_owner=lambda _user: True, allowed_tool_names=lambda _user: None)
+    executor.set_user_context(OWNER)
+    return executor
+
+
 def ready(executor, *names):
-    """The same executor, with exactly these built-ins ready to dispatch."""
+    """The same executor for an owner, with exactly these built-ins ready to dispatch."""
     executor.set_builtin_policy(BuiltinToolPolicy(
         lambda: SimpleNamespace(tools=executor.config), lambda: dict.fromkeys(names, True)))
-    return executor
+    return owned(executor)
 
 
 def request():
@@ -54,18 +63,21 @@ def schedule_tools(graph):
                            request_provider=lambda _message=None: admitted)
 
 
-def scheduled_events(dispatch, publish):
+def scheduled_events(dispatch, publish, **deps):
     """Due schedules, admitted for their own owner and conversation."""
     @asynccontextmanager
     async def admit(schedule):
+        conversation = schedule["channel_id"]
         yield SimpleNamespace(owner_id=schedule.get("requester_id") or "scheduler",
-                              conversation_id=schedule["channel_id"])
+                              conversation_id=conversation,
+                              channel=SimpleNamespace(id=conversation))
 
-    return ScheduledEventHandlers(ScheduledEventsDeps(
+    fields = dict(
         get_config=lambda: None, tool_executor=SimpleNamespace(check_permission=lambda *_: None),
         audit=SimpleNamespace(log_event=AsyncMock()), llm_gateway=None, tool_loop=None,
         agent_task_tools=None, admit_schedule=admit, publish_notice=publish,
-        dispatch_tool=dispatch))
+        dispatch_tool=dispatch)
+    return ScheduledEventHandlers(ScheduledEventsDeps(**{**fields, **deps}))
 
 
 def background_task(steps, description="failure visibility test"):
@@ -78,3 +90,10 @@ def background_task(steps, description="failure visibility test"):
 
     task.publish = publish
     return task, published
+
+
+def admit_computer(service, monkeypatch):
+    """Stand in for Desktop's computer binding, which alone admits a computer request."""
+    monkeypatch.setattr(service, "_context", lambda st: RequestContext(
+        str(st.user_id), str(st.message.channel.id), str(st._req_id), "localhost"))
+    monkeypatch.setattr(service, "_authorize", lambda _context: True)

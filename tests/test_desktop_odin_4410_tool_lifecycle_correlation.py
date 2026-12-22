@@ -51,6 +51,7 @@ def harness(tmp_path, native=False, failure=None):
         ),
     )
     runner._mcp_manager = None
+    runner._record_tool_detail = None
     runner._delivery = SimpleNamespace(set_status=AsyncMock())
     runner._channel_state = SimpleNamespace(track_action=Mock())
     proxy = SimpleNamespace(channel=SimpleNamespace(id="c"), author=SimpleNamespace(id="u"))

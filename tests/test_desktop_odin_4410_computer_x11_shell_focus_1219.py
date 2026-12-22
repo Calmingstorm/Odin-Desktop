@@ -1,6 +1,6 @@
 """Synthetic XRes/EWMH shell focus through the real capture and transition gates.
 
-Desktop's bare runner has no output store, so its delivery_runner takes monkeypatch.
+Desktop's binding admits the computer request, and its delivery_runner takes monkeypatch.
 """
 
 import asyncio
@@ -29,6 +29,7 @@ from src.computer.runtime import x11_attached_worker as worker
 from src.computer.runtime.x11_capture import Monitor, Topology
 from src.computer.runtime.x11_recovery import recoverable_scope, scope_windows
 from src.computer.store import ComputerStore
+from tests.desktop_adapters.carry_4410 import admit_computer
 from tests.test_computer_dispatch_cleanup_r19 import Helper
 from tests.test_computer_dispatch_r3 import dispatch_state, facade
 from tests.test_computer_native_vision_r5 import client, serving
@@ -325,6 +326,7 @@ async def test_observe_window_choice_survives_model_scrubbing_and_activates(
     service, state = facade(), dispatch_state()
     service.controller = controller
     state._computer_serving = serving(client())
+    admit_computer(service, monkeypatch)
     runner = delivery_runner(service, monkeypatch)
     initial = await controller.session(service._context(state), {"operation": "start"})
     block = call(

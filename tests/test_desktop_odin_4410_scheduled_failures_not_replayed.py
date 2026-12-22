@@ -88,7 +88,7 @@ async def test_a_submit_with_an_unknown_outcome_is_not_replayed(bot_and_channel)
 
 async def test_an_unknown_outcome_survives_a_long_report(bot_and_channel):
     # Second re-review of PR #850: two long successful steps must not push the warning
-    # past the report's cut.
+    # past the report's cut. Desktop has no message limit: it publishes the whole report.
     bot, channel = bot_and_channel
     bot.tool_executor.execute = AsyncMock(side_effect=[
         ToolResult(output="a" * 1000, tool_name="run_command"),
@@ -105,7 +105,7 @@ async def test_an_unknown_outcome_survives_a_long_report(bot_and_channel):
     with pytest.raises(NonRetryableScheduleError, match="step browser_fill has an unknown"):
         await bot.scheduled_events._on_scheduled_task(sched)
     [report] = channel.sent_texts
-    assert len(report) <= 2000 and report.endswith("... (truncated)")
+    assert "a" * 1000 in report and "b" * 1000 in report
     assert "OUTCOME UNKNOWN" in report and "not replayed" in report
 
 

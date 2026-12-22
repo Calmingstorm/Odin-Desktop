@@ -7,7 +7,7 @@ request.
 import hashlib
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -47,7 +47,7 @@ def _handler(cfg, compatible=None):
     gateway = _gw(cfg, codex=codex, kimi=compatible)
     tools = agent_tools(get_config=lambda: cfg, llm_gateway=gateway)
     tools._agent_manager.spawn.return_value = "admitted"
-    tools._agent_manager._agents = {}
+    tools._agent_manager._agents = {"admitted": MagicMock()}
     return tools
 
 
@@ -65,8 +65,9 @@ async def test_codex_auto_entries_keep_served_catalogue_and_request_policy():
     tool = _served_spawn(cfg)
     assert tool["input_schema"]["properties"]["model"]["enum"] == MODELS
     encoded = json.dumps(tool, sort_keys=True, separators=(",", ":")).encode()
+    # What Desktop 1.12.1 served (its text differs from Odin's): unchanged by this release.
     assert hashlib.sha256(encoded).hexdigest() == (
-        "0d78cb5f8787e976b7acc606ec5c70f1ec0b9f86c176b512b6be647b0ed3ecdf"
+        "33e3b500a140fb3bb8183048bf1dd733c8113f9a732abf8ce75ae3ffa3969209"
     )
     tools = _handler(cfg)
     for model in MODELS:

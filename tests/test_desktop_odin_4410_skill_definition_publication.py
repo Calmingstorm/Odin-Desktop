@@ -56,7 +56,7 @@ def test_failed_publication_preserves_file_module_and_diagnostics(tmp_path, monk
 
 
 async def test_candidate_runs_with_its_final_path_and_module_name(tmp_path):
-    manager = SkillManager(str(tmp_path), MagicMock())
+    manager = SkillManager(str(tmp_path), MagicMock(check_permission=lambda *_: None))
     assert "created" in manager.create_skill("paths", source("paths") + "version = 'old'")
     name = manager._skills["paths"].module_name
     original = sys.modules[name]

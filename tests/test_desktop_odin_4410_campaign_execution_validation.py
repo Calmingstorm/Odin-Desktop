@@ -1,5 +1,7 @@
 """Odin 4.41.0's tests/test_campaign_execution_validation.py:
 the cases his 4.37.0 to 4.41.0 changed or added.
+
+Desktop's executor resolves a host only for an authenticated owner.
 """
 
 from __future__ import annotations
@@ -11,12 +13,13 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.tools.post_validation import Check, _evaluate
+from tests.desktop_adapters.carry_4410 import owned
 from tests.test_hosts_executor_leases import _executor
 
 
 @pytest.mark.parametrize("host, resource", [("alpha", "subprocess"), ("remote", "ssh")])
 async def test_full_bulkhead_cannot_satisfy_command_checks(tmp_path, monkeypatch, host, resource):
-    exe = _executor(tmp_path)
+    exe = owned(_executor(tmp_path))
     monkeypatch.setattr(exe, "_ensure_local_workspace", lambda: str(tmp_path))
     dispatch = AsyncMock(side_effect=AssertionError("transport must not run"))
     monkeypatch.setattr("src.tools.executor.run_local_command", dispatch)
@@ -91,7 +94,7 @@ def test_unrun_probe_is_an_error_for_every_check_type(check_type, target):
 async def test_full_bulkhead_cannot_fail_port_service_or_http_checks(
     tmp_path, monkeypatch, host, resource,
 ):
-    exe = _executor(tmp_path)
+    exe = owned(_executor(tmp_path))
     monkeypatch.setattr(exe, "_ensure_local_workspace", lambda: str(tmp_path))
     dispatch = AsyncMock(side_effect=AssertionError("transport must not run"))
     monkeypatch.setattr("src.tools.executor.run_local_command", dispatch)

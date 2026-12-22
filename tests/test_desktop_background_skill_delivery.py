@@ -282,7 +282,8 @@ async def test_independent_background_skill_delivery_preserves_authority_and_sta
         if kind == "schedule" and mode == "stage":
             assert attachments[0]["role"] == "notice"
             if fail_after_stage:
-                assert attachments[0]["text"] == ""  # producer files, not forged success text
+                # The files arrive with the run's own report, never with forged success text.
+                assert "OUTCOME UNKNOWN" in attachments[0]["text"]
             else:
                 assert attachments[0]["text"].startswith("**Workflow:")
         assert not next(row for row in rows if row["text"].startswith("Files staged"))["artifacts"]

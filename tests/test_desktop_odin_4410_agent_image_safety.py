@@ -7,7 +7,7 @@ Desktop starts an agent only for an admitted request.
 import copy
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -24,7 +24,7 @@ SENTINEL = "BASE64_SENTINEL"
 async def callback(result):
     tools = agent_tools()
     tools._agent_manager.spawn.return_value = "agent"
-    tools._agent_manager._agents = {}
+    tools._agent_manager._agents = {"agent": MagicMock()}
     tools._tool_loop.dispatch_loop_tool = AsyncMock(return_value=result)
     await tools._handle_spawn_agent(request(), {"label": "image", "goal": "inspect"})
     return tools._agent_manager.spawn.call_args.kwargs["tool_executor_callback"]

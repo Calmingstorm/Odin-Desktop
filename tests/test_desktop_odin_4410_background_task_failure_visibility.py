@@ -21,6 +21,9 @@ from tests.desktop_adapters.carry_4410 import background_task
 @pytest.fixture(autouse=True)
 def _isolated_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    # These executors keep no output store; nothing here is long enough to need one.
+    monkeypatch.setattr("src.tools.runtime_delivery.deliver_runtime_output",
+                        lambda _, result, **kwargs: result)
 
 
 class _FakeExecutor:

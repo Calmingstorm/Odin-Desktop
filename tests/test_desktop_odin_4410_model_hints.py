@@ -1,6 +1,7 @@
 """Odin 4.41.0's tests/test_model_hints.py: the cases his 4.37.0 to 4.41.0 changed or added.
 
-Desktop's configuration has no Discord section, and a tool is offered only once it is ready.
+Desktop's configuration has no Discord section, and its catalog offers a built-in only once
+it is ready.
 """
 
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ from src.config.schema import (
 from src.discord.tool_catalog import ToolCatalog
 from src.tools.agent_tool_policy import apply_agent_axis_policy
 from src.tools.model_hints import seed_entry
-from src.tools.registry import get_documentation_tool_definitions, get_tool_definitions
+from src.tools.registry import get_documentation_tool_definitions
 
 
 def _spawn(config, rollup=None):
@@ -60,7 +61,7 @@ def test_served_reasoning_facts_scope_saved_thinking_to_the_model(dialect, saved
     })
     catalog = ToolCatalog(
         get_config=lambda: config, skill_manager=SimpleNamespace(get_tool_definitions=list),
-        get_builtin_definitions=lambda: get_tool_definitions(readiness={"spawn_agent": True}),
+        get_builtin_definitions=get_documentation_tool_definitions,
     )
     tool = next(t for t in catalog.merged_definitions() if t["name"] == "spawn_agent")
     props = tool["input_schema"]["properties"]
