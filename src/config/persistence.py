@@ -1359,6 +1359,10 @@ def _patch_config_paths(
                     ordered.append(previous)
                 existing[:] = ordered
                 for sub, leaf_value in _flatten(value):
+                    # Left out of its row above because it is unset: a legacy
+                    # row's ID, a stored-secret marker nobody has set.
+                    if leaf_value in (None, "") and sub[1] not in ordered[sub[0]]:
+                        continue
                     expected.append((((*segments, *sub),), leaf_value))
                 changed = True
             else:
