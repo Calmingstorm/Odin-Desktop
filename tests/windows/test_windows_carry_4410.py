@@ -30,6 +30,7 @@ from tests.test_desktop_host_enrollment_lifecycle import (  # noqa: F401 (the Li
 from tests.windows.test_windows_scripts import run, tool
 from tests.windows.test_windows_ssh import FakeProcess, spawning, ssh
 from tests.windows.test_windows_tools import PATCH, Full, meta, patcher, reader, transported
+from tests.windows.test_windows_validate import closed_port, validate
 
 BANNER = "Authorized use only.\n"
 
@@ -104,14 +105,27 @@ async def test_a_command_that_never_ran_says_so(tmp_path, monkeypatch):
 async def test_only_a_commands_own_exit_is_its_answer(monkeypatch):
     # The command tools and validate_action's checks: 255 is ssh's own failure too.
     closed = b"kex_exchange_identification: Connection closed\n"
-    for process, code in ((FakeProcess(255, closed), 255), (OSError("no such program"), 1),
+    for process, code in ((FakeProcess(255, lines=[closed]), 255),
+                          (OSError("no such program"), 1),
                           (FakeProcess(hang=True), 1)):
         spawning(monkeypatch, process)
         result = await ssh(max_retries=1, timeout=0.2, end_with_channel=True)
         assert result[0] == code and isinstance(result[1], CommandUnavailable)
-    spawning(monkeypatch, FakeProcess(3, b"not today\n"))
+    spawning(monkeypatch, FakeProcess(3, lines=[b"not today\n"]))
     code, output = await ssh(max_retries=1, end_with_channel=True)
     assert (code, output) == (3, "not today\n") and not isinstance(output, CommandUnavailable)
+
+
+async def test_a_probe_answers_within_its_own_limit():
+    # An answer that never came is an error, not a closed port. Windows takes two seconds to
+    # refuse a closed port here, and PowerShell needs its own start.
+    shut = closed_port()
+    results, _ = await validate(
+        {"type": "port", "target": f"127.0.0.1:{shut}", "timeout_seconds": 1},
+        {"type": "http", "target": f"http://127.0.0.1:{shut}/", "timeout_seconds": 1})
+    port, page = results[f"127.0.0.1:{shut}"], results[f"http://127.0.0.1:{shut}/"]
+    assert (port["status"], port["error"]) == ("fail", "port closed")
+    assert page["status"] == "fail" and page["error"].startswith("curl failed (exit 28)")
 
 
 def test_a_save_is_checked_with_the_values_it_will_have(tmp_path, monkeypatch):

@@ -33,6 +33,9 @@ from .windows_payloads import curl_policy_args, packaged_root
 VALIDATION_HOSTS: ContextVar[tuple[Callable[[str], bool], str | None] | None] = ContextVar(
     "windows_validation_hosts", default=None)
 
+# Seconds a probe gets on top of its check's limit (the check itself is given up 5 s after it).
+POWERSHELL_START = 4
+
 
 def local_alias(executor) -> Callable[[str], bool]:
     """Whether an alias resolves to this computer, for the executor's requester."""

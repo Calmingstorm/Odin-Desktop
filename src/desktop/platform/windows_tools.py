@@ -29,7 +29,7 @@ from .windows_patch import apply_on_host
 from .windows_read import is_absolute, read_on_host
 from .windows_remote import run_ssh_command as remote_ssh
 from .windows_ssh import known_hosts_option
-from .windows_validate import VALIDATION_HOSTS, local_alias
+from .windows_validate import POWERSHELL_START, VALIDATION_HOSTS, local_alias
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -1274,16 +1274,19 @@ async def handle_validate_action(self, inp: dict) -> str:
         # ends when its channel closes (a timeout, a cancelled check),
         # whatever its workspace and shell choices.
         target = lease.target
+        local = is_local_address(target.address)
+        # Windows: a fixed probe here ends by itself at the check's limit, with its answer.
+        # PowerShell's own start is not part of that limit (a closed port takes 2 s to refuse).
+        limit = timeout + POWERSHELL_START if local and not use_command_shell else timeout
         return await lease.run(
             lambda: self._exec_command(
                 target.address,
                 command,
                 target.ssh_user,
-                timeout=timeout,
+                timeout=limit,
                 use_workspace=use_workspace,
                 target=target,
-                use_command_shell=(use_command_shell
-                                   or is_local_address(target.address)),
+                use_command_shell=use_command_shell or local,
                 end_with_channel=True,
             )
         )
