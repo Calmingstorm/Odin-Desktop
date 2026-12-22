@@ -398,7 +398,7 @@
     "src/desktop/platform/windows_secrets.py": "5192bd47ac1ff125ad2b927601092c1ea9eb662b2017ff47a49c41fe6bc318bb",
     "src/desktop/platform/windows_ssh.py": "56b19afd58f8c3056956d2ac7f227cbcab69ac8f3616b840b227da6c0e7f1373",
     "src/desktop/platform/windows_tools.py": "ff256069f809bfc94ba50aed4a1ecf27da34a6475c382a62fc7d302e1a42ee3f",
-    "src/desktop/platform/windows_validate.py": "8be5a8bfa515453cbc17f40267fd9f0b9075e83c1342e5d2d761abf1c4d3aef0",
+    "src/desktop/platform/windows_validate.py": "a5c757bd49f75dd760ac332a664047799e3a991db5d6752f38cf3cf62962dcd8",
     "src/desktop/platform/windows_workspace.py": "25493a9f6480133c058613532b78dbee39d77dce336544184b5c8192baf2a737",
     "src/desktop/provisioning.py": "a0db1ebec803e09ca112dbf12cb284f1464edd50683e4d9b4da70437f47d5e17",
     "src/desktop/secrets.py": "d57759526f05fa7134537ca40d28bb65604364b479b3557055968ba116a9fb7d",

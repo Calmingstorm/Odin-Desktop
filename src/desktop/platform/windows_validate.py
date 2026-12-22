@@ -33,7 +33,8 @@ from .windows_payloads import curl_policy_args, packaged_root
 VALIDATION_HOSTS: ContextVar[tuple[Callable[[str], bool], str | None] | None] = ContextVar(
     "windows_validation_hosts", default=None)
 
-# Seconds a probe gets on top of its check's limit (the check itself is given up 5 s after it).
+# Seconds a probe gets on top of the limit run_bundle gives its command (the check itself is
+# given up 5 s after that limit).
 POWERSHELL_START = 4
 
 
