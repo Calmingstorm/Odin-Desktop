@@ -328,6 +328,7 @@ async def test_observe_window_choice_survives_model_scrubbing_and_activates(
     state._computer_serving = serving(client())
     admit_computer(service, monkeypatch)
     runner = delivery_runner(service, monkeypatch)
+    runner._record_tool_detail = None
     initial = await controller.session(service._context(state), {"operation": "start"})
     block = call(
         session_id=initial["session_id"],

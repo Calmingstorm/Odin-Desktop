@@ -7,14 +7,15 @@ profile's owner. Every assertion stays in the module that uses these.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from src.computer.models import RequestContext
+from src.desktop.services import _ReadyPolicy
 from src.discord.background_task import BackgroundTask
 from src.discord.native_tools.scheduling import SchedulingTools
 from src.discord.scheduled_events import ScheduledEventHandlers, ScheduledEventsDeps
-from src.tools.builtin_policy import BuiltinToolPolicy
 from tests.test_desktop_agent_reports import _Admission
 from tests.test_native_agents_tasks import _tools
 
@@ -23,16 +24,17 @@ CONVERSATION = "conv-1"
 
 
 def owned(executor):
-    """The same executor for an authenticated owner; without one it resolves no host."""
+    """The same executor for an authenticated owner, who also makes the calls that name nobody."""
     executor._permission_manager = SimpleNamespace(
         is_owner=lambda _user: True, allowed_tool_names=lambda _user: None)
     executor.set_user_context(OWNER)
+    executor.execute = partial(executor.execute, user_id=OWNER)
     return executor
 
 
 def ready(executor, *names):
     """The same executor for an owner, with exactly these built-ins ready to dispatch."""
-    executor.set_builtin_policy(BuiltinToolPolicy(
+    executor.set_builtin_policy(_ReadyPolicy(
         lambda: SimpleNamespace(tools=executor.config), lambda: dict.fromkeys(names, True)))
     return owned(executor)
 
