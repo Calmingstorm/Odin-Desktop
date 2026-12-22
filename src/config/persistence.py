@@ -792,13 +792,15 @@ def _is_mapping_entry(path: tuple) -> bool:
     from typing import get_origin
 
     model: Any = Config
-    for segment in path[:-1]:
+    for depth, segment in enumerate(path[:-1], start=2):
         field = model.model_fields.get(segment)
         if field is None:
             return False
         model = field.annotation
         if not hasattr(model, "model_fields"):
-            return get_origin(model) is dict
+            # The entry itself. A field inside one (a trigger's secret, moved to the
+            # keyring) goes back to its default instead.
+            return get_origin(model) is dict and depth == len(path)
     return False
 
 
