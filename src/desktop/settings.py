@@ -496,9 +496,9 @@ class SettingsService:
             path = ".".join(map(str, first["loc"])) or (
                 ".".join(changes[0][0]) if changes else "config"
             )
-            if referenced:  # the message may quote what a variable holds
-                raise _error(f"{path}: not valid with what its environment variable holds") from None
-            raise _error(f"{path}: {first['msg']}") from None
+            # The message may quote what a variable holds.
+            reason = "not valid with what its variable holds" if referenced else first["msg"]
+            raise _error(f"{path}: {reason}") from None
         result = desired.model_dump(mode="json")
         normalized = []
         for path, value in changes:
