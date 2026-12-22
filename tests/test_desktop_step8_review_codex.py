@@ -5,6 +5,7 @@ Five removed-by-design builtin rows retire at case level; read_conversation join
 Desktop 1.1.1 mirrors Odin v4.16.0's two edits: the manage_process row supplies
 its per-action payload union, selected by its "action" const. Desktop 1.10.0 mirrors
 Odin v4.27.0's two: point double and middle clicks, and per-operation session payloads.
+Desktop 1.13.0 mirrors Odin v4.38.0's: activate_window and open_app, never a sequence step.
 """
 from __future__ import annotations
 
@@ -31,9 +32,9 @@ def test_whole_source_corpus_and_reverse_replay_are_pinned():
     assert candidate.PARAMETER_RETIREMENTS == {"test_codex_replay_matrix": {
         "test_emitted_replayed_matrix": ["builtin-" + name for name in sorted(candidate.REMOVED)],
     }}
-    assert record["original_matrix_cases"] == 147
-    assert record["matrix_cases"] == 144
-    assert record["retained_original_executions"] == 287
+    assert record["original_matrix_cases"] == 149
+    assert record["matrix_cases"] == 146
+    assert record["retained_original_executions"] == 291
     assert record["retired_original_executions"] == 10
     assert record["added_executions"] == 4
     assert record["builtin_fixture_count"] == record["documentation_catalog_count"] == 64
@@ -187,5 +188,26 @@ def test_changed_odin_4_27_hunk_is_rejected(name):
         loop = next(n for n in function.body if isinstance(n, ast.For)
                     and isinstance(n.iter, ast.Tuple) and len(n.iter.elts) == 10)
         loop.body.insert(0, ast.Pass())
+    with pytest.raises(ValueError, match="adapted setup hunk hash mismatch"):
+        candidate.verify(ORIGINAL, tree)
+
+
+def test_window_and_app_operations_are_cases_but_never_sequence_steps():
+    """Odin v4.38.0: both operations end a plan's target, so no sequence step names one."""
+    labels = {c.label for c in FROZEN.CASES}
+    assert {"computer-activate_window", "computer-open_app"} <= labels
+    assert not {"sequence-activate_window", "sequence-open_app"} & labels
+    assert FROZEN.OPERATIONS["activate_window"] == {
+        "window_choice": "ab" * 16, "expect": FROZEN.EXPECT}
+    assert FROZEN.OPERATIONS["open_app"] == {
+        "desktop_id": "org.example.Editor.desktop", "expect": FROZEN.EXPECT}
+
+
+def test_changed_odin_4_38_hunk_is_rejected():
+    tree = copy.deepcopy(ADAPTED)
+    function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_cases")
+    loop = next(n for n in function.body if isinstance(n, ast.For)
+                and any(isinstance(child, ast.Continue) for child in ast.walk(n)))
+    loop.body.pop(0)
     with pytest.raises(ValueError, match="adapted setup hunk hash mismatch"):
         candidate.verify(ORIGINAL, tree)
