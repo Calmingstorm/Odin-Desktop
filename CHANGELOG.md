@@ -35,8 +35,9 @@
   - The Skills page opens while Odin is still installing a skill's packages. Saving or deleting that skill from the
     page is refused until he is done, and changes nothing. New code replaces the skill's file only after it has
     loaded.
-  - Files and messages from a skill reach the conversation at once from loops, schedules and agents, and also from
-    background tasks, which used to drop them.
+  - Files and messages from a skill reach the conversation at once from loops, schedules and agents. Background tasks
+    no longer drop them when Odin uses Ollama or a custom endpoint. With a Codex model, a background task still can't
+    run a skill ([#187](https://github.com/Calmingstorm/Odin-Desktop/issues/187)); that was already so in 1.12.1.
   - `http_get` and `http_post` return audio, PDFs, archives and Office documents as `bytes`, ready for `post_file`,
     instead of as damaged text.
 - **Reminders and schedules.**
