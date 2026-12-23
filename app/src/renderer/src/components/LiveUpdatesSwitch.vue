@@ -19,6 +19,9 @@ const title = computed(() =>
     ? `Live updates: ${status.value?.message ?? 'the change was not saved'}`
     : 'Live updates: post short progress notes in the conversation while Odin works'
 )
+/** What a screen reader hears. After a save whose outcome is unknown, "not changed" would be a guess. */
+const announced = computed(() => !failed.value ? ''
+  : `${status.value?.unknown ? 'Live updates: the change may not have been saved.' : 'Live updates not changed:'} ${status.value?.message ?? ''}`)
 
 async function change(value: boolean): Promise<void> {
   const current = field.value
@@ -47,6 +50,6 @@ async function change(value: boolean): Promise<void> {
       @change="change"
     />
     <span aria-hidden="true">Live updates</span>
-    <span class="sr-only" role="status">{{ failed ? `Live updates not changed: ${status?.message ?? ''}` : '' }}</span>
+    <span class="sr-only" role="status">{{ announced }}</span>
   </label>
 </template>

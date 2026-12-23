@@ -43,6 +43,8 @@ it('shows the saved value in a Conversations row and saves a change through save
   expect(root.textContent()).toContain('Conversations')
   const input = switchIn(root)
   expect(input.props).toMatchObject({ role: 'switch', 'aria-label': 'Live updates', checked: false, disabled: false })
+  const explanation = root.findAll((node) => node.props.id === input.props['aria-describedby'])
+  expect(explanation.map((node) => node.textContent())).toEqual([expect.stringContaining('Post short progress notes')])
   input.fire('change', { target: { checked: true } })
   await flush()
   expect(saves).toHaveBeenCalledTimes(1)
