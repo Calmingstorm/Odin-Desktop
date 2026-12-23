@@ -24,11 +24,11 @@
   - A `${VAR}` reference in the configuration file stays there through later edits, also in lists, webhooks and MCP
     servers and in their addresses. An address you enter with a sign-in or a key is kept as you typed it. A refused
     save does not show a variable's value.
-  - Saving or deleting a webhook changes only that webhook in the file, and your comments around it stay. Before, one
-    of two webhooks written there by hand with the same address could overwrite the other.
+  - Saving or deleting a webhook changes only that webhook in the file, and your comments around it stay. Before,
+    another webhook written there by hand could be overwritten or dropped.
   - A webhook without a name shows its address without the sign-in and without what follows a `?` or `#`, where a token
     can be. Before, both could show there, and the password could end up in the configuration file. Give such a webhook
-    a new name.
+    a new name. A webhook without a name can also be changed when its address is longer than 128 characters.
   - Changing the agent model no longer applies another model's thinking mode. Switching a custom endpoint's preset or
     address is checked together with the rest of the settings.
 - **Skills.**
