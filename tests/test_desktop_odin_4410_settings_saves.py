@@ -639,6 +639,7 @@ async def test_a_webhooks_events_change_after_any_other_save(service):
 @pytest.mark.parametrize("layout", [
     "[${E}, 'loop']", "\n        - ${E}\n        - loop",
     "\n      - ${E}\n      - loop",  # as an ordinary save writes it
+    "\n      - ${E}\n      - >-\n        loop",
 ])
 @pytest.mark.parametrize("chosen, written", [
     (["health", "loop", "alert"], ["${E}", "loop", "alert"]), (["health"], ["${E}"]),
@@ -653,7 +654,9 @@ async def test_the_events_that_stay_keep_their_references(
     written = [event.replace("${E}", reference) for event in written or chosen]
     head = ("# kept\noutbound_webhooks:\n  targets:\n    - name:   one   # as it is\n"
             "      url: https://example.invalid/one\n      events:")
-    tail = "  # why\n\n    # - url: https://example.invalid/later\n      enabled: true\n"
+    tail = "\n    # - url: https://example.invalid/later\n      enabled: true\n"
+    if ">" not in layout:  # which would take a remark and a blank line for its own text
+        tail = "  # why\n" + tail
     service = profile(tmp_path, f"{head} {layout}{tail}".replace("${E}", f"'{reference}'"))
     hooks = IntegrationsService(service)
     row, = (await hooks.handle("webhooks.outbound.list", {}))["webhooks"]
@@ -904,6 +907,26 @@ async def test_a_reference_can_be_typed_into_a_webhook_on_one_line(
     monkeypatch.setenv("ODIN_828_NAME", "0123")
     assert restarted(service).outbound_webhooks.targets[0].name == (
         persistence.resolve_submitted(name))
+
+
+@pytest.mark.parametrize("now", ["Harbor", "O'Brien"])
+@pytest.mark.parametrize("later", ["O'Brien", "Harbor and more"])
+@pytest.mark.parametrize("other_save", [False, True])
+async def test_an_apostrophe_behind_a_webhooks_name_does_not_stop_the_next_start(
+    service, monkeypatch, now, later, other_save
+):
+    """A reference is replaced in the file's text before that is read: quotes would end there."""
+    monkeypatch.setenv("ODIN_828_NAME", now)
+    hooks = IntegrationsService(service)
+    row = await hooks.handle("webhooks.outbound.save", {
+        "name": "Office", "url": "https://example.invalid/office", "events": ["alert"]})
+    if other_save:
+        await save(service, "settings.set", [{"path": "timezone", "value": "Europe/Oslo"}])
+    await hooks.handle("webhooks.outbound.save", sent_back(row, name="${ODIN_828_NAME}"))
+    assert targets(service)[0]["name"] == "${ODIN_828_NAME}"
+    assert [target.name for target in hooks.dispatcher.list_webhooks()] == [now]
+    monkeypatch.setenv("ODIN_828_NAME", later)
+    assert restarted(service).outbound_webhooks.targets[0].name == later
 
 
 @pytest.mark.parametrize("expected", [{}, {"expected_revision": None}])

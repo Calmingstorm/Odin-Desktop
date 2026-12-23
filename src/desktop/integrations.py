@@ -17,7 +17,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
-from ruamel.yaml.nodes import SequenceNode
 from ruamel.yaml.scalarstring import SingleQuotedScalarString
 
 from ..config.persistence import (
@@ -30,7 +29,7 @@ from ..config.persistence import (
     resolve_submitted,
 )
 from ..config.schema import OutboundWebhookTarget
-from ..config.webhook_text import WebhookTextPatch, _content_end, _render
+from ..config.webhook_text import WebhookTextPatch
 from ..notifications.outbound_webhooks import OutboundWebhookDispatcher
 from .errors import refusal_reason
 from .management import MethodError
@@ -83,20 +82,14 @@ def _public_url(url: str) -> str:
 
 
 class _RowText(WebhookTextPatch):
-    """Odin's text editor, for a few layouts more."""
+    """Odin's text editor, for two layouts more."""
 
     def _replace_value(self, key, value, replacement):
         """Also a list that starts in its key's own column, as every ordinary settings save
-        writes one: a flow list cannot start there. And a reference in a one-line row, where
-        its brace would start a map."""
-        start = value.start_mark
-        if (isinstance(value, SequenceNode) and not value.flow_style
-                and start.column == key.start_mark.column):
-            self._splice(start.index, _content_end(value), "  " + _render(replacement, flow=True))
-        else:
-            if isinstance(replacement, str) and "${" in replacement:
-                replacement = SingleQuotedScalarString(replacement)
-            super()._replace_value(key, value, replacement)
+        writes one: the new list, on one line, cannot start there."""
+        super()._replace_value(key, value, replacement)
+        if value.start_mark.column == key.start_mark.column:
+            self._splice(value.start_mark.index, value.start_mark.index, "  ")
 
     def _indented(self, value, indent):
         """Also a new row for a list indented by one space: less than the row has by itself."""
@@ -126,7 +119,11 @@ def write_rows(path, edits, added=None, removed=None):
     rows = document["outbound_webhooks"]["targets"]
     for place, edit in edits.items():
         for field, value in edit.items():
-            rows[place][field] = value
+            if rows[place].fa.flow_style() and isinstance(value, str) and "${" in value:
+                # In a row on one line the brace would start a map. Elsewhere no quotes: with
+                # them, an apostrophe in a later value would stop the next start.
+                edit[field] = SingleQuotedScalarString(value)
+            rows[place][field] = edit[field]
         source.update(place, edit)
     written = {place - (removed is not None and place > removed): edit
                for place, edit in edits.items()}
