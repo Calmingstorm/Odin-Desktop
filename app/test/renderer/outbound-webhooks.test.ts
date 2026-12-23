@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConfigMeta, OutboundWebhookStatus, OutboundWebhookTarget, Result } from '../../src/shared/api'
-import { MANAGEMENT_SCHEMAS } from '../../src/main/schemas'
 import { flush, mount, type Mounted } from './component-host'
 const ok = <T>(result: T): Result<T> => ({ ok: true, result })
 const fail = (code: string, extra = {}): Result<never> => ({ ok: false, error: { code, message: 'Not confirmed.', ...extra } })
@@ -116,7 +115,6 @@ describe('outbound webhook owner workflow', () => {
     if (typed !== undefined) v.setup.draft.name = typed
     await invoke(v, 'save')
     const body = bridge.outboundWebhooksSave.mock.calls[0]![0] as { name?: string; enabled: boolean }
-    expect(MANAGEMENT_SCHEMAS.outboundWebhooksSave.safeParse(body).success).toBe(true)
     expect([body.name, body.enabled]).toEqual([sent, false])
   })
   it('new target uses owner credential transaction, clearing submitted values and preventing duplicate save', async () => {

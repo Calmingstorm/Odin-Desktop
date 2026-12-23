@@ -12,6 +12,8 @@ describe('reviewed named outbound bridge contract', () => {
     expect(schema.safeParse({ id: 'target1', expected_revision: 'rev1', secret: '', url: 'https://example.com' }).success).toBe(true)
     expect(schema.safeParse({ url: 'https://u:p@example.com', expected_revision: 'rev1', secret: 'replacement', events: ['health'] }).success).toBe(true)
     expect(schema.safeParse({ id: 'target1', secret: 'replacement' }).success).toBe(false)
+    // The form leaves an unchanged name out: a shown address may be longer than a name.
+    expect(schema.safeParse({ id: 'target1', expected_revision: 'rev1', name: 'x'.repeat(129) }).success).toBe(false)
     expect(MANAGEMENT_SCHEMAS.outboundWebhooksDelete.safeParse({ id: 'target1' }).success).toBe(false)
     expect(MANAGEMENT_SCHEMAS.outboundWebhooksTest.safeParse({ id: 'target1' }).success).toBe(false)
     expect(MANAGEMENT_SCHEMAS.outboundWebhooksTest.safeParse({ id: 'target1', expected_revision: 'rev1' }).success).toBe(true)
