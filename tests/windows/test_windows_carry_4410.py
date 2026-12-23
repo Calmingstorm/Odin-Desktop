@@ -6,6 +6,7 @@
 - A command that never ran, or whose connection failed, says so, so that validate_action does
   not take its text for the command's own output.
 - A settings save is checked with the values its ``${VAR}`` references will have (#811).
+- A webhook save goes through Odin's row writer, over Windows' own lock and write.
 """
 from __future__ import annotations
 
@@ -149,3 +150,23 @@ def test_a_save_is_checked_with_the_values_it_will_have(tmp_path, monkeypatch):
     assert config.read_text() == original
     persistence.patch_config_paths([(("logging", "level"), "DEBUG")], path=config)
     assert "DEBUG" in config.read_text() and "${ODIN_828_ABSENT}" in config.read_text()
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_a_webhook_save_changes_its_own_row_only(tmp_path, newline):
+    config = tmp_path / "config.yml"
+    first = ("# kept\noutbound_webhooks:\n  targets:\n"
+             "  - name:   one  # by hand\n    url: https://example.invalid/one\n").replace(
+                 "\n", newline)
+    second = "  - id: second\n    name: two\n    url: https://example.invalid/two\n".replace(
+        "\n", newline)
+    config.write_bytes((first + second).encode())
+    for name in ("deux", "zwei"):  # the lock and the file are free again after each
+        persistence.patch_webhook_targets(
+            [{"id": "second", "name": name}], changed_fields={"second": ({"name"}, {"name"})},
+            path=config)
+        assert config.read_bytes() == (first + second.replace("two", name, 1)).encode()
+    assert [row.name for row in load_config(config).outbound_webhooks.targets] == ["one", "zwei"]
+    persistence.patch_webhook_targets(
+        [], changed_fields={}, delete_ids=["second"], path=config)
+    assert config.read_bytes() == first.encode()

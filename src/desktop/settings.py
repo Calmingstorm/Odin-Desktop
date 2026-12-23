@@ -30,7 +30,6 @@ from ..config.persistence import (
     DELETE_CONFIG_PATH,
     _config_file_lock,
     _dump_atomic,
-    _has_placeholder,
     _load_document,
     _lookup,
     _patch_config_paths,
@@ -140,25 +139,27 @@ def _still_reads(saved, value):
     return saved == value or _placeholder_still_accurate(saved, value)
 
 
-def as_saved(saved, value):
+def as_saved(saved, value, *, text_only=False):
     """*value*, with the ``${VAR}`` references *saved* has wherever it changes nothing.
 
     A list or map comes back whole from its page, references read. Written like that, saving
-    one entry would replace the others' references in the file. Text only: the writer keeps an
-    unchanged number's or switch's reference itself, and takes none for one inside a list.
+    one entry would replace the others' references in the file. An answer takes back text
+    only: a number or a switch must stay one for the page.
     """
     if isinstance(saved, dict) and isinstance(value, dict):
-        return {key: as_saved(saved.get(key), item) for key, item in value.items()}
+        return {key: as_saved(saved.get(key), item, text_only=text_only)
+                for key, item in value.items()}
     if isinstance(saved, list) and isinstance(value, list):
         rows, kept = list(saved), []
         for item in value:
             row = next((row for row in rows if _still_reads(row, item)), None)
             if row is not None:
                 rows.remove(row)
-            kept.append(as_saved(row, item))
+            kept.append(as_saved(row, item, text_only=text_only))
         return kept
-    return (str(saved) if isinstance(value, str) and _placeholder_still_accurate(saved, value)
-            else value)
+    respell = _placeholder_still_accurate(saved, value) and (
+        isinstance(value, str) or not text_only)
+    return str(saved) if respell else value
 
 
 def _in_file(node, path):
@@ -171,23 +172,17 @@ def _in_file(node, path):
                  if f"{path}.".startswith(f"{key}.")), None)
 
 
-def address_in_file(typed, public_url, saved=""):
-    """A typed address as it stands in the file and, whole, in the keyring.
+def address_in_file(typed, public_url):
+    """What the file gets of an address typed with a private part: *public_url* of it.
 
-    The file gets what *public_url* leaves of it. Where that is the address the file has now
-    (*saved*), only spelled out, both keep the file's ``${VAR}``: it moves them together.
-    ValueError when one variable holds both parts, so that the file could only get its value.
+    The keyring gets the whole address, as typed too, so that both have the same ``${VAR}``
+    references or none. ValueError when one variable holds both parts, so that the file could
+    only get its value.
     """
     shown = public_url(typed)
     if resolve_submitted(shown) != public_url(resolve_submitted(typed)):
         raise ValueError("the variable holds a private part of the address")
-    if not _has_placeholder(shown) and _placeholder_still_accurate(saved, shown):
-        sign_in = "".join(urlsplit(typed).netloc.rpartition("@")[:2])
-        rest = typed.replace(sign_in, "", 1)[len(shown):]
-        whole = saved.replace("://", f"://{sign_in}", 1) + rest
-        if resolve_submitted(whole) == resolve_submitted(typed):
-            return str(saved), whole
-    return shown, typed
+    return shown
 
 
 def _shows_a_variable(message, text):
@@ -602,9 +597,10 @@ class SettingsService:
             raise _error("A list with environment variables cannot be saved as written; "
                          "check its entries") from None
         document, _ = _load_document(self.paths.config_file)
+        # The writer itself keeps the reference of a single value that does not change.
         return desired, normalized, [
-            (path, value if value is DELETE_CONFIG_PATH
-             else as_saved(_lookup(document, path), value)) for path, value in stored
+            (path, as_saved(_lookup(document, path), value)
+             if isinstance(value, (dict, list)) else value) for path, value in stored
         ]
 
     def _validate_route_values(self, method, candidate, changes):
@@ -730,7 +726,8 @@ class SettingsService:
         document = self.in_file()
         for field in records:
             saved = _in_file(document, field["path"])
-            field.update({key: as_saved(saved, field[key]) for key in ("desired", "effective")})
+            field.update({key: as_saved(saved, field[key], text_only=True)
+                          for key in ("desired", "effective")})
         return {"revision": self.revision, "fields": records}
 
     def in_file(self, path=""):
@@ -738,19 +735,30 @@ class SettingsService:
         document, _ = _load_document(self.paths.config_file)
         return _in_file(document, path)
 
-    def save_changes(self, changes, *, method="settings.set", expected_revision=None):
-        """Synchronous persistence helper; section caller owns runtime apply."""
+    @staticmethod
+    def _commit(write, *args, **options):
+        try:
+            write(*args, **options)
+        except Exception:
+            raise _error("Configuration not saved", "internal_error") from None
+
+    def save_changes(self, changes, *, method="settings.set", expected_revision=None, write=None):
+        """Synchronous persistence helper; section caller owns runtime apply.
+
+        *write* is the section's own writer for these changes, which takes the file lock itself.
+        """
         if self._transaction_active:
             raise _error(
                 "Settings owner transaction is in progress", "stale_binding", "stale_binding"
             )
-        with self._lock, _config_file_lock(self.paths.config_file):
-            self._check_revision(expected_revision)
-            desired, normalized, stored = self._prepare(changes, method)
-            try:
-                _patch_config_paths(stored, path=self.paths.config_file)
-            except Exception:
-                raise _error("Configuration not saved", "internal_error") from None
+        with self._lock:
+            with _config_file_lock(self.paths.config_file):
+                self._check_revision(expected_revision)
+                desired, normalized, stored = self._prepare(changes, method)
+                if write is None:
+                    self._commit(_patch_config_paths, stored, path=self.paths.config_file)
+            if write is not None:
+                self._commit(write)
             self._publish(desired, normalized, False)
             return self._result(normalized)
 

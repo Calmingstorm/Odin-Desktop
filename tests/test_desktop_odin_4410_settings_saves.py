@@ -15,9 +15,9 @@ import yaml
 
 from src.config import persistence, schema
 from src.desktop.authority import OwnerAuthority
-from src.desktop.integrations import IntegrationsService
+from src.desktop.integrations import IntegrationsService, _url_secret_name
 from src.desktop.management import MethodError
-from src.desktop.mcp import MCPService
+from src.desktop.mcp import MCPService, _secret_path
 from src.desktop.model_settings import ModelSettingsService
 from src.desktop.paths import ProfilePaths
 from src.desktop.provisioning import ensure_profile
@@ -26,9 +26,10 @@ from src.desktop.settings import SettingsService, saved_settings
 from src.llm import system_prompt
 from src.llm.compatible_presets import HOSTED_PROVIDER_PRESETS
 from src.reasoning import compatible_reasoning_dialect
+from src.tools.mcp import MCPManager
 from tests.test_desktop_core_lifecycle import connect, request
 from tests.test_desktop_core_lifecycle import profile as core_profile
-from tests.test_desktop_mcp import harness  # noqa: F401 - shared fixture
+from tests.test_desktop_mcp import StubConnection, harness  # noqa: F401 - shared fixture
 from tests.test_desktop_mcp import save as save_mcp
 from tests.test_desktop_request_core import Provider
 from tests.test_desktop_request_core import service as core_service
@@ -504,6 +505,7 @@ async def test_no_save_leaves_what_a_variable_holds_on_disk(tmp_path, monkeypatc
         await hook(name="${ODIN_828_NAME}", url="https://example.invalid/${ODIN_828_PATH}")
         await hook(url="https://example.invalid/${ODIN_828_PATH}?token=${ODIN_828_QUERY}")
         row = await hook(name="signed in", url="https://user:${ODIN_828_PASS}@example.invalid/x")
+        await hook(id=row["id"], name="${ODIN_828_NAME} two")
         await hook(id=row["id"], name="")
         assert "held-pass" not in str(await call("webhooks.outbound.list"))
         await hook(name="last", url="https://example.invalid/last")
@@ -528,7 +530,7 @@ async def test_no_save_leaves_what_a_variable_holds_on_disk(tmp_path, monkeypatc
         await call("models.agents.set", model="")  # says the hints too
         assert core.settings.config.agents.model_selection_hints == {"gpt-6-luna": "held-hint"}
         kept, = core.store.connection.execute("SELECT count(*) FROM command_receipts").fetchone()
-        assert kept == 11
+        assert kept == 12
         assert not [file.name for file in tmp_path.rglob("*")
                     if file.is_file() and b"held-" in file.read_bytes()]
         written = paths.config_file.read_text()
@@ -547,41 +549,82 @@ async def test_a_webhook_without_a_name_shows_its_address_never_the_sign_in(serv
     monkeypatch.setenv("ODIN_828_PATH", "north" * 30)  # longer than a name may be
     address = "https://example.invalid/${ODIN_828_PATH}"
     hooks = IntegrationsService(service)
+
+    async def names():
+        return [row["name"] for row in (
+            await hooks.handle("webhooks.outbound.list", {}))["webhooks"]]
+
+    row = await hooks.handle("webhooks.outbound.save", {"url": address})
+    await hooks.handle("webhooks.outbound.save", sent_back(row, name=""))
+    assert await names() == ["https://example.invalid/" + "north" * 30]
     row = await hooks.handle("webhooks.outbound.save", {
         "name": "one", "url": address.replace("//", "//user:private-fixture-pass@")})
     await hooks.handle("webhooks.outbound.save", sent_back(row, name=""))
-    await hooks.handle("webhooks.outbound.save", {"url": address})
+    assert await names() == ["https://example.invalid/" + "north" * 30] * 2
     shown = (await hooks.handle("webhooks.outbound.list", {}))["webhooks"]
-    assert [row["name"] for row in shown] == ["https://example.invalid/" + "north" * 30] * 2
     await hooks.handle("webhooks.outbound.save", sent_back(shown[0], enabled=False))
     assert [(saved["name"], saved["url"]) for saved in targets(service)] == [("", address)] * 2
     assert "private-fixture-pass" not in text(service)
     assert len(await deliveries(service)) == 2
 
 
-@pytest.mark.parametrize("address, typed, moved", [
-    ("https://example.invalid/${ODIN_828_PATH}", "https://user:new@example.invalid/north",
-     "https://user:new@example.invalid/south"),
-    # There is no place for a sign-in in this one, so both parts are saved as typed.
-    ("${ODIN_828_BASE}/x", "https://user:new@example.invalid/north/x",
+@pytest.mark.parametrize("address, typed", [
+    ("https://example.invalid/${ODIN_828_PATH}", "https://user:new@example.invalid/north"),
+    ("${ODIN_828_BASE}/x", "https://user:new@example.invalid/north/x"),
+    ("${ODIN_828_OTHER:-https://example.invalid/north}/x",
      "https://user:new@example.invalid/north/x"),
+    # It had a sign-in with a variable beside it, and now without one.
+    ("https://user:new@example.invalid/${ODIN_828_PATH}", "https://user:new@example.invalid/north"),
     # Another variable that reads the same today is still a change.
     ("https://example.invalid/${ODIN_828_PATH}",
-     "https://user:new@example.invalid/${ODIN_828_OTHER:-north}",
-     "https://user:new@example.invalid/north"),
+     "https://user:new@example.invalid/${ODIN_828_OTHER:-north}"),
 ])
-async def test_a_webhooks_new_sign_in_stays_with_its_address(
-    service, monkeypatch, address, typed, moved
+async def test_a_webhooks_new_sign_in_stays_with_the_address_it_was_typed_in(
+    service, monkeypatch, address, typed
 ):
+    """The file has one part and the keyring the whole: both as typed, or they would part."""
     monkeypatch.setenv("ODIN_828_PATH", "north")
     monkeypatch.setenv("ODIN_828_BASE", "https://example.invalid/north")
+    monkeypatch.delenv("ODIN_828_OTHER", raising=False)
     hooks = IntegrationsService(service)
     row = await hooks.handle("webhooks.outbound.save", {"name": "one", "url": address})
     await hooks.handle("webhooks.outbound.save", sent_back(row, url=typed))
     assert await deliveries(service) == [persistence.resolve_submitted(typed)]
     monkeypatch.setenv("ODIN_828_PATH", "south")
-    monkeypatch.setenv("ODIN_828_BASE", "https://example.invalid/south")
-    assert await deliveries(service) == [moved]
+    for value in ("https://example.invalid/south", "south"):
+        monkeypatch.setenv("ODIN_828_BASE", value)
+        monkeypatch.setenv("ODIN_828_OTHER", value)
+        assert await deliveries(service) == [persistence.resolve_submitted(typed)]
+
+
+async def test_a_stored_address_that_lost_its_sign_in_is_never_used(harness):  # noqa: F811
+    service, *_ = harness
+    settings = service.settings
+    hooks = IntegrationsService(settings)
+    row = await hooks.handle("webhooks.outbound.save", {
+        "name": "one", "url": "https://user:new@example.invalid/x"})
+    settings.secrets.set(_url_secret_name(row["id"]), "https://example.invalid/x")
+    status = await hooks.handle("webhooks.outbound.list", {})
+    assert not status["webhooks"]
+    assert [skipped["id"] for skipped in status["skipped_webhooks"]] == [row["id"]]
+    await save_mcp(service, transport="http", url="https://user:new@stub.invalid/mcp")
+    settings.secrets.set(_secret_path("stub", "url"), "https://stub.invalid/mcp")
+    with pytest.raises(ValueError, match="binding changed"):
+        service._hydrate_server("stub", settings.config.mcp.servers["stub"])
+
+
+async def test_a_webhook_edit_the_app_cannot_adopt_gives_the_file_back(tmp_path, monkeypatch):
+    before = ("# kept\noutbound_webhooks:\n  targets:\n  - url:   https://example.invalid/x"
+              "  # kept too\n")
+    service = profile(tmp_path, before)
+    hooks = IntegrationsService(service)
+    row, = (await hooks.handle("webhooks.outbound.list", {}))["webhooks"]
+    monkeypatch.setattr(hooks, "_apply_targets", lambda *args: False)
+    with pytest.raises(MethodError, match="could not save"):
+        await hooks.handle("webhooks.outbound.save", sent_back(
+            row, url="https://user:new@example.invalid/x", secret="fixture-signing-value"))
+    assert text(service) == before and restarted(service) == service.config
+    assert await deliveries(service) == ["https://example.invalid/x"]
 
 
 @pytest.mark.parametrize("before", ["north", "${ODIN_828_PATH}"])
@@ -603,21 +646,175 @@ async def test_a_signing_key_is_found_after_the_address_moved(tmp_path, monkeypa
     assert "skipped_webhooks" not in status
 
 
+# A variable in each kind of place: alone, in a list, in a map and in a map of maps, as text, as a
+# number and as a switch.
+EVERYWHERE = """\
+timezone: Q${ODIN_828_ZONE}Q
+computer:
+  open_app_allowlist:
+    - Q${ODIN_828_APP}Q
+openai_compatible:
+  max_tokens: Q${ODIN_828_COUNT}Q
+  model_profiles:
+    kept:
+      total_window_tokens: 100000
+      max_output_tokens: Q${ODIN_828_COUNT}Q
+tools:
+  tool_timeouts:
+    run_command: Q${ODIN_828_COUNT}Q
+outbound_webhooks:
+  targets:
+    - name: Q${ODIN_828_ZONE}Q
+      url: Qhttps://example.invalid/${ODIN_828_PATH}Q
+      events:
+        - Q${ODIN_828_EVENT}Q
+      enabled: Q${ODIN_828_SWITCH}Q
+      verify_ssl: Q${ODIN_828_SWITCH}Q
+    - name: by hand
+      url: https://example.invalid/hand
+      scrub_secrets: Q${ODIN_828_SWITCH}Q
+mcp:
+  servers:
+    stub:
+      command: stub-program
+      args:
+        - Q${ODIN_828_PATH}Q
+      enabled: Q${ODIN_828_SWITCH}Q
+      timeout_seconds: Q${ODIN_828_COUNT}Q
+    remote:
+      transport: http
+      url: Qhttps://stub.invalid/${ODIN_828_PATH}Q
+      enabled: Q${ODIN_828_SWITCH}Q
+      timeout_seconds: Q${ODIN_828_COUNT}Q
+"""
+NOW, LATER = (dict(zip(("ZONE", "APP", "COUNT", "PATH", "EVENT", "SWITCH"), held)) for held in (
+    ("Europe/Oslo", "org.example.One.desktop", "1024", "north", "health", "true"),
+    ("Europe/Rome", "org.example.Two.desktop", "2048", "south", "loop", "false")))
+
+
 @pytest.mark.parametrize("quote", ["", '"'])
-async def test_a_number_from_a_variable_does_not_stop_other_changes(tmp_path, monkeypatch, quote):
-    monkeypatch.setenv("ODIN_828_COUNT", "4096")
-    number = f"{quote}${{ODIN_828_COUNT}}{quote}"
-    service = profile(tmp_path, f"{ORIGINAL}openai_compatible:\n  max_tokens: {number}\n"
-                                f"tools:\n  tool_timeouts:\n    run_command: {number}\n")
-    await save(service, COMPAT, [
-        {"path": "openai_compatible.max_tokens", "value": 4096},  # as its form sends it back
-        {"path": "openai_compatible.context_utilization", "value": 77}])
-    assert f"max_tokens: {number}" in text(service)
+async def test_a_save_changes_what_its_page_changes_and_no_reference(tmp_path, monkeypatch, quote):
+    """The pages send back what they show. Later, with other values in the variables, the file
+    must still say what it said before, with those changes."""
+    def hold(values):
+        for name, value in values.items():
+            monkeypatch.setenv(f"ODIN_828_{name}", value)
+
+    def written_by_hand(folder):
+        (tmp_path / folder).mkdir()
+        return profile(tmp_path / folder, EVERYWHERE.replace("Q", quote))
+
+    def meaning(config):
+        said = config.model_dump(exclude={"outbound_webhooks"})
+        return said | {"webhooks": [
+            row.model_dump(exclude={"id", "created_at", "signing_key_stored", "private_url_stored"})
+            for row in config.outbound_webhooks.targets]}
+
+    def edited(config):
+        config.browser.enabled = False
+        config.computer.open_app_allowlist.append("org.example.New.desktop")
+        config.openai_compatible.context_utilization = 77
+        profiles = config.openai_compatible.model_profiles
+        profiles["local"] = type(profiles["kept"]).model_validate(LOCAL)
+        config.tools.tool_timeouts["web_search"] = 50
+        config.outbound_webhooks.targets[0].scrub_secrets = False
+        stub, remote = (config.mcp.servers[name] for name in ("stub", "remote"))
+        stub.cwd, remote.url = "/srv/fixture", "https://stub.invalid/north"
+        return meaning(config)
+
+    hold(NOW)
+    service = written_by_hand("saved")
+    shown = service.config.model_copy(deep=True)
+    compat, timeouts = shown.openai_compatible, shown.tools.tool_timeouts
+    await save(service, "settings.set", [
+        {"path": "timezone", "value": shown.timezone},
+        {"path": "browser.enabled", "value": False},
+        {"path": "computer.open_app_allowlist",
+         "value": [*shown.computer.open_app_allowlist, "org.example.New.desktop"]}])
+    answer = await save(service, COMPAT, [
+        {"path": "openai_compatible.max_tokens", "value": compat.max_tokens},
+        {"path": "openai_compatible.context_utilization", "value": 77},
+        {"path": PROFILES, "value": {
+            "kept": compat.model_profiles["kept"].model_dump(exclude_unset=True),
+            "local": LOCAL}}])
+    # The page goes on with this answer: a number has to stay one there.
+    said = {field["path"]: field["desired"] for field in answer["fields"]}
+    assert said["openai_compatible.max_tokens"] == 1024
+    assert said[PROFILES]["kept"]["max_output_tokens"] == 1024
     await ModelSettingsService(service).handle("tools.timeouts.set", {
-        "overrides": {"run_command": 4096, "web_search": 50}})
-    saved = restarted(service)
-    assert saved == service.config and saved.openai_compatible.context_utilization == 77
-    assert saved.tools.tool_timeouts == {"run_command": 4096, "web_search": 50}
+        "overrides": {**timeouts, "web_search": 50}})
+    hooks = IntegrationsService(service)
+    first, _ = (await hooks.handle("webhooks.outbound.list", {}))["webhooks"]
+    await hooks.handle("webhooks.outbound.save", sent_back(first, scrub_secrets=False))
+    row = await hooks.handle("webhooks.outbound.save", {"url": "https://example.invalid/new"})
+    await hooks.handle("webhooks.outbound.delete", {"id": row["id"]})
+    servers = MCPService(service, manager=MCPManager(connection_factory=StubConnection))
+    servers._write_marker("remote", set())  # as after its first connection: nothing is stored
+    try:
+        await servers.handle("mcp.save", {"name": "stub", "transport": "stdio",
+                                          "cwd": "/srv/fixture"})
+        # An address with a private part is saved as typed: the keyring has it once, whole.
+        await servers.handle("mcp.save", {"name": "remote", "transport": "http",
+                                          "url": "https://stub.invalid/north?key=typed"})
+    finally:
+        await servers.close()
+    for step, values in (("now", NOW), ("later", LATER)):
+        hold(values)
+        assert meaning(restarted(service)) == edited(written_by_hand(step).config)
+
+
+async def test_a_save_leaves_what_was_changed_by_hand_in_other_rows(service):
+    hooks = IntegrationsService(service)
+    for name in ("one", "gone", "two"):
+        await hooks.handle("webhooks.outbound.save", {
+            "name": name, "url": f"https://example.invalid/{name}"})
+    one, gone, two = targets(service)
+    # While the app runs: one row is copied with its ID, another is deleted.
+    copied = one | {"name": "copy", "url": "https://example.invalid/copy", "events": []}
+    service.paths.config_file.write_text(yaml.safe_dump(
+        {"outbound_webhooks": {"targets": [one, copied, two]}}))
+    await hooks.handle("webhooks.outbound.delete", {"id": gone["id"]})
+    await hooks.handle("webhooks.outbound.save", {"id": one["id"], "enabled": False})
+    assert [(row["name"], row["enabled"]) for row in targets(service)] == [
+        ("one", False), ("copy", True), ("two", True)]
+    assert restarted(service).outbound_webhooks == service.config.outbound_webhooks
+    await hooks.handle("webhooks.outbound.delete", {"id": one["id"]})
+    assert [row["name"] for row in targets(service)] == ["copy", "two"]
+    assert restarted(service).outbound_webhooks == service.config.outbound_webhooks
+
+
+@pytest.mark.parametrize("address", [
+    "https://example.invalid/receive", "https://example.invalid/${ODIN_828_PATH}"])
+async def test_no_webhook_takes_over_the_id_or_the_data_of_another(
+    tmp_path, monkeypatch, address
+):
+    """Written by hand they have no IDs, only ones made from their place and address."""
+    monkeypatch.setenv("ODIN_828_PATH", "receive")
+    service = profile(tmp_path, yaml.safe_dump({"outbound_webhooks": {"targets": [
+        {"name": "first", "url": "https://example.invalid/first"},
+        {"name": "alerts", "url": "https://example.invalid/${ODIN_828_PATH}"},
+        {"name": "health", "url": address}]}}))
+
+    async def rows(hooks):
+        status = await hooks.handle("webhooks.outbound.list", {})
+        assert "skipped_webhooks" not in status
+        return {row["name"]: row for row in status["webhooks"]}
+
+    hooks = IntegrationsService(service)
+    shown = await rows(hooks)
+    await hooks.handle("webhooks.outbound.save", sent_back(
+        shown["alerts"], secret="fixture-signing-value"))
+    await hooks.handle("webhooks.outbound.delete", {"id": shown["first"]["id"]})
+    for path in ("receive", "moved"):
+        monkeypatch.setenv("ODIN_828_PATH", path)
+        again = await rows(IntegrationsService(
+            SettingsService(service.paths, service.secrets, config=restarted(service))))
+        assert {name: row["has_secret"] for name, row in again.items()} == {
+            "alerts": True, "health": False}
+        assert again["alerts"]["id"] == shown["alerts"]["id"] != again["health"]["id"]
+    monkeypatch.setenv("ODIN_828_PATH", "receive")
+    await hooks.handle("webhooks.outbound.delete", {"id": (await rows(hooks))["health"]["id"]})
+    assert list(await rows(hooks)) == ["alerts"] and len(targets(service)) == 1
 
 
 async def test_a_webhook_is_checked_with_what_its_references_stand_for(service, monkeypatch):
@@ -705,20 +902,21 @@ async def test_an_mcp_address_keeps_its_references_beside_its_private_part(  # n
                          "https://stub.invalid/moved/mcp?key=rotated")
 
 
-@pytest.mark.parametrize("address, typed, moved", [
-    ("https://stub.invalid/${ODIN_828_PATH}/mcp", "https://stub.invalid/north/mcp?key=new",
-     "https://stub.invalid/south/mcp?key=new"),
-    ("${ODIN_828_BASE}/mcp", "https://stub.invalid/north/mcp?key=new",
-     "https://stub.invalid/south/mcp?key=new"),
-    # There is no place for a sign-in in this one, so both parts are saved as typed.
-    ("${ODIN_828_BASE}/mcp", "https://user:new@stub.invalid/north/mcp",
-     "https://user:new@stub.invalid/north/mcp"),
+@pytest.mark.parametrize("address, typed", [
+    ("https://stub.invalid/${ODIN_828_PATH}/mcp", "https://stub.invalid/north/mcp?key=new"),
+    ("${ODIN_828_BASE}/mcp", "https://user:new@stub.invalid/north/mcp"),
+    ("${ODIN_828_OTHER:-https://stub.invalid/north}/mcp", "https://user:new@stub.invalid/north/mcp"),
+    # It had a key with a variable beside it, and now without one.
+    ("https://stub.invalid/${ODIN_828_PATH}/mcp?key=new", "https://stub.invalid/north/mcp?key=new"),
+    ("https://stub.invalid/${ODIN_828_PATH}/mcp",
+     "https://stub.invalid/${ODIN_828_OTHER:-north}/mcp?key=new"),
 ])
-async def test_an_mcp_servers_new_key_stays_with_its_address(  # noqa: F811
-    harness, monkeypatch, address, typed, moved  # noqa: F811
+async def test_an_mcp_servers_new_key_stays_with_the_address_it_was_typed_in(  # noqa: F811
+    harness, monkeypatch, address, typed  # noqa: F811
 ):
     service, *_ = harness
-    monkeypatch.delenv("ODIN_828_ABSENT", raising=False)
+    for name in ("ABSENT", "OTHER"):
+        monkeypatch.delenv(f"ODIN_828_{name}", raising=False)
     monkeypatch.setenv("ODIN_828_PATH", "north")
     monkeypatch.setenv("ODIN_828_BASE", "https://stub.invalid/north")
 
@@ -729,10 +927,13 @@ async def test_an_mcp_servers_new_key_stays_with_its_address(  # noqa: F811
     await save_mcp(service, transport="http", url=address,
                    tool_allowlist=["${ODIN_828_ABSENT:-look_up}"])
     await save_mcp(service, url=typed)
-    assert whole() == typed == service.manager.desired_servers()["stub"]["url"]
+    now = persistence.resolve_submitted(typed)
+    assert whole() == now == service.manager.desired_servers()["stub"]["url"]
     monkeypatch.setenv("ODIN_828_PATH", "south")
-    monkeypatch.setenv("ODIN_828_BASE", "https://stub.invalid/south")
-    assert whole() == moved
+    for value in ("https://stub.invalid/south", "south"):
+        monkeypatch.setenv("ODIN_828_BASE", value)
+        monkeypatch.setenv("ODIN_828_OTHER", value)
+        assert whole() == persistence.resolve_submitted(typed)
     written = service.settings.paths.config_file.read_text()
     assert "${ODIN_828_ABSENT:-look_up}" in written and "new" not in written
 

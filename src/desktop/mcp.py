@@ -189,7 +189,7 @@ class MCPService:
             present.add(field)
             if field == "url":
                 stored = resolve_submitted(stored)  # kept as typed, like the file's part
-                if _public_url(stored) != value["url"]:
+                if stored == value["url"] or _public_url(stored) != value["url"]:
                     raise ValueError("MCP endpoint keyring binding changed")
                 value[field] = stored
             else:
@@ -552,11 +552,10 @@ class MCPService:
                 if method != "mcp.set_enabled":
                     private = raw_url != public["url"]
                     if private and "url" in typed:
-                        # The file and the keyring each keep their part with its references.
-                        now = self._in_file().get(name, {})
+                        # The file and the keyring each get their part of it as typed.
+                        raw_url, now = typed["url"], self._in_file().get(name, {})
                         try:
-                            typed["url"], raw_url = address_in_file(
-                                typed["url"], _public_url, now.get("url"))
+                            typed["url"] = address_in_file(raw_url, _public_url)
                         except ValueError:
                             raise MethodError(
                                 "bad_request",
@@ -632,10 +631,10 @@ class MCPService:
                 for key, item in vault.items():
                     previous[key] = await secret_call(self.settings.secrets.get, key)
                     if previous[key] == item or (
-                        key == _secret_path(marker_name, "url")
+                        "url" not in typed and key == _secret_path(marker_name, "url")
                         and _placeholder_still_accurate(previous[key], item)
                     ):
-                        continue
+                        continue  # an address this edit does not type stays as it is stored
                     touched.append(key)  # failed-after-effect is also rolled back
                     result = (await secret_call(self.settings.secrets.set, key, item)
                               if item is not None
