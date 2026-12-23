@@ -33,6 +33,7 @@ from ..tools.defs.computer import computer_definitions
 from ..tools.registry import get_documentation_tool_definitions
 from ..web.api.llm_admin import _validate_ollama_url
 from .secrets import secret_call
+from .settings import as_saved
 
 METHODS = frozenset({
     "models.main.set", "models.agents.get", "models.agents.set", "models.discover",
@@ -90,7 +91,7 @@ class ModelSettingsService:
                         self._invalidate_catalog()
                         if getattr(self.provider, "tool_catalog", None) is not None:
                             self._confirm(changes)
-                    return {"status": "updated", **self._agents_get()}
+                    return {"status": "updated", **self._agents_saved()}
                 if method == "personality.get":
                     return self._personality_get()
                 if method.startswith("personality."):
@@ -195,6 +196,14 @@ class ModelSettingsService:
             "model", "thinking_mode", "auto_model_allowlist", "model_selection_hints",
             "iteration_timeout_seconds",
         )}
+
+    def _agents_saved(self):
+        """A save's answer is kept on disk: a hint has its ``${VAR}`` in it, not the value."""
+        values, hints = self._agents_get(), "model_selection_hints"
+        in_file = getattr(self.settings, "in_file", None)
+        if callable(in_file):
+            values[hints] = as_saved(in_file(f"agents.{hints}"), values[hints])
+        return values
 
     def _personality_get(self):
         cfg = self.settings.config.personality

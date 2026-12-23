@@ -47,14 +47,19 @@ async def test_an_entry_is_changed_for_the_one_it_belongs_to(learned, whose, lef
 
 
 async def test_an_owner_an_older_file_has_as_a_number_is_still_an_owner(learned):
-    """The page names it as text. It must not reach the shared entry with the same key."""
+    """The page gets it as text: it would round one this long to the other's."""
     service, contents = learned
     service.reflector._path.write_text(json.dumps({"version": 2, "last_reflection": None,
-                                                   "entries": [SHARED, {**OWN, "user_id": 1234}]}))
-    await service.handle("learned.update", {"key": "tone", "content": "Mine", "user_id": "1234"})
-    assert contents() == ["Shared lesson", "Mine"]
-    await service.handle("learned.delete", {"key": "tone", "user_id": "1234"})
-    assert contents() == ["Shared lesson"]
+        "entries": [SHARED, *({**OWN, "content": str(owner), "user_id": owner}
+                              for owner in (123456789012345679, 123456789012345680))]}))
+    shown = (await service.handle("learned.list", {}))["entries"]
+    assert [entry.get("user_id") for entry in shown] == [
+        None, "123456789012345679", "123456789012345680"]
+    mine = {"key": "tone", "user_id": shown[1]["user_id"]}
+    await service.handle("learned.update", {**mine, "content": "Mine"})
+    assert contents() == ["Shared lesson", "Mine", "123456789012345680"]
+    await service.handle("learned.delete", mine)
+    assert contents() == ["Shared lesson", "123456789012345680"]
 
 
 @pytest.mark.parametrize("params, code", [

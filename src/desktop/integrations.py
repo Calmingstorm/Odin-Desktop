@@ -135,11 +135,13 @@ class ProfileOutboundWebhookDispatcher(OutboundWebhookDispatcher):
                     # Requalifying an unchanged row keeps the adopted target: a row
                     # without a stored created_at keeps its first one, as in Odin.
                     adopted = self._webhooks.get(ident)
-                    candidate.register(**row.model_dump(exclude={
+                    target = candidate.register(**row.model_dump(exclude={
                         "id", "secret", "url", "signing_key_stored", "private_url_stored",
                         "created_at"}),
                         url=private_url or row.url, webhook_id=ident, secret=secret,
                         created_at=row.created_at or (adopted.created_at if adopted else ""))
+                    # Without a name its address stands in: the public one, never the sign-in.
+                    target.name = row.name or row.url
                 except ValueError:
                     continue
             # Config replacement/in-place edits can occur while the vault is
@@ -334,13 +336,16 @@ class IntegrationsService:
         """Preserve rejected rows and upstream id-less index/URL identities.
 
         The dispatcher only knows the values. What an edit sets is written as *typed*, and what
-        it leaves alone as the file has it (*spelled*), also when the form sends it back.
+        it leaves alone as the file has it (*spelled*), also when the form sends it back. A
+        row without a name stays without one: its address stands in for it only in the list.
+        Returns the edited row last.
         """
         def as_typed(row):
             return {**row, **{field: keep_placeholders(item, row[field])
                               for field, item in typed.items()}}
 
         rows = []
+        edited = None
         remapped = {}
         moves = {}
         configured_ids = set()
@@ -351,6 +356,7 @@ class IntegrationsService:
                 continue
             target = candidate.get(old_id)
             updated = row.model_dump()
+            address = (typed if old_id == ident and "url" in typed else spelled[index]).get("url")
             if target is not None:
                 updated = {field: getattr(target, field) for field in updated
                            if field not in {"signing_key_stored", "private_url_stored"}}
@@ -358,7 +364,10 @@ class IntegrationsService:
                 updated["secret"] = ""
                 updated["signing_key_stored"] = bool(target.secret)
                 updated["private_url_stored"] = urlparse(target.url).username is not None
-                if not row.id and _public_url(target.url) == row.url:
+                # Its derived ID must not follow a variable away from what the keyring has.
+                keyed = updated["signing_key_stored"] or updated["private_url_stored"]
+                if not row.id and _public_url(target.url) == row.url and not (
+                        keyed and _has_placeholder(address or "")):
                     updated["id"] = ""
                 updated["url"] = _public_url(target.url)
             new_id = updated["id"] or uuid.uuid5(
@@ -383,6 +392,12 @@ class IntegrationsService:
                 )
             rows.append(as_saved(
                 spelled[index], as_typed(updated) if old_id == ident else updated))
+            if not row.name and rows[-1]["name"] == row.url:
+                rows[-1]["name"] = ""
+            if old_id == ident:
+                edited = rows[-1]
+                if "url" in typed:
+                    edited["url"] = typed["url"]  # the keyring has the same spelling
         for old_id, target in candidate._webhooks.items():
             if old_id not in configured_ids:
                 added = {field: getattr(target, field) for field in (
@@ -390,10 +405,14 @@ class IntegrationsService:
                 )} | {"secret": "", "url": _public_url(target.url),
                       "signing_key_stored": bool(target.secret),
                       "private_url_stored": urlparse(target.url).username is not None}
+                if added["name"] == added["url"]:
+                    added["name"] = ""
                 rows.append(as_typed(added) if old_id == ident else added)
+                if old_id == ident:
+                    edited = rows[-1]
                 remapped[target.id] = target
                 moves[old_id] = target.id
-        return rows, remapped, moves
+        return rows, remapped, moves, edited
 
     def _apply_targets(self, dispatcher, targets):
         """Owner adoption seam: persistence has already succeeded."""
@@ -425,6 +444,11 @@ class IntegrationsService:
                 raise MethodError(
                     "bad_request", "The webhook names an environment variable that is not set",
                 ) from None
+            shown = dispatcher.get(ident) if updating else None
+            if shown is not None and typed.get("name") == shown.name:
+                # A form sends back the name it shows, also an address standing in for one.
+                typed.pop("name")
+                params["name"] = None
             self._validate(params, updating=updating)
         address = typed.get("url")
         candidate = OutboundWebhookDispatcher()
@@ -438,12 +462,13 @@ class IntegrationsService:
                 name = params.get("name", "")
                 url = params.get("url", "")
                 result = candidate.register(
-                    name=name or _public_url(url), url=url,
+                    name=name, url=url,
                     secret=params.get("secret", ""), events=params.get("events"),
                     enabled=params.get("enabled", True),
                     scrub_secrets=params.get("scrub_secrets", True),
                     verify_ssl=params.get("verify_ssl", True),
                 )
+                result.name = name or _public_url(url)
                 ident = result.id
         except ValueError as error:
             # The dispatcher's reason (an unknown event, a blocked address) says what
@@ -454,18 +479,18 @@ class IntegrationsService:
             raise MethodError("bad_request", "invalid webhook configuration") from None
         if result is None or result is False:
             raise MethodError("not_found", "webhook not found")
+        original_rows, spelled = self._saved_rows()
         if address:
+            now = next((spelled[index].get("url") for index, row in enumerate(original_rows)
+                        if _runtime_id(row, index) == ident), None)
             try:
-                typed["url"] = address_in_file(address, _public_url)
+                typed["url"], address = address_in_file(address, _public_url, now)
             except ValueError:
                 raise MethodError(
                     "bad_request", "This address uses a variable that also holds its sign-in. "
                     "Enter the address itself; the sign-in goes to the keyring",
                 ) from None
-            if not updating and not typed.get("name"):
-                typed["name"] = typed["url"]
-        original_rows, spelled = self._saved_rows()
-        rows, targets, moves = self._desired_rows(
+        rows, targets, moves, edited = self._desired_rows(
             original_rows, spelled, candidate, ident=ident, deleted=deleting, typed=typed,
         )
         previous_targets = deepcopy(dispatcher._webhooks)
@@ -479,7 +504,7 @@ class IntegrationsService:
         desired_secrets, addresses = {}, set()
         for key, target in targets.items():
             private = target.url if urlparse(target.url).username is not None else ""
-            if private and address and _has_placeholder(address) and key == moves.get(ident):
+            if private and address and key == moves.get(ident):
                 private = address
             addresses.add(_url_secret_name(key))
             for vault_key, value in (
@@ -548,4 +573,6 @@ class IntegrationsService:
             raise MethodError("unavailable", "could not save outbound webhook targets") from None
         if deleting:
             return {"status": "deleted", "webhook_id": ident}
-        return targets[moves[ident]].to_dict()
+        # This answer is kept on disk, so it has a ``${VAR}`` as the file does, not its value.
+        return targets[moves[ident]].to_dict() | {field: edited[field] for field in _REFERENCES} | {
+            "name": edited["name"] or edited["url"]}

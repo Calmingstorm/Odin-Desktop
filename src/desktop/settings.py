@@ -8,6 +8,7 @@ import inspect
 import os
 import re
 import threading
+from urllib.parse import urlsplit
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -29,6 +30,7 @@ from ..config.persistence import (
     DELETE_CONFIG_PATH,
     _config_file_lock,
     _dump_atomic,
+    _has_placeholder,
     _load_document,
     _lookup,
     _patch_config_paths,
@@ -142,7 +144,8 @@ def as_saved(saved, value):
     """*value*, with the ``${VAR}`` references *saved* has wherever it changes nothing.
 
     A list or map comes back whole from its page, references read. Written like that, saving
-    one entry would replace the others' references in the file.
+    one entry would replace the others' references in the file. Text only: the writer keeps an
+    unchanged number's or switch's reference itself, and takes none for one inside a list.
     """
     if isinstance(saved, dict) and isinstance(value, dict):
         return {key: as_saved(saved.get(key), item) for key, item in value.items()}
@@ -154,19 +157,37 @@ def as_saved(saved, value):
                 rows.remove(row)
             kept.append(as_saved(row, item))
         return kept
-    return str(saved) if _placeholder_still_accurate(saved, value) else value
+    return (str(saved) if isinstance(value, str) and _placeholder_still_accurate(saved, value)
+            else value)
 
 
-def address_in_file(typed, public_url):
-    """The part of a typed address that may stand in the file, its references as typed.
+def _in_file(node, path):
+    """What the file has at a record's dotted path. A map's key may have dots itself."""
+    if not path:
+        return node
+    entries = (enumerate(node) if isinstance(node, list)
+               else node.items() if isinstance(node, dict) else ())
+    return next((_in_file(item, path[len(str(key)) + 1:]) for key, item in entries
+                 if f"{path}.".startswith(f"{key}.")), None)
 
-    The keyring keeps the whole address when *public_url* leaves something out. ValueError
-    when one variable holds both parts, so that the file could only get what it stands for.
+
+def address_in_file(typed, public_url, saved=""):
+    """A typed address as it stands in the file and, whole, in the keyring.
+
+    The file gets what *public_url* leaves of it. Where that is the address the file has now
+    (*saved*), only spelled out, both keep the file's ``${VAR}``: it moves them together.
+    ValueError when one variable holds both parts, so that the file could only get its value.
     """
     shown = public_url(typed)
     if resolve_submitted(shown) != public_url(resolve_submitted(typed)):
         raise ValueError("the variable holds a private part of the address")
-    return shown
+    if not _has_placeholder(shown) and _placeholder_still_accurate(saved, shown):
+        sign_in = "".join(urlsplit(typed).netloc.rpartition("@")[:2])
+        rest = typed.replace(sign_in, "", 1)[len(shown):]
+        whole = saved.replace("://", f"://{sign_in}", 1) + rest
+        if resolve_submitted(whole) == resolve_submitted(typed):
+            return str(saved), whole
+    return shown, typed
 
 
 def _shows_a_variable(message, text):
@@ -497,8 +518,6 @@ class SettingsService:
                     if _get(current, tuple(leaf.split("."))) is _MISSING:
                         raise _error(f"{leaf}: unknown provider setting")
             if dotted.startswith("outbound_webhooks.targets") and value is not DELETE_CONFIG_PATH:
-                from urllib.parse import urlsplit
-
                 for leaf, leaf_value in leaves:
                     if (
                         leaf.endswith(".url")
@@ -707,7 +726,17 @@ class SettingsService:
             for field in self.get_fields()
             if any(field["path"] == path or field["path"].startswith(path + ".") for path in wanted)
         ]
+        # A save's answer is kept on disk: a ``${VAR}`` is in it, not what the variable holds.
+        document = self.in_file()
+        for field in records:
+            saved = _in_file(document, field["path"])
+            field.update({key: as_saved(saved, field[key]) for key in ("desired", "effective")})
         return {"revision": self.revision, "fields": records}
+
+    def in_file(self, path=""):
+        """What the settings file has at a dotted path, each ``${VAR}`` as it is spelled there."""
+        document, _ = _load_document(self.paths.config_file)
+        return _in_file(document, path)
 
     def save_changes(self, changes, *, method="settings.set", expected_revision=None):
         """Synchronous persistence helper; section caller owns runtime apply."""

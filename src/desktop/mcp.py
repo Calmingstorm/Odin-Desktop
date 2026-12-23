@@ -31,6 +31,7 @@ from pydantic import ValidationError
 from ..config.persistence import (
     DELETE_CONFIG_PATH,
     _config_file_lock,
+    _has_placeholder,
     _patch_config_paths,
     _placeholder_still_accurate,
     keep_placeholders,
@@ -39,11 +40,11 @@ from ..config.persistence import (
 from ..config.schema import MCPConfig, MCPServerConfig
 from ..permissions.persistence import write_private_atomic
 from ..tools.mcp.errors import MCPConfigError
-from ..tools.mcp.manager import MCPManager, validate_server_config
+from ..tools.mcp.manager import MCPManager, scrub_url_display, validate_server_config
 from ..tools.mcp.outcomes import OUTCOME_FAILED, MCPToolOutcome
 from .management import MethodError
 from .secrets import SecretStoreError, secret_call
-from .settings import address_in_file
+from .settings import address_in_file, as_saved
 
 METHODS = frozenset({
     "mcp.list", "mcp.status", "mcp.tools", "mcp.save", "mcp.set_enabled",
@@ -352,9 +353,25 @@ class MCPService:
                     )
                 self.settings._transaction_active = True
                 try:
-                    return await self._handle_write(method, params)
+                    return self._as_in_file(await self._handle_write(method, params))
                 finally:
                     self.settings._transaction_active = False
+
+    def _in_file(self):
+        """Every server's row as the settings file spells it."""
+        rows = self.settings.in_file("mcp.servers")
+        return {name: row for name, row in rows.items() if isinstance(row, dict)} if isinstance(
+            rows, dict) else {}
+
+    def _as_in_file(self, answer):
+        """This answer is kept on disk: an address has its ``${VAR}`` in it, not the value."""
+        shown = [row for row in answer.get("servers", ()) if row.get("url_display")]
+        saved = self._in_file() if shown else {}
+        for row in shown:
+            url = str(saved.get(row["name"], {}).get("url") or "")
+            if _has_placeholder(url):
+                row["url_display"] = scrub_url_display(url)
+        return answer
 
     async def _handle_write(self, method, params):
         self._check_revision(params)
@@ -425,7 +442,7 @@ class MCPService:
         marker_name = None
         unavailable = self._unavailable.copy()
         path = ("mcp",)
-        typed = {}
+        typed, spelled_out = {}, None
         # A keyring relock cannot prevent revocation of already-adopted servers.
         revoke_unstarted = (not self._started and method == "mcp.set_global_enabled"
                             and params.get("enabled") is False)
@@ -536,15 +553,18 @@ class MCPService:
                     private = raw_url != public["url"]
                     if private and "url" in typed:
                         # The file and the keyring each keep their part with its references.
-                        raw_url = typed["url"]
+                        now = self._in_file().get(name, {})
                         try:
-                            typed["url"] = address_in_file(raw_url, _public_url)
+                            typed["url"], raw_url = address_in_file(
+                                typed["url"], _public_url, now.get("url"))
                         except ValueError:
                             raise MethodError(
                                 "bad_request",
                                 "This address uses a variable that also holds its sign-in or "
                                 "query. Enter the address itself; that part goes to the keyring",
                             ) from None
+                        if as_saved(now.get("url"), typed["url"]) != typed["url"]:
+                            spelled_out = now
                     vault[_secret_path(name, "url")] = raw_url if private else None
                     marker_name = name
                     marker_fields = {
@@ -576,6 +596,10 @@ class MCPService:
             changes = [((*path, key), item)
                        for key, item in keep_placeholders(typed, value).items()
                        if key in _CREDENTIAL_FIELDS or key not in before or before[key] != item]
+            if spelled_out is not None:
+                # Alone, the writer would keep a ``${VAR}`` that the keyring cannot follow.
+                changes = [(path, as_saved(spelled_out, keep_placeholders(typed, value))
+                            | {"url": typed["url"]})]
         if method == "mcp.set_limits":
             changes = [(("mcp", key), getattr(desired.mcp, key)) for key in values]
         previous = {}

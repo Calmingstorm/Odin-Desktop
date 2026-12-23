@@ -151,7 +151,7 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : va
 const when = (value: unknown): string => (typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? new Date(value).toLocaleString() : '')
 
 /** A shared lesson and a personal one can have the same key, so an entry is its key and whose it is. */
-const ownerOf = (entry: Row): string | null => (entry.user_id == null ? null : text(entry.user_id))
+const ownerOf = (entry: Row): string | null => (typeof entry.user_id === 'string' ? entry.user_id : null)
 const learnedId = (entry: Row): string => `learned:${text(entry.key)}${ownerOf(entry) === null ? '' : `\u0000${ownerOf(entry)}`}`
 const learnedName = (entry: Row): string => `${text(entry.key)}${ownerOf(entry) === null ? '' : ' (personal)'}`
 /** The learned entry being edited in place, if any. */

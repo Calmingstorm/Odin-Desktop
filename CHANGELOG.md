@@ -23,6 +23,8 @@
     another setting, it is refused with the reason and nothing is written.
   - A `${VAR}` reference in the configuration file stays there through later edits, also in lists, webhooks and MCP
     servers and in their addresses. A refused save does not show its value.
+  - A webhook whose name you clear shows its address without the sign-in. Before, the password showed there and could
+    end up in the configuration file. Give such a webhook a new name.
   - Changing the agent model no longer applies another model's thinking mode. Switching a custom endpoint's preset or
     address is checked together with the rest of the settings.
 - **Skills.**

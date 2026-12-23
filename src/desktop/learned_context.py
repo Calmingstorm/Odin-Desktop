@@ -58,7 +58,12 @@ class LearnedContextService:
     async def _handle(self, method, params):
         reflector = self.reflector
         if method == "learned.list":
-            return {"entries": reflector.get_all_entries(), **reflector.get_metadata()}
+            # Whose an entry is, is text here: an older file may have a number, and the app
+            # would round a long one to somebody else's.
+            return {"entries": [entry if entry.get("user_id") is None
+                                else {**entry, "user_id": str(entry["user_id"])}
+                                for entry in reflector.get_all_entries()],
+                    **reflector.get_metadata()}
         from ..learning.reflector import AmbiguousLearnedEntryError
 
         key = params.get("key")
