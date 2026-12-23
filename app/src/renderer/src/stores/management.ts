@@ -18,7 +18,7 @@ import { adoptSkill, type Loaded, type SkillEditor } from '../skill-editor'
 import { isUnknownOutcome, onLateReceipt } from '../store'
 import { busy } from './locks'
 import { isUnavailable, settingsResultMessage as resultMessage } from '../capability'
-import { loadSettings, settings } from './settings'
+import { aheadOfSaves, loadSettings, settings } from './settings'
 
 type Resource = 'tools' | 'timeouts' | 'skills' | 'mcp'
 const FEATURES: Record<Resource, string> = { tools: 'Tool management', timeouts: 'Tool timeout management', skills: 'Skill management', mcp: 'MCP management' }
@@ -177,7 +177,7 @@ export async function loadTools(): Promise<void> {
 
 export async function setToolEnabled(name: string, enabled: boolean): Promise<void> {
   const sent = ++inventorySent
-  await act(`tool:${name}`, () => odin.toolsSetEnabled({ name, enabled }), (inventory) => {
+  await act(`tool:${name}`, () => aheadOfSaves(odin.toolsSetEnabled({ name, enabled })), (inventory) => {
     showInventory(sent, inventory)
     if (!enabled) return 'Off: Odin no longer sees this tool.'
     const state = inventory.tools.find((tool) => tool.name === name)?.state
@@ -189,7 +189,7 @@ export async function setToolEnabled(name: string, enabled: boolean): Promise<vo
 
 export async function saveTimeouts(change: { default_timeout?: number; overrides?: Record<string, number> }): Promise<boolean> {
   const sent = ++timeoutSent
-  return act('timeouts', () => odin.toolsTimeoutsSet(change), (timeouts) => {
+  return act('timeouts', () => aheadOfSaves(odin.toolsTimeoutsSet(change)), (timeouts) => {
     if (sent >= timeoutShown) {
       timeoutShown = sent
       management.timeouts = timeouts

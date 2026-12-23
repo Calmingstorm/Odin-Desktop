@@ -5,6 +5,7 @@ import { reactive } from 'vue'
 import { odin } from '../bridge'
 import type { HostCandidate, HostList, HostPrepare, HostReference, HostRow, HostTest, PublicKeyInfo, Result } from '../../../shared/api'
 import { act, failure, management } from './management'
+import { aheadOfSaves } from './settings'
 import { isUnavailable, settingsResultMessage as resultMessage, settingsUnavailableText as unavailableText } from '../capability'
 
 export interface HostForm {
@@ -79,7 +80,7 @@ function refuseHosts(): void {
 async function hostAct<T>(key: string, run: () => Promise<Result<T>>, done: (answer: T) => string): Promise<boolean> {
   if (hosts.unavailable) return false
   return act(key, async () => {
-    const result = await run()
+    const result = await aheadOfSaves(run())
     if (!result.ok && isUnavailable(result.error)) {
       refuseHosts()
       return { ...result, error: { ...result.error, message: unavailableText('Host management') } }

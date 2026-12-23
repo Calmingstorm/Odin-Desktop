@@ -348,8 +348,15 @@ export interface CoreError {
   command_id?: string
 }
 
-/** Every call through the bridge settles to one of these; nothing throws across it. */
-export type Result<T> = { ok: true; result: T } | { ok: false; error: CoreError }
+/** The settings revision a command started from, and the one it led to. */
+export interface RevisionChange {
+  previous_rev: string
+  rev: string
+}
+
+/** Every call through the bridge settles to one of these; nothing throws across it. `settings_change`: only on the
+ * answer to a command that changed the settings. */
+export type Result<T> = { ok: true; result: T; settings_change?: RevisionChange } | { ok: false; error: CoreError }
 
 /** Connection state as the app's main process sees it. */
 export type LinkState = 'starting' | 'connecting' | 'ready' | 'reconnecting' | 'core-restarting' | 'core-failed'

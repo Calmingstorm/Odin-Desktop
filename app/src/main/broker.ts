@@ -17,7 +17,7 @@
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { createConnection, type Socket } from 'node:net'
-import type { CoreError, CoreEvent, LinkState } from '../shared/api'
+import type { CoreError, CoreEvent, LinkState, Result, RevisionChange } from '../shared/api'
 import { DEFAULT_MAX_FRAME, FrameDecoder, ProtocolError, encodeFrame } from './framing'
 import { ClientSession, PREAUTH_MAX_FRAME, SealedDecoder, SessionRefused, type SealedDirection } from './windows-session'
 
@@ -46,7 +46,7 @@ export interface Welcome {
   event_high: string
 }
 
-export type Settled = { ok: true; result: unknown } | { ok: false; error: CoreError }
+export type Settled = Result<unknown>
 
 interface Pending {
   frame: Record<string, unknown>
@@ -477,7 +477,7 @@ export class Broker extends EventEmitter {
     const id = String(frame.id)
     const settled: Settled =
       frame.ok === true
-        ? { ok: true, result: frame.result }
+        ? { ok: true, result: frame.result, ...(frame.settings_change ? { settings_change: frame.settings_change as RevisionChange } : {}) }
         : { ok: false, error: (frame.error as CoreError) ?? { code: 'internal', message: 'malformed error' } }
     if (id === this.subscriptionId) this.onSubscribed(settled)
     const pending = this.pending.get(id)

@@ -178,6 +178,32 @@ describe('the live-updates switches', () => {
     expect(root.textContent()).toContain('Live updates not changed: Disk is read-only')
   })
 
+  it('does not claim that nothing changed when the outcome of a save is unknown', async () => {
+    setAnswer = () => ({ ok: false, error: { code: 'no_receipt', message: 'No answer arrived.', disposition: 'outcome_unknown' } })
+    const root = await header()
+    root.find('input')!.fire('change', { target: { checked: true } })
+    await flush()
+    await flush()
+    expect(root.textContent()).toContain('Live updates: the change may not have been saved. No answer arrived.')
+    expect(root.textContent()).not.toContain('not changed')
+  })
+
+  it('keeps saying that nothing changed when only the save of another setting ends unknown', async () => {
+    meta.fields.push(field('learning.enabled'))
+    setAnswer = (params) => ({ ok: false, error: JSON.stringify(params).includes('live_updates')
+      ? { code: 'bad_request', message: 'Refused.', disposition: 'not_dispatched' }
+      : { code: 'no_receipt', message: 'No answer arrived.', disposition: 'outcome_unknown' } })
+    const root = await header()
+    root.find('input')!.fire('change', { target: { checked: true } })
+    await flush()
+    await flush()
+    const { saveField, settings } = await import('../../src/renderer/src/stores/settings')
+    expect(await saveField(settings.meta!.fields[1]!, true)).toBe(false)
+    await flush()
+    expect(settings.unknownSave).toBe(true)
+    expect(root.textContent()).toContain('Live updates not changed: Refused.')
+  })
+
   it('renders nothing until the setting exists', async () => {
     meta = { ...meta, fields: [] }
     const root = await header()

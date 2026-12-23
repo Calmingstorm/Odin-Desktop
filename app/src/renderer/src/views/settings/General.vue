@@ -198,7 +198,7 @@ async function quiet(key: 'start' | 'end'): Promise<void> {
   </SettingsSection>
   <SettingsSection title="Conversations">
     <SettingsRow v-if="liveUpdates" :label="GENERAL_LIVE_UPDATES.label" description="Post short progress notes in the conversation while Odin works: no notification, never unread. The same switch is in the chat page's top bar." :control-id="liveUpdatesControl">
-      <SettingsSwitch :id="liveUpdatesControl" :key="liveUpdatesGeneration" :label="GENERAL_LIVE_UPDATES.label" :checked="liveUpdates.desired === true" :disabled="liveUpdatesStatus?.status === 'saving' || !editableHere(liveUpdates)" :invalid="liveUpdatesStatus?.status === 'error'" @change="toggleLiveUpdates" />
+      <SettingsSwitch :id="liveUpdatesControl" :key="liveUpdatesGeneration" :label="GENERAL_LIVE_UPDATES.label" :described-by="`${liveUpdatesControl}-description`" :checked="liveUpdates.desired === true" :disabled="liveUpdatesStatus?.status === 'saving' || !editableHere(liveUpdates)" :invalid="liveUpdatesStatus?.status === 'error'" @change="toggleLiveUpdates" />
       <template #note><p v-if="liveUpdatesStatus?.status === 'error'" role="status">{{ liveUpdatesStatus.message }}</p></template>
     </SettingsRow>
   </SettingsSection>

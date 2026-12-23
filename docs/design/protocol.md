@@ -50,7 +50,7 @@ Every message has a type field `t`. An unknown `t` is a protocol error. Unknown 
 | `t` | Fields |
 |---|---|
 | `welcome` | `protocol: {major, minor}`, `core: {instance_id, version}`, `profile_id`, `capabilities: []`, `features: []`, `max_frame`, `event_high: <cursor>` |
-| `res` | `id`, then either `ok: true, result` or `ok: false, error: {code, message, disposition}` |
+| `res` | `id`, then either `ok: true, result` or `ok: false, error: {code, message, disposition}`. If the command changed the settings, also `settings_change: {previous_rev, rev}`: the revision it started from and the one it led to. |
 | `evt` | `seq`, `cursor`, `type`, `entity: {kind, id, rev?}`, `at` (UTC ISO-8601), `payload` |
 | `pong` | `n` |
 | `bye` | `reason`. Sent before the core closes a connection on purpose. |

@@ -544,6 +544,7 @@ class ManagementService:
                                 await secret_call(settings.get_fields)}
                                if settings is not None else {})
             previous_revision = settings.revision if settings is not None else None
+            own_changes = getattr(settings, "_generation", None)
             if unlock_serial is None:
                 answer = await self.invoke(method, params)
             else:
@@ -581,6 +582,7 @@ class ManagementService:
                 # Snapshot again so their changes aren't attributed to Retry.
                 previous_fields = {field["path"]: field for field in settings.get_fields()}
                 previous_revision = settings.revision
+                own_changes = settings._generation
                 if answer is None:
                     try:
                         answer = {"ok": True, "result": await settings.finish_unlock()}
@@ -604,6 +606,11 @@ class ManagementService:
                              "restart_required": any(field.get("pending_restart")
                                                      for field in fields)},
                         )
+                        # Only an answer is surely about its command: an event can be another
+                        # client's, and this change that of someone who edited the file.
+                        if getattr(settings, "_generation", None) != own_changes:
+                            answer["settings_change"] = {
+                                "previous_rev": previous_revision, "rev": settings.revision}
                 unknown = not answer["ok"] and answer["error"]["disposition"] == "outcome_unknown"
                 connection.execute(
                     "UPDATE command_receipts SET state='final',response=?,finished_at=?,"
