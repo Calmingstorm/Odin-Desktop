@@ -1324,7 +1324,7 @@ def _patch_config_paths(
                 # destroys ruamel comments/flow styles and can materialize
                 # resolved secret placeholders.
                 existing = node.get(target, [])
-                if target not in node or not isinstance(existing, list):
+                if not isinstance(existing, list):
                     existing = []
                     node[target] = existing
 
@@ -1355,11 +1355,6 @@ def _patch_config_paths(
                     if previous is None:
                         previous = {}
                     for field_name, field_value in entry.items():
-                        # Model defaults must not materialize an ID in legacy
-                        # index/URL-identified rows. Their absent ID is durable
-                        # desired state, not an incomplete explicit identity.
-                        if field_name == "id" and field_value == "" and "id" not in previous:
-                            continue
                         if field_name == "secret" and _placeholder_still_accurate(
                             previous.get(field_name), field_value
                         ):
@@ -1369,10 +1364,6 @@ def _patch_config_paths(
                     ordered.append(previous)
                 existing[:] = ordered
                 for sub, leaf_value in _flatten(value):
-                    # Left out of its row above because it is unset: a legacy
-                    # row's ID, a stored-secret marker nobody has set.
-                    if leaf_value in (None, "") and sub[1] not in ordered[sub[0]]:
-                        continue
                     expected.append((((*segments, *sub),), leaf_value))
                 changed = True
             else:

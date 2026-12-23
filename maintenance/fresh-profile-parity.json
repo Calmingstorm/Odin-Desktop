@@ -344,7 +344,7 @@
     "src/config/migrations.py": "41f32a86923f2c71ea1180427e9d9ff17aced9ae4e9bc03c643080d19d7e10e2",
     "src/config/model_defaults.py": "30788ad8eb91f1f12469b498ff879d46c1206f9ea0336705c0b030cc14b2f14f",
     "src/config/model_retirement.py": "f52c7b601bc68204ab0c5973f19c79498bfba553befee02b07e6e0c5ba09d81d",
-    "src/config/persistence.py": "fc261716fb16f9bf6fa61dffd8f73628914bd224d451144c46198fd829784fa1",
+    "src/config/persistence.py": "ad6985994f1f3b0f01a2a38d297549a8dc82000b7bde636503abc6c260c699ae",
     "src/config/schema.py": "ab382b9d589d70eb884ae4f1b61a93052d0d34c5f33bdf0eed8bb81b2afc25a5",
     "src/config/sensitivity.py": "ba8e94229e2a11c00628ad448cba426b69e4bb31aaab9f7042d9f861a2377220",
     "src/config/startup_context.py": "d362cf0f614e4b5c4a9f9c8cebd6c8e0d0bd4f6436982ed1e27d0d62a897ada3",
