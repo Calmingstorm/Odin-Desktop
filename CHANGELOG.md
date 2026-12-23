@@ -1,5 +1,92 @@
 # Changelog
 
+## [1.13.0]
+
+**Computer use that finishes everyday tasks, and the fixes of Odin 4.37.0 to 4.41.0.** Linux, Windows and macOS
+(Odin 4.36.0 through 4.41.0). Computer use itself is still Linux with X11 only.
+
+- **Computer use, rebuilt (Linux, X11).** Odin's own test of twelve everyday tasks (Krita, LibreOffice, Firefox,
+  Inkscape, file manager and dialogs) went from seven finished to all twelve with these changes:
+  - He sees more: screenshots keep small text and thin lines readable, he can look at part of the screen at full
+    resolution, and he gets a list of the windows he may use.
+  - He can switch to a window that is already open, and open an installed app when a task needs it. **Apps Odin may
+    open** in Settings → Tools limits that to the apps you list, or turns it off. An app he opened stays open when
+    Odin exits.
+  - Apps with a dash, "…" or other special character in the window title (LibreOffice, Firefox, "Save As…" dialogs)
+    are no longer out of reach. A window's own close, minimize and maximize buttons can be clicked.
+  - Closing a window, confirming a dialog, dragging and open submenus are recognized as done instead of reported as
+    failed. Slow repaints are waited for, and a batch of steps stops less often because of its own redraws. When one
+    does stop, the report names the step and what to do next.
+  - The `.deb` now recommends `libxkbcommon-x11-0`. On a desktop without that library, Odin could click but not type.
+- **Saving settings.**
+  - A save is checked the way the next start will read the file. If it would stop the app from starting, or change
+    another setting, it is refused with the reason and nothing is written.
+  - A `${VAR}` reference in the configuration file stays there through later edits, also in lists, webhooks and MCP
+    servers and in their addresses. An address you enter with a sign-in or a key is kept as you typed it. A refused
+    save does not show a variable's value.
+  - Saving or deleting a webhook changes only that webhook in the file, and your comments around it stay. Before,
+    another webhook written there by hand could be overwritten or dropped.
+  - A webhook without a name shows its address without the sign-in and without what follows a `?` or `#`, where a token
+    can be. Before, both could show there, and the password could end up in the configuration file. Give such a webhook
+    a new name. A webhook without a name can also be changed when its address is longer than 128 characters.
+  - Changing the agent model no longer applies another model's thinking mode. Switching a custom endpoint's preset or
+    address is checked together with the rest of the settings.
+- **Skills.**
+  - The Skills page opens while Odin is still installing a skill's packages. Saving or deleting that skill from the
+    page is refused until he is done, and changes nothing. New code replaces the skill's file only after it has
+    loaded.
+  - Files and messages from a skill reach the conversation at once from loops, schedules and agents, and also from
+    background tasks, which used to drop them.
+  - `http_get` and `http_post` return audio, PDFs, archives and Office documents as `bytes`, ready for `post_file`,
+    instead of as damaged text.
+- **Reminders and schedules.**
+  - "Friday evening at 9:00" is 21:00, not 9:00. "Friday evening" and "friday after 5pm" are refused with an example;
+    they silently became 9:00 in the morning. Offsets such as `UTC-5` and `+05:30` are understood, and a time zone
+    name Odin does not know is refused instead of ignored.
+  - Creating or changing a schedule answers with its next run. `list_schedules` shows the zone each cron schedule
+    runs in.
+  - Every new run has all of its retries. A step reads the complete result of the step before it, not a shortened
+    preview. Resetting failures no longer runs a finished one-time schedule again.
+- **Failures count as failures.** A refused or failed `web_search`, a failed browser action, skill change, list change
+  or knowledge import is now recorded as failed, where it used to look like a success. A `validate_action` check that
+  never ran, or whose connection was lost, reports `error`. It never passes, and is not called a failed check.
+- **Web pages, files and attachments.**
+  - With `links: true`, `fetch_url` and `browser_read_page` also list the page's links. `fetch_url` says what a file is
+    and which tool reads it, reads pages in older encodings, keeps table cells apart, and says when a page has no
+    readable text.
+  - Text files in UTF-16, UTF-32 and Windows-1252 are readable, and a TypeScript file is no longer taken for a video.
+    An image over 5 MiB or a PDF over 25 MiB is saved for the file tools instead of dropped.
+  - `analyze_pdf` reads page lists such as `1,3,5` and open ranges such as `4-`, and says when a page does not exist.
+- **Hosts and commands.**
+  - A host with a login banner passes the connection test, and `apply_patch` and raw reads work on it. A changed host
+    key is recognized, and a failed test says why.
+  - A local command that asks a question gets end-of-file instead of waiting. `run_script` keeps the script's
+    extension, so Node runs `import` and top-level `await` (name it `.mjs` where Node needs that).
+  - A finished job's run time stops counting, a mistyped poll cursor is called that, and a loop that keeps polling a
+    stuck remote job is noticed, as it already was for local jobs.
+- **Models and MCP.**
+  - A long turn that had to shorten `search_history` or `search_knowledge` results no longer ends with an error.
+  - A model's content refusal ends the turn with the refusal at once, and an answer a content filter cut off is shown
+    as incomplete. A tool-call stream that contradicts itself runs nothing and is asked for again.
+  - MCP servers that answer the first request with an error of their own, such as mcp-go and the Rust SDK, connect.
+    A result sent both as text and as data is shown once.
+- **Smaller fixes.** `manage_list` prefers an exact item name and asks when a partial one fits several items. A
+  message to an agent that has ended says that it was not delivered, and what to do instead. A mail folder the server
+  refuses is named. `search_history` and the recent actions show UTC, and say so. `search_audit` lists schedule events
+  apart from tool calls. Editing or deleting a learned entry changes the one you chose, also when two share a key. A
+  loop that ends because the model refuses its goal says so in the conversation.
+
+Upgrade notes:
+
+- No settings change is needed; your settings and conversations carry over.
+- **Background tasks and workflows:** a step that fails in one of the ways above now stops the run, unless the step
+  says `on_failure: continue`. The schedule runs again at its next regular time.
+- **Your own skills:** check a skill that downloads a file and then treats it as text; it gets `bytes` now.
+- **Computer use:** with it on, Odin may open any installed app. To prevent that, empty **Apps Odin may open** and
+  restart Odin.
+- Not part of this release: Odin's auto-steer, because a message you send while Odin works already joins the running
+  turn here, and his Update button. **Check for updates** still opens the release page.
+
 ## [1.12.1]
 
 **Live updates post notes more often.** Linux, Windows and macOS (Odin 4.35.3).

@@ -260,8 +260,8 @@ TOOLS_SECTION: list[dict] = [
                 "cron_timezone": {
                     "type": "string",
                     "description": (
-                        "IANA timezone for the cron expression (e.g. 'America/New_York'). Defaults "
-                        "to UTC."
+                        "IANA timezone for the cron expression (e.g. 'America/New_York'). When "
+                        "omitted, the schedule keeps its current timezone."
                     ),
                 },
                 "run_at": {
@@ -362,7 +362,8 @@ TOOLS_SECTION: list[dict] = [
             "Converts natural language time to ISO datetime "
             "(e.g. 'in 2 hours', 'tomorrow at 9am', 'next Friday at 3pm'). "
             "Uses bot timezone unless the expression ends in a recognized timezone. "
-            "IANA zones (for example, America/New_York), EST/ET, and New York time "
+            "IANA zones (for example, America/New_York), UTC offsets (UTC+02:00), "
+            "EST/ET, and New York time "
             "are supported; ambiguous or unknown explicit zones are rejected. "
             "For schedule_task's run_at parameter."
         ),

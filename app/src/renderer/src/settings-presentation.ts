@@ -152,7 +152,8 @@ const PAGE_FIELDS: Record<string, { primary: PresentedField[]; 'more-options': P
     ['email.tls_verify', 'Verify mail certificates', 'Check mail-server certificates before connecting.'],
     ['email.allowed_attachment_dirs', 'Mail attachment folders', 'Choose folders email tools may read attachments from.'],
     ['browser.cdp_url', 'Existing browser address', 'Leave empty to launch Odin’s browser, or connect to an existing debugging endpoint.'],
-    ['browser.allow_private_targets', 'Private browser destinations', 'Allow browser access to private-network destinations.']
+    ['browser.allow_private_targets', 'Private browser destinations', 'Allow browser access to private-network destinations.'],
+    ['computer.open_app_allowlist', 'Apps Odin may open', 'A single * means any installed app. Or list app IDs, one per line, such as org.kde.krita.desktop. Leave it empty to turn opening apps off. Windows that are already open are not affected.']
   ]) },
   skills: { primary: [], 'more-options': category('Skills', [
     ['tools.skill_allowed_urls', 'Allowed skill endpoints', 'Restrict the network addresses skill code may access.']

@@ -165,7 +165,10 @@ export function fromInput(field: ConfigField, raw: string | boolean): Parsed {
     return { ok: true, value }
   }
   if (field.type === 'array' && isTextList(field)) {
-    return { ok: true, value: text.split('\n').map((line) => line.trim()).filter(Boolean) }
+    const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
+    // A list's length limit counts its entries.
+    const most = field.constraints.max_length
+    return most !== undefined && lines.length > most ? { ok: false, error: `Enter no more than ${most} lines.` } : { ok: true, value: lines }
   }
   if (field.type === 'array' || field.type === 'object') {
     try {

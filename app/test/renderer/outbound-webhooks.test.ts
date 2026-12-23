@@ -103,7 +103,19 @@ describe('outbound webhook owner workflow', () => {
   })
   it('keep sends no credential values, with explicit per-target enablement and filters', async () => {
     const v = await open(); await invoke(v, 'edit', target()); v.setup.draft.enabled = false; v.setup.draft.events = ['alert', 'schedule']; await invoke(v, 'save')
-    expect(bridge.outboundWebhooksSave).toHaveBeenCalledWith({ id: 'target1', expected_revision: 'rev1', name: 'Operations', events: ['alert', 'schedule'], enabled: false, scrub_secrets: true, verify_ssl: true }); expect(v.setup.draft).toBeNull()
+    expect(bridge.outboundWebhooksSave).toHaveBeenCalledWith({ id: 'target1', expected_revision: 'rev1', events: ['alert', 'schedule'], enabled: false, scrub_secrets: true, verify_ssl: true }); expect(v.setup.draft).toBeNull()
+  })
+  it.each([
+    ['kept', undefined, undefined], ['typed', 'Operations desk', 'Operations desk'], ['cleared', '', '']
+  ])('an address standing in for a name never stops an edit: %s', async (_case, typed, sent) => {
+    const url = `https://example.com/hooks/${'a'.repeat(180)}`
+    const row = { ...target(), name: url, url }
+    bridge.outboundWebhooksList.mockResolvedValue(ok({ ...status(), webhooks: [row] }))
+    const v = await open(); await invoke(v, 'edit', row); v.setup.draft.enabled = false
+    if (typed !== undefined) v.setup.draft.name = typed
+    await invoke(v, 'save')
+    const body = bridge.outboundWebhooksSave.mock.calls[0]![0] as { name?: string; enabled: boolean }
+    expect([body.name, body.enabled]).toEqual([sent, false])
   })
   it('new target uses owner credential transaction, clearing submitted values and preventing duplicate save', async () => {
     const v = await open(); await invoke(v, 'edit'); v.setup.draft.url = 'https://u:p@example.com/new'; v.setup.draft.name = 'New'; v.setup.draft.secretIntent = 'replace'; await flush(); v.setup.draft.secret = 'new-signing-key'

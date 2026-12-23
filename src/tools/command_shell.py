@@ -53,6 +53,13 @@ def signal_name(returncode: int | None) -> str | None:
         return f"signal {-returncode}"
 
 
+class CommandUnavailable(str):
+    """Admission or transport failed; the pair is not a settled command exit.
+
+    Preserve legacy text and formatting for callers other than validation.
+    """
+
+
 class CommandOutput(str):
     """Preserve the tuple API without deriving outcomes from untrusted stdout."""
     effective_shell: str
@@ -66,6 +73,11 @@ class CommandOutput(str):
         value.termination_reason = reason
         value.raw_returncode = returncode
         return value
+
+    def __getnewargs_ex__(self):
+        # copy and pickle rebuild a str subclass through __new__.
+        return (str(self),), {"shell": self.effective_shell, "reason": self.termination_reason,
+                              "returncode": self.raw_returncode}
 
 
 def raw_command_result(code: int, output: str) -> str:

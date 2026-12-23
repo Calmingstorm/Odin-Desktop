@@ -14,8 +14,14 @@ import json
 from ..async_utils import to_thread_settled
 from ..llm.secret_scrubber import scrub_output_secrets
 from ..storage_redaction import _deep_scrub_strings
+from ..tools.execution_outcome import ToolFailure, is_tool_failure
 from ..tools.runtime_delivery import execution_delivery_scope
-from ..tools.skill_manager import MAX_SKILL_OUTPUT_CHARS, SKILL_NAME_PATTERN, SkillManager
+from ..tools.skill_manager import (
+    MAX_SKILL_OUTPUT_CHARS,
+    SKILL_NAME_PATTERN,
+    SkillBusy,
+    SkillManager,
+)
 from .management import MethodError
 
 METHODS = frozenset({
@@ -25,10 +31,10 @@ METHODS = frozenset({
 READ_METHODS = frozenset({"skills.list", "skills.get", "skills.config.get"})
 
 
-def _refuse_busy(name, result):
+def _refuse_busy(result):
     """The manager refuses a change while another one, or a reload, holds the name."""
-    if result == f"Skill '{name}' is busy; try again.":
-        raise MethodError("busy", "the skill is being changed; try again")
+    if isinstance(result, SkillBusy):
+        raise MethodError("busy", str(result))
 
 
 class _ConfigStore:
@@ -187,18 +193,25 @@ class SkillsService:
             raise MethodError("not_found", "unknown skills method")
         if type(params) is not dict:
             raise MethodError("bad_request", "params must be an object")
+        if method in ("skills.list", "skills.get"):
+            # A save can install packages for minutes; the skills in use stay readable
+            # meanwhile (Odin #863).
+            return await self._answer(method, params)
         async with self._lock:
-            self._ready()
-            if method not in READ_METHODS:
-                self._owner()
-            try:
-                return await self._handle(method, params)
-            except MethodError:
-                raise
-            except Exception:
-                raise MethodError("unavailable", "skill operation failed",
-                                  "rejected" if method in READ_METHODS
-                                  else "outcome_unknown") from None
+            return await self._answer(method, params)
+
+    async def _answer(self, method, params):
+        self._ready()
+        if method not in READ_METHODS:
+            self._owner()
+        try:
+            return await self._handle(method, params)
+        except MethodError:
+            raise
+        except Exception:
+            raise MethodError("unavailable", "skill operation failed",
+                              "rejected" if method in READ_METHODS
+                              else "outcome_unknown") from None
 
     @staticmethod
     def _test_output(result):
@@ -221,8 +234,9 @@ class SkillsService:
             # destination, so do not fabricate conversation delivery authority.
             with execution_delivery_scope(self.owner_id, ""):
                 result = await manager.execute(name, {}, requester_id=self.owner_id)
-            is_error = result.startswith("Skill error:") or result.startswith("Skill '")
-            return {"result": self._test_output(result), "is_error": is_error}
+            # The same settlement a real call gets: a failure marker (or an error
+            # prefix), never words a healthy skill may also print (Odin #880).
+            return {"result": self._test_output(result), "is_error": is_tool_failure(result)}
         except Exception as error:
             return {"result": self._test_output(error), "is_error": True}
 
@@ -256,13 +270,12 @@ class SkillsService:
                 result = await to_thread_settled(operation, name, code)
             finally:
                 self._changed()
-            _refuse_busy(name, result)
+            _refuse_busy(result)
             if create_only and str(result).startswith(f"Skill '{name}' already exists"):
                 raise MethodError("conflict", "a skill with this name already exists")
-            if not manager.has_skill(name) or manager.get_skill_info(name)["code"] != code:
-                raise MethodError(
-                    "bad_request", "skill could not be loaded; previous version retained",
-                )
+            if isinstance(result, ToolFailure):
+                # The manager's own reason: what it refused, and what it kept.
+                raise MethodError("bad_request", _deep_scrub_strings(str(result)))
             return {"result": _deep_scrub_strings(result)}
         if method == "skills.delete":
             if not manager.has_skill(name) and not any(
@@ -275,7 +288,9 @@ class SkillsService:
                 result = await to_thread_settled(operation, name)
             finally:
                 self._changed()
-            _refuse_busy(name, result)
+            _refuse_busy(result)
+            if isinstance(result, ToolFailure):
+                raise MethodError("not_found", "skill not found")  # chat deleted it meanwhile
             return {"result": _deep_scrub_strings(result)}
         if not manager.has_skill(name):
             raise MethodError("not_found", "skill not found")
@@ -291,6 +306,8 @@ class SkillsService:
                 )
             finally:
                 self._changed()
+            if isinstance(result, ToolFailure):
+                raise MethodError("not_found", "skill not found")  # chat deleted it meanwhile
             return {"result": result}
         if method == "skills.config.get":
             info = manager.get_skill_info(name)
@@ -303,5 +320,6 @@ class SkillsService:
         # value-bearing diagnostics are not reflected into durable receipts.
         errors = await to_thread_settled(manager.set_skill_config, name, values)
         if errors:
+            _refuse_busy(errors[0])
             raise MethodError("bad_request", "invalid skill configuration")
         return {"config": _deep_scrub_strings(manager.get_skill_config(name))}

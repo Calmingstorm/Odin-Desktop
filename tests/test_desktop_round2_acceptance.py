@@ -74,6 +74,45 @@ def test_governor_and_imports_keep_the_bytes_supported_by_upstream_ci():
             assert (ROOT / path).read_bytes() == stream.read(), path
 
 
+# Odin 4.37.0-4.41.0's own edits to these definitions, carried in Desktop 1.13.0: the old and the
+# new text of the tool's description (None) or of one property's description.
+ODIN_437_441_WORDING = {
+    "update_schedule": (("cron_timezone", "Defaults to UTC.",
+                         "When omitted, the schedule keeps its current timezone."),),
+    "parse_time": ((None, "IANA zones (for example, America/New_York), EST/ET,",
+                    "IANA zones (for example, America/New_York), UTC offsets (UTC+02:00), "
+                    "EST/ET,"),),
+    "search_audit": (
+        (None, "outcome)'. Filterable by",
+         "outcome)'. Matching events such as web actions and schedule triggers appear "
+         "separately. Filterable by"),
+        ("date", "Filter by date prefix", "Filter by UTC date prefix"),
+        ("limit", "Max calls returned (default 20)",
+         "Max calls returned (default 20), plus up to that many matching events encountered "
+         "while searching for the calls"),
+    ),
+    "browser_read_page": ((None, "Scope via CSS selector. ",
+                           "Scope via CSS selector. links=true also gives the addresses behind "
+                           "the links. "),),
+    "fetch_url": ((None, "JSON passed through). ",
+                   "JSON passed through). links=true also gives the addresses behind the page's "
+                   "links. "),),
+    "analyze_pdf": (("pages", "Page range, e.g. '1-5' or '3' (default: all)",
+                     "Pages, e.g. '3', '1-5', '4-' or '1,3,5' (default: all)"),),
+    "send_to_agent": (("agent_id", "Agent ID (from spawn_agent)",
+                       "Agent ID returned by spawn_agent or shown by list_agents. "
+                       "Labels are not accepted."),),
+}
+ODIN_4410_LINKS = {
+    "browser_read_page": (
+        "true adds a list of the links after the text: link text and absolute address, at most "
+        "100; with a selector, only the links inside it (default false)"),
+    "fetch_url": (
+        "true adds a list of the page's links after the text: link text and absolute address, at "
+        "most 100, menus included (default false)"),
+}
+
+
 def _definition_section(source, path):
     """Evaluate only the import-free definition slices, never engine composition."""
     tree = ast.parse(source, filename=path)
@@ -240,6 +279,15 @@ def test_every_changed_catalog_name_description_and_schema_is_exact_c1_c3():
                     ):
                         assert properties[field]["description"] == before
                         properties[field]["description"] = after
+                for field, before, after in ODIN_437_441_WORDING.get(name, ()):
+                    target = tool if field is None else tool["input_schema"]["properties"][field]
+                    assert target["description"].count(before) == 1, (name, field)
+                    target["description"] = target["description"].replace(before, after, 1)
+                if name in ODIN_4410_LINKS:  # Odin 4.41.0, carried: the addresses behind links
+                    tool["input_schema"]["properties"]["links"] = {
+                        "anyOf": [{"type": "boolean"}, {"type": "string", "pattern": r"^\s*$"}],
+                        "description": ODIN_4410_LINKS[name],
+                    }
                 if name == "wait_for_agents":  # Odin 4.26.0 (#748), carried: any + fuller previews
                     old = ("Returns status snapshots with up to 800 UTF-8 bytes of result preview "
                            "per agent, possibly less under the aggregate budget. ")
@@ -367,4 +415,16 @@ def test_config_prompt_and_checkpoint_labels_are_exact_approved_c4():
 def test_http_probe_handler_restores_entire_upstream_module_without_new_policy():
     path = "src/tools/handlers/browser_web.py"
     with tarfile.open(ROOT / "maintenance/odin-v4.13.0.tar.gz") as archive:
-        assert (ROOT / path).read_bytes() == archive.extractfile(path).read()
+        expected = archive.extractfile(path).read()
+    # Odin 4.41.0's own edit, carried in Desktop 1.13.0: fetch_url's links and usable-tool advice.
+    for old, new in (
+        (b"        from ..web import fetch_url\n",
+         b"        from ..page_links import links_wanted\n        from ..web import fetch_url\n"),
+        (b'        return await fetch_url(inp["url"])\n',
+         b'        return await fetch_url(\n            inp["url"],\n'
+         b"            can_use=lambda tool: self._deps.tool_usable(tool),\n"
+         b'            links=links_wanted(inp.get("links")),\n        )\n'),
+    ):
+        assert expected.count(old) == 1
+        expected = expected.replace(old, new, 1)
+    assert (ROOT / path).read_bytes() == expected

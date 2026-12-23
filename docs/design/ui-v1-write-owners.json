@@ -46,6 +46,7 @@
     "tools.browser": "settings.set",
     "tools.browser-limits": "settings.set",
     "tools.computer": "computer.activation.set",
+    "tools.computer-apps": "settings.set",
     "models.image": "settings.set",
     "models.image-intent": "settings.set",
     "data.attachment-limits": "settings.set",

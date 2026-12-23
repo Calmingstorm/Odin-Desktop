@@ -146,8 +146,8 @@ function blur(event: FocusEvent): void {
       :value="String(current)"
       :aria-describedby="describedBy"
       :aria-invalid="invalid || undefined"
-      :minlength="field.constraints.min_length"
-      :maxlength="field.constraints.max_length"
+      :minlength="field.type === 'string' ? field.constraints.min_length : undefined"
+      :maxlength="field.type === 'string' ? field.constraints.max_length : undefined"
       rows="5"
       @input="edit(($event.target as HTMLTextAreaElement).value)"
     />

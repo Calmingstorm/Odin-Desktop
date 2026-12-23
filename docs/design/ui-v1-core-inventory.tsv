@@ -187,6 +187,7 @@ computer.platform	unsupported-on-desktop	none	none	Desktop qualifies actual plat
 computer.display	unsupported-on-desktop	none	none	Desktop derives the native display binding.
 computer.xauthority	unsupported-on-desktop	none	none	Desktop derives native display authorization.
 computer.monitor_names	unsupported-on-desktop	none	none	Desktop obtains qualified targets rather than monitor overrides.
+computer.open_app_allowlist	more-options	tools.computer-apps	none	Choose which installed apps computer use may open (Odin 4.38.0 carry).
 computer.wayland_bus_address	unsupported-on-desktop	none	none	Desktop derives its session bus.
 computer.wayland_uid	unsupported-on-desktop	none	none	Desktop derives native session ownership.
 computer.wayland_guardian_binary	unsupported-on-desktop	none	none	Desktop qualifies a provisioned guardian rather than a selected binary.

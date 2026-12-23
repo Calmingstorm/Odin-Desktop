@@ -32,6 +32,7 @@ const emailFields = computed(() => primary.value.filter((entry) => entry.key ===
 const emailAccount = computed(() => primary.value.filter((entry) => entry.key.startsWith('email.') && entry.key !== 'email.enabled'))
 const computerFields = computed(() => primary.value.filter((entry) => entry.key === 'computer.enabled'))
 const browserMore = computed(() => more.value.filter((entry) => entry.key.startsWith('browser.')))
+const computerMore = computed(() => more.value.filter((entry) => entry.key.startsWith('computer.')))
 const emailMore = computed(() => more.value.filter((entry) => entry.key.startsWith('email.')))
 const toolMore = computed(() => more.value.filter((entry) => entry.key.startsWith('tools.') && !['tools.command_timeout_seconds', 'tools.tool_timeouts'].includes(entry.key)))
 const session = computed(() => computerSession(records.computer))
@@ -144,6 +145,7 @@ onMounted(async () => {
 
   <SettingsSection title="Computer use" aria-label="Computer use">
     <SettingEditor v-for="entry in computerFields" :key="entry.key" :field="entry.field!" :label="entry.label" :help="entry.help" />
+    <SettingEditor v-for="entry in computerMore" :key="entry.key" :field="entry.field!" :label="entry.label" :help="entry.help" commit="explicit" />
     <SettingsRow label="Desktop availability" description="Turning this on is not consent to control your desktop.">
       <button class="ghost" aria-label="Refresh computer use" @click="loadComputer">Refresh</button>
       <template #note>

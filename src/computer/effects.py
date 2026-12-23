@@ -353,7 +353,37 @@ def effect_receipt(raw, observation, expected, target=None):
         result["verification"]["native_transition"] = {
             key: transition[key] for key in ("method", "appeared", "kind")
         }
+    if type(raw) is dict and raw.get("post_release_settle_interrupted") is True:
+        # A later view can still be delivered for inspection, but it cannot
+        # verify this effect across the sampled identity/safety boundary.
+        if result["status"] not in {"unknown", "interrupted", "unavailable"}:
+            result["status"] = "executed"
+        if kind == "window_gone":
+            # A raster comparison is not a native close measurement.
+            result["verification"] = {}
+        result["verification"].update(
+            status="unavailable",
+            type=kind,
+            target_application_matches=False,
+            reason="target_changed_observe_again",
+        )
+        return result
     if kind == "visual_change":
+        if (
+            result["status"] == "verified"
+            and result["verification"].get("native_transition") == {
+                "method": "native_complete_map_inventory_transition",
+                "kind": "dialog",
+                "appeared": False,
+            }
+            and type(transition) is dict
+            and transition.get("returned_to_transient_parent") is True
+        ):
+            # The sampled raster changed, but the close is not yet verified
+            # against the returned view. A capture failure must not persist it
+            # as a successful effect.
+            result["status"] = "executed"
+            result["verification"]["status"] = "unavailable"
         return result
     if result.get("reason") == "hyprland_dispatch_interrupted_after_release":
         # Preserve the safety facts above for region/dialog/field expectations
@@ -383,9 +413,11 @@ def effect_receipt(raw, observation, expected, target=None):
             "destroyed",
             "unmapped",
             "viewable",
+            "unviewable",
         }:
             satisfied = evidence["target_state"] in {"destroyed", "unmapped"}
             method = "native_window_state_after_release"
+            result["verification"]["target_state"] = evidence["target_state"]
             result["verification"]["target_disappeared"] = satisfied
     elif kind in {"dialog_appeared", "menu_appeared"} and native_binding and same_app:
         transition = evidence.get("transition")
@@ -399,6 +431,17 @@ def effect_receipt(raw, observation, expected, target=None):
                 "_appeared"
             )
             method = "native_complete_map_inventory_transition"
+            if (kind == "menu_appeared" and not transition["appeared"]
+                    and transition.get("menu_visible") is True):
+                # Hover can open a submenu before the click. Observed presence
+                # is useful evidence, not proof of appearance or permission to
+                # continue a plan through it. The checkpoint supplies the view.
+                result["status"] = "executed"
+                result["verification"].update(
+                    status="observed", method=method, menu_visible=True, newly_mapped=False,
+                    visual_review_required=True,
+                )
+                return result
     elif kind == "field_text_equals" and native_binding:
         actual = evidence.get("actual")
         if (
@@ -437,6 +480,33 @@ def effect_receipt(raw, observation, expected, target=None):
     return result
 
 
+def reconcile_menu_view(result, backend, *, binding_matches):
+    """A fallback checkpoint may no longer show the popup sampled at release."""
+    evidence = result.get("verification", {})
+    if evidence.get("menu_visible") is not True:
+        return False
+    check = getattr(backend, "menu_visible_in_frame", None)
+    if (binding_matches and result.get("status") == "executed"
+            and callable(check) and check() is True):
+        return True
+    evidence.pop("menu_visible")
+    evidence["menu_visible_at_release"] = True
+    if evidence.get("status") == "observed":
+        evidence["status"] = "unavailable"
+    return False
+
+
+def measured_disappearance(result):
+    """A released, bound native close, never inferred from loss of focus."""
+    verification = result.get("verification", {})
+    return (
+        result.get("status") == "verified"
+        and verification.get("type") == "window_gone"
+        and verification.get("method") == "native_window_state_after_release"
+        and verification.get("target_disappeared") is True
+    )
+
+
 def measured_appearance(result):
     """Accept only newly mapped same-app native dialogs/menus, not pixel guesses.
 
@@ -455,36 +525,121 @@ def measured_appearance(result):
     )
 
 
+def measured_dialog_return(result, raw, before, after):
+    """Bind the sampled close to the actual focused checkpoint, not a sibling view."""
+    verification = result.get("verification", {})
+    transition = verification.get("native_transition", {})
+    execution = result.get("execution", {})
+    binding = after.recovery_binding
+    scope = binding.get("scope") if type(binding) is dict else None
+    raw = raw if type(raw) is dict else {}
+    evidence = raw.get("postcondition")
+    sampled = evidence.get("transition") if type(evidence) is dict else None
+    actual = evidence.get("actual") if type(evidence) is dict else None
+    proof = raw.get("dialog_return_checkpoint")
+    return (
+        (
+            measured_disappearance(result)
+            or (
+                result.get("status") == "executed"
+                and verification.get("type") == "visual_change"
+                and verification.get("method") == "raster_digest_after_release"
+                and type(actual) is dict
+                and verification.get("actual") == actual
+                and actual.get("before_sha256") != actual.get("after_sha256")
+            )
+        )
+        and verification.get("target_application_matches") is True
+        and execution.get("injected") is True
+        and execution.get("released") is True
+        and transition.get("method") == "native_complete_map_inventory_transition"
+        and transition.get("kind") == "dialog"
+        and transition.get("appeared") is False
+        and type(sampled) is dict
+        and sampled.get("returned_to_transient_parent") is True
+        and before.modal is not None
+        and before.modal_kind == "safe_application"
+        and after.focused is True
+        and after.modal_kind in (None, "safe_application")
+        and before.modal != after.modal
+        and before.scope == after.scope
+        and before.source.source_id == after.source.source_id
+        and before.source.source_revision != after.source.source_revision
+        and before.source.pixel_width == after.source.pixel_width
+        and before.source.pixel_height == after.source.pixel_height
+        and before.source.input_region_id == after.source.input_region_id
+        and before.source.pixel_to_input == after.source.pixel_to_input
+        and (before.width, before.height) == (after.width, after.height)
+        and before.delivered_to_source == after.delivered_to_source
+        and type(actual) is dict
+        and after.image_sha256 == actual.get("after_sha256")
+        and type(proof) is dict
+        and type(scope) is dict
+        and type(proof.get("incarnation_epoch")) is int
+        and proof["incarnation_epoch"] == binding.get("incarnation_epoch")
+        and type(proof.get("fingerprint")) is str
+        and bool(proof["fingerprint"])
+        and proof["fingerprint"] == scope.get("fingerprint")
+    )
+
+
+def confirm_dialog_return(result, raw, before, after):
+    if not measured_dialog_return(result, raw, before, after):
+        return False
+    result["status"] = "verified"
+    result["verification"]["status"] = "satisfied"
+    result["verification"]["native_transition"]["returned_to_transient_parent"] = True
+    return True
+
+
 def stroke_effect(result, action, before, after, *, binding_matches,
                   recovered_binding_matches=False):
     """Report localized raster evidence without inventing semantic mark proof.
 
     Polylines also drag sliders, selections and windows. No canvas/tool/brush
     identity is part of this contract, so even perfect path coverage cannot
-    prove a painted mark. Keep acknowledged input executed, with inspectable
-    path evidence, rather than treating a cursor or toolbar repaint as success.
+    prove a painted mark. For an explicit region check the path is supplemental:
+    it neither proves nor disproves that the requested rectangle changed.
     """
     if action.get("type", action.get("operation")) not in {"polyline", "drag"}:
         return
     if result.get("status") in {"unknown", "interrupted", "unavailable"}:
         return
     verification = result.setdefault("verification", {})
-    result["status"] = "executed"
-    verification.update(
-        status="unavailable",
-        method="delivered_path_pixels_after_release",
-        scope="requested_path_raster_evidence_only",
-        semantic_mark_verified=False,
-        reason="requested_mark_requires_visual_inspection",
-    )
+    verification["semantic_mark_verified"] = False
     if recovered_binding_matches is True:
         # A coordinator can independently re-prove the exact pre-dispatch target
         # after a released focus excursion. Preserve the original native sample
         # (including a false target_application_matches) rather than rewriting it.
         verification["recovered_target_binding_matches"] = True
-    if not binding_matches or before is None or after is None:
-        verification["reason"] = "stroke_evidence_binding_unavailable"
+    evidence, reason = _stroke_path_evidence(
+        action, before, after, binding_matches, result.get("execution", {}),
+        verification.get("target_application_matches") is True or recovered_binding_matches is True,
+    )
+    if evidence is not None:
+        verification["path_evidence"] = evidence
+    # A drag requests a selection, slider or shape just as often as a line.
+    # Its visual_change contract is the ordinary bound raster verdict, not
+    # ink along a corridor. Never promote a failed or unmeasured comparison.
+    if verification.get("type") == "region_changed" or (
+        action.get("operation", action.get("type")) == "drag"
+        and verification.get("type") == "visual_change"
+    ):
         return
+    result["status"] = "executed"
+    verification.update(
+        status="unavailable",
+        method="delivered_path_pixels_after_release",
+        scope="requested_path_raster_evidence_only",
+        reason=reason,
+    )
+
+
+def _stroke_path_evidence(action, before, after, binding_matches, execution, target_matches):
+    # Keep fixed reason assignments visible to the audit vocabulary scanner.
+    if not binding_matches or before is None or after is None:
+        reason = "stroke_evidence_binding_unavailable"
+        return None, reason
     from PIL import Image, ImageChops, ImageDraw
 
     try:
@@ -503,8 +658,8 @@ def stroke_effect(result, action, before, after, *, binding_matches,
                     for p in points
                 )
             ):
-                verification["reason"] = "stroke_evidence_geometry_unavailable"
-                return
+                reason = "stroke_evidence_geometry_unavailable"
+                return None, reason
             # Fixed narrow delivered-pixel corridor is evidence, not a guessed
             # brush width. Count every RGB difference, including red-only edits.
             channels = ImageChops.difference(old.convert("RGB"), new.convert("RGB")).split()
@@ -564,7 +719,6 @@ def stroke_effect(result, action, before, after, *, binding_matches,
             for px, py in points:
                 near_draw.ellipse((px - radius, py - radius, px + radius, py + radius), fill=255)
             near_changed = ImageChops.multiply(difference, near).histogram()[255]
-            execution = result.get("execution", {})
             # A short stroke (a dot, dash or nudge) cannot be told from a cursor
             # repaint, so its mark is left to the plan's final visual review
             # instead of ending the plan. Clean dispatch and bounded change
@@ -573,13 +727,12 @@ def stroke_effect(result, action, before, after, *, binding_matches,
             continuation = (
                 execution.get("injected") is True
                 and execution.get("released") is True
-                and (verification.get("target_application_matches") is True
-                     or recovered_binding_matches is True)
+                and target_matches
                 and changed - path_changed <= old.width * old.height * 0.2
                 and (short or (hits >= 6 and (path_changed >= changed * 0.1
                                               or near_changed >= changed * 0.6)))
             )
-            verification["path_evidence"] = {
+            evidence = {
                 "changed_pixels": changed,
                 "path_changed_pixels": path_changed,
                 "path_pixels": path_pixels,
@@ -593,10 +746,14 @@ def stroke_effect(result, action, before, after, *, binding_matches,
                 "ink_radius_delivered_pixels": radius,
                 "near_changed_pixels": near_changed,
             }
-            if not path_changed:
-                verification["reason"] = "no_requested_path_raster_change"
+            reason = (
+                "requested_mark_requires_visual_inspection" if path_changed
+                else "no_requested_path_raster_change"
+            )
+            return evidence, reason
     except (OSError, ValueError):
-        verification["reason"] = "stroke_evidence_pixels_unavailable"
+        reason = "stroke_evidence_pixels_unavailable"
+        return None, reason
 
 
 def region_effect(result, expected, before, after, *, binding_matches):
@@ -610,6 +767,18 @@ def region_effect(result, expected, before, after, *, binding_matches):
         or result.get("verification", {}).get("target_application_matches") is not True
     ):
         return
+    changed = delivered_region_changed(expected, before, after)
+    result["status"] = "verified" if changed else "not_satisfied"
+    result["verification"].update(
+        type="region_changed",
+        status="satisfied" if changed else "not_satisfied",
+        method="delivered_region_pixels_after_release",
+        scope="region_raster_change_only",
+    )
+
+
+def delivered_region_changed(expected, before, after):
+    """Shared delivered-pixel test for verification and optional repaint settling."""
     from PIL import Image, ImageChops
 
     x, y, width, height = (expected[k] for k in ("x", "y", "width", "height"))
@@ -617,15 +786,6 @@ def region_effect(result, expected, before, after, *, binding_matches):
         if old.size != new.size or x + width > old.width or y + height > old.height:
             raise ComputerError("postcondition_region_changed_geometry")
         box = (x, y, x + width, y + height)
-        changed = (
-            ImageChops.difference(
-                old.crop(box).convert("RGB"), new.crop(box).convert("RGB")
-            ).getbbox()
-            is not None
-        )
-    result["status"] = "verified" if changed else "not_satisfied"
-    result["verification"].update(
-        status="satisfied" if changed else "not_satisfied",
-        method="delivered_region_pixels_after_release",
-        scope="region_raster_change_only",
-    )
+        return ImageChops.difference(
+            old.crop(box).convert("RGB"), new.crop(box).convert("RGB")
+        ).getbbox() is not None

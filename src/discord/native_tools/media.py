@@ -17,6 +17,7 @@ from collections.abc import Callable
 from ...async_utils import to_thread_settled
 from ...odin_log import get_logger
 from ...tools.execution_outcome import ToolFailure
+from ...tools.text_content import media_type
 
 log = get_logger("media")
 
@@ -341,7 +342,7 @@ class MediaTools:
             if resp.status != 200:
                 return ToolFailure(f"Failed to fetch image from URL (HTTP {resp.status})")
             ct = resp.content_type
-            if not ct.startswith("image/"):
+            if not media_type(ct).startswith("image/"):
                 return ToolFailure(f"URL does not point to an image (Content-Type: {ct})")
             image_bytes = resp.body
         elif host and path:
@@ -387,8 +388,8 @@ class MediaTools:
         if len(image_bytes) > 5 * 1024 * 1024:
             return ToolFailure("Image exceeds 5MB size limit.")
 
-        media_type = self._detect_image_type(image_bytes)
-        if not media_type:
+        image_type = self._detect_image_type(image_bytes)
+        if not image_type:
             return ToolFailure("Unsupported image format. Supported: PNG, JPEG, GIF, WEBP.")
 
         b64 = base64.b64encode(image_bytes).decode("ascii")
@@ -402,7 +403,7 @@ class MediaTools:
                 "type": "image",
                 "source": {
                     "type": "base64",
-                    "media_type": media_type,
+                    "media_type": image_type,
                     "data": b64,
                 },
             },

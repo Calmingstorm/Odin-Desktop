@@ -104,7 +104,7 @@ def fresh_config_document(paths) -> dict:
 # as the local host: a local candidate's check reports macos (Odin's names its own system,
 # Linux).
 async def host_test(self, candidate):
-    from src.tools.hosts.control import _TEST_TIMEOUT, _is_host_key_mismatch, _run_argv, is_local_address, known_hosts_option, replace, sanitized_diagnostic, time  # noqa: E501, I001
+    from src.tools.hosts.control import _PROBE_LINE, _TEST_TIMEOUT, _is_host_key_mismatch, _run_argv, _ssh_reason, is_local_address, known_hosts_option, replace, sanitized_diagnostic, time  # noqa: E501, I001
     token = candidate.token
     if is_local_address(candidate.address):
         argv = ["sh", "-c", "printf 'odin-host-test macos\\n'"]
@@ -131,10 +131,12 @@ async def host_test(self, candidate):
                 self._candidate_trust.pop(known_hosts, None)
             else:
                 self._candidate_trust[known_hosts] = self._trust_identity(candidate)
+        # One write on a line of its own: the output also carries what ssh
+        # itself prints, a login banner or a warning about the connection.
         remote = (
-            "printf 'odin-host-test '; "
-            "case \"$(uname -s)\" in Linux) echo linux;; "
-            "Darwin) echo macos;; *) echo unknown;; esac"
+            "case \"$(uname -s)\" in Linux) platform=linux;; "
+            "Darwin) platform=macos;; *) platform=unknown;; esac; "
+            "printf '\\nodin-host-test %s\\n' \"$platform\""
         )
         argv = [
             "ssh",
@@ -169,6 +171,7 @@ async def host_test(self, candidate):
             f"{candidate.ssh_user}@{candidate.address}",
             remote,
         ]
+    output = b""
     try:
         code, output = await _run_argv(argv, _TEST_TIMEOUT)
     except TimeoutError:
@@ -177,18 +180,17 @@ async def host_test(self, candidate):
             "detail": "connection test timed out",
         }
     else:
-        text = sanitized_diagnostic(output)
-        probe_ran = output.startswith(b"odin-host-test ")
-        observed = text.rsplit(" ", 1)[-1].strip() if probe_ran else ""
-        ok = code == 0 and probe_ran and observed == candidate.os
+        probe = _PROBE_LINE.search(output)
+        observed = probe[1].decode() if probe else ""
+        ok = code == 0 and observed == candidate.os
         if ok:
             detail = "authentication and platform verified"
-        elif code == 0 and probe_ran:
+        elif code == 0 and probe:
             detail = sanitized_diagnostic(
                 f"platform mismatch: observed {observed}; selected {candidate.os}"
             )
         else:
-            detail = text or f"ssh exit {code}"
+            detail = _ssh_reason(output) or f"ssh exit {code}"
         result = {
             "ok": ok,
             "checked_at": time.time(),
@@ -199,9 +201,7 @@ async def host_test(self, candidate):
     # state is being persisted. Recheck identity inside the publication lock.
     async with self._publication_lock:
         active = self.registry.get(candidate.alias)
-        mismatch = not result["ok"] and _is_host_key_mismatch(
-            str(result.get("detail", ""))
-        )
+        mismatch = not result["ok"] and _is_host_key_mismatch(output)
         testing_active_identity = bool(
             active is not None
             and candidate.address == active.address

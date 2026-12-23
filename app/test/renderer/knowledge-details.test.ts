@@ -280,19 +280,19 @@ describe('State knowledge details and learned context', () => {
     await flush()
     await (v.setup.updateLearned as () => Promise<void>)()
     await flush()
-    expect(odin.learnedUpdate).toHaveBeenCalledWith({ key: 'lesson', content: '' })
+    expect(odin.learnedUpdate).toHaveBeenCalledWith({ key: 'lesson', user_id: null, content: '' })
     expect(v.setup.editing).toBeNull()
     expect(v.root.textContent()).toContain('Saved.')
-    const cancelled = (v.setup.deleteLearned as (key: string) => Promise<void>)('lesson')
+    const cancelled = (v.setup.deleteLearned as (entry: Record<string, unknown>) => Promise<void>)({ key: 'lesson' })
     expect(odin.learnedDelete).not.toHaveBeenCalled()
     await answerDialog(null)
     await cancelled
     odin.learnedList!.mockImplementation(async () => ok({ entries: [], count: null, categories: null, last_reflection: null }))
-    const confirmed = (v.setup.deleteLearned as (key: string) => Promise<void>)('lesson')
+    const confirmed = (v.setup.deleteLearned as (entry: Record<string, unknown>) => Promise<void>)({ key: 'lesson' })
     await answerDialog(true)
     await confirmed
     await flush()
-    expect(odin.learnedDelete).toHaveBeenCalledWith({ key: 'lesson' })
+    expect(odin.learnedDelete).toHaveBeenCalledWith({ key: 'lesson', user_id: null })
     expect(odin.learnedList).toHaveBeenCalledTimes(3)
     // The deleted entry is gone from the list, so its receipt shows under the list.
     expect(v.root.textContent()).toContain('Nothing learned yet.')
@@ -313,7 +313,7 @@ describe('State knowledge details and learned context', () => {
     await (v.setup.updateLearned as () => Promise<void>)()
     await flush()
     expect(odin.learnedUpdate).toHaveBeenCalledTimes(1)
-    expect(odin.learnedUpdate).toHaveBeenCalledWith({ key: 'lesson', category: 'operations' })
+    expect(odin.learnedUpdate).toHaveBeenCalledWith({ key: 'lesson', user_id: null, category: 'operations' })
     expect(management.busy['learned:lesson']).toBe(true)
     expect(v.root.textContent()).toContain('never sent twice')
     const store = await import('../../src/renderer/src/store')
@@ -393,7 +393,7 @@ describe('State knowledge details and learned context', () => {
     draft.content = 'first saved content'
     const saving = (v.setup.updateLearned as () => Promise<void>)()
     await flush()
-    expect(odin.learnedUpdate).toHaveBeenCalledWith({ key: 'lesson', content: 'first saved content' })
+    expect(odin.learnedUpdate).toHaveBeenCalledWith({ key: 'lesson', user_id: null, content: 'first saved content' })
     draft.content = 'SECOND unsaved edit while saving'
     finish({ ok: true, result: { status: 'updated', key: 'lesson' } })
     await saving
@@ -415,17 +415,52 @@ describe('State knowledge details and learned context', () => {
     ;(v.setup.startEdit as (entry: Record<string, unknown>) => void)({ key: 'lesson', content: 'Preserve the original' })
     ;(v.setup.editing as { content: string }).content = 'an unsaved draft'
     odin.learnedDelete!.mockImplementation(async () => ({ ok: false, error: { code: 'write_failed', message: 'write failed', disposition: 'rejected' } }))
-    const refused = (v.setup.deleteLearned as (key: string) => Promise<void>)('lesson')
+    const refused = (v.setup.deleteLearned as (entry: Record<string, unknown>) => Promise<void>)({ key: 'lesson' })
     await answerDialog(true)
     await refused
     await flush()
     expect((v.setup.editing as { content: string }).content).toBe('an unsaved draft')
     odin.learnedDelete!.mockImplementation(async () => ok({ status: 'deleted', key: 'lesson' }))
-    const confirmed = (v.setup.deleteLearned as (key: string) => Promise<void>)('lesson')
+    const confirmed = (v.setup.deleteLearned as (entry: Record<string, unknown>) => Promise<void>)({ key: 'lesson' })
     await answerDialog(true)
     await confirmed
     await flush()
     expect(v.setup.editing).toBeNull()
+  })
+
+  it('tells a personal lesson from a shared one with the same key, in both edits and deletions', async () => {
+    odin.learnedList!.mockImplementation(async () => ok({ entries: [
+      { key: 'editor', content: 'Shared advice', category: 'operational', user_id: null },
+      { key: 'editor', content: 'Prefers tabs', category: 'preference', user_id: 'owner-1' }
+    ], count: 2, categories: null, last_reflection: null }))
+    const v = await view()
+    const { management } = await import('../../src/renderer/src/stores/management')
+    const editors = () => v.root.findAll((node) => node.tag === 'form' && String(node.props['aria-label']).startsWith('Edit learned entry')).map((node) => node.props['aria-label'])
+    const chips = v.root.findAll((node) => node.tag === 'span' && node.props.class === 'state-chip').map((node) => node.textContent())
+    expect(chips).toEqual(['operational', 'preference', 'personal'])
+
+    v.root.named('Edit learned entry editor (personal)').fire('click')
+    await flush()
+    expect(editors()).toEqual(['Edit learned entry editor (personal)'])
+    ;(v.setup.editing as { content: string }).content = 'Prefers spaces'
+    odin.learnedUpdate!.mockImplementation(async () => ({ ok: false, error: { code: 'outcome_unknown', message: 'Waiting', disposition: 'outcome_unknown', command_id: 'learned-2' } }))
+    await (v.setup.updateLearned as () => Promise<void>)()
+    await flush()
+    expect(odin.learnedUpdate).toHaveBeenCalledWith({ key: 'editor', user_id: 'owner-1', content: 'Prefers spaces' })
+    // Only the entry that was sent waits for its answer; the shared one stays usable.
+    expect(v.root.named('Edit learned entry editor (personal)').props.disabled).toBe(true)
+    expect(v.root.named('Edit learned entry editor').props.disabled).toBe(false)
+    expect(management.busy['learned:editor']).toBeFalsy()
+
+    v.root.named('Delete learned entry editor…').fire('click')
+    const { dialog } = await import('../../src/renderer/src/dialog')
+    await flush()
+    expect(dialog.current!.message).toBe('Remove editor from learned context.')
+    await answerDialog(true)
+    await flush()
+    expect(odin.learnedDelete).toHaveBeenCalledWith({ key: 'editor', user_id: null })
+    // Deleting the shared entry leaves the personal one's unsaved editor open.
+    expect(editors()).toEqual(['Edit learned entry editor (personal)'])
   })
 
   it('shows loaded learned entries without "Not read yet" (review N1)', async () => {

@@ -48,7 +48,7 @@ class Settings:
         self.fail = False
         self.calls = []
 
-    def save_changes(self, changes, *, method="settings.set", expected_revision=None):
+    def save_changes(self, changes, *, method="settings.set", expected_revision=None, write=None):
         if self.fail:
             raise RuntimeError("private persistence error containing sensitive material")
         assert method.startswith("webhooks.outbound.")
@@ -182,8 +182,9 @@ async def test_idless_duplicate_url_reindex_preserves_rows_keys_and_rejected_con
     await service.handle("webhooks.outbound.delete", {"id": ids[0]})
     rows = settings.config.outbound_webhooks.targets
     assert [row.name for row in rows] == ["second", "invalid"]
-    assert rows[0].id == ""
-    second = service.dispatcher.get(_runtime_id(rows[0], 0))
+    # Their new places would make other IDs, and a signing key is stored under the one it has.
+    assert [row.id for row in rows] == ids[1:]
+    second = service.dispatcher.get(ids[1])
     assert second.name == "second" and second.secret == "second-key"
     restored = IntegrationsService(settings)
     assert (await restored.handle("webhooks.outbound.list", {}))["webhooks"][0]["has_secret"]

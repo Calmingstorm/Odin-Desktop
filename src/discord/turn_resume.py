@@ -156,7 +156,9 @@ class TurnResumeManager:
         # monotonic advance-check anchor (round-4 blocker #3, PR #242).
         suspend_rev = self._session_revision(key.channel_id)
         existing = self._waiters.pop(key, None)
-        if existing is not None:
+        # A waiter that re-suspended its own turn still has to record and
+        # deliver this pause even though its successor now owns the key.
+        if existing is not None and existing is not asyncio.current_task():
             existing.cancel()
         task = asyncio.get_running_loop().create_task(
             self._auto_resume_waiter(key, generation, suspend_rev),
@@ -304,7 +306,8 @@ class TurnResumeManager:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     def _append_session(
-        self, channel_id: str, text: str, is_error: bool, tools_used: list
+        self, channel_id: str, text: str, is_error: bool, tools_used: list,
+        *, suspended: bool = False,
     ) -> None:
         """Minimal mirror of the intake post-turn session bookkeeping (the
         auto path runs outside the intake pipeline; reflection and
@@ -313,7 +316,12 @@ class TurnResumeManager:
             # Same rule as the intake path (#768): a reply from a tool-using
             # turn is stored whole; only a no-tool reply keeps the cap.
             body = (text or "") if tools_used else (text or "")[:_SESSION_RESPONSE_CAP]
-            if is_error:
+            if suspended:
+                # A preserved turn also returns is_error, but it hasn't ended.
+                from .intake_pipeline import preserved_turn_marker
+
+                body = preserved_turn_marker(tools_used, self)
+            elif is_error:
                 body = (
                     "[Resumed request ended with an error"
                     + (f" after tools ({', '.join(tools_used[:5])})" if tools_used else "")

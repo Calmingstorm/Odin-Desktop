@@ -12,8 +12,8 @@ GENERATOR = "scripts/maintenance/fresh_profile_parity.py"
 TEST = "tests/test_desktop_fresh_profile_parity.py"
 CITATIONS = ("docs/design/00-brief.md", "docs/design/prompt-changes.md")
 BASELINE_OBSERVATION_SHA256 = "73649ce984d9d1564d54a38010af2d98124911779d708acfca0adced90df73e8"
-DESKTOP_OBSERVATION_SHA256 = "5b1013a65c494c9606bb0633ae0cb363a4d5c430e2e2b4f6828667f0e9b8212f"
-DELTA_SHA256 = "effb63fea88009c38f1761a571ba5ab3355367276800bcef154336c8c894fa96"
+DESKTOP_OBSERVATION_SHA256 = "2a10ca44488523365ec25cf12110c4e40620e13bf5b4cbbf14b5757f233cceba"
+DELTA_SHA256 = "39eee089ae376cc395242205c9bc7298b7a0e6f2fe07466b7d99341f5879bf9b"
 ABSENT = {"absent": True}
 
 
@@ -125,6 +125,10 @@ def approval_for(path):
         return {"kind": "D-decision", "status": "approved",
                 "reference": ("docs/design/00-brief.md; decision D21 row "
                               "(opt-in conversation live updates, off by default)")}
+    if path == "settings.computer.open_app_allowlist":
+        return {"kind": "D-decision", "status": "approved",
+                "reference": ("docs/design/00-brief.md; decision D22 row "
+                              "(which apps computer use may open, Odin's own default)")}
     return {"kind": "unknown", "reference": "", "status": "unknown"}
 
 
@@ -192,7 +196,8 @@ def expand_deltas(rows):
             raise ValueError("delta row needs exact path, values and citation")
         path, old, new, citation = row
         approval = approval_for(path)
-        expected = ("D21" if "decision D21" in approval["reference"] else
+        expected = ("D22" if "decision D22" in approval["reference"] else
+                    "D21" if "decision D21" in approval["reference"] else
                     "D20" if "decision D20" in approval["reference"] else
                     "D10" if "decision D10" in approval["reference"] else
                     "D5" if "decision D5" in approval["reference"] else

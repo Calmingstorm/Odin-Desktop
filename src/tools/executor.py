@@ -25,6 +25,7 @@ from .branch_freshness import (
     format_staleness_warning,
 )
 from .bulkhead import BulkheadFullError, BulkheadRegistry
+from .command_shell import CommandUnavailable
 from .effect_classifier import ToolEffectClass, classify_tool_effect
 from .execution_outcome import (
     DispatchEvidence,
@@ -43,7 +44,13 @@ from .output_authorization import (
     request_scope_id,
     tool_scope_allows,
 )
-from .output_delivery import DeliveredOutput, deliver, delivery_scope, get_delivery_budget
+from .output_delivery import (
+    DeliveredOutput,
+    deliver,
+    delivery_scope,
+    get_delivery_budget,
+    valid_unicode,
+)
 from .output_streamer import ToolOutputStreamer, call_stream_ids, current_tool_timeout
 from .post_validation import annotate_if_mutation
 from .recovery import (
@@ -333,6 +340,7 @@ class ToolExecutor:
             exec_command=lambda *a, **k: self._exec_command(*a, **k),
             run_on_host=lambda *a, **k: self._run_on_host(*a, **k),
             annotate_with_freshness=lambda *a, **k: self._annotate_with_freshness(*a, **k),
+            tool_usable=lambda name: self._tool_usable(name),
             load_all_memory=lambda *a, **k: self._load_all_memory(*a, **k),
             save_all_memory=lambda *a, **k: self._save_all_memory(*a, **k),
         )
@@ -751,18 +759,9 @@ class ToolExecutor:
         hosts = list((accessed_hosts.get() or {}).values())
         if request_scope_id.get():
             hosts.append({"scope": request_scope_id.get()})
-        if ((len(text) > budget or getattr(text, "recovery_required", False))
-                and (not tool_scope_allows("get_tool_output")
-                     or self.check_permission("get_tool_output", owner)
-                     or (self._builtin_policy is not None
-                         and self._builtin_policy.is_disabled("get_tool_output")))):
-            from .output_delivery import delivery_failure
-
-            return delivery_failure("Retrieval is not authorized; no continuation exists.", status,
-                                    text=text, budget=budget)
         return deliver(text, store=self._ensure_output_store(), owner=owner, channel=channel,
-                       tool=tool_name, hosts=hosts, status=status,
-                       budget=budget)
+                       tool=tool_name, hosts=hosts, status=status, budget=budget,
+                       can_retrieve=lambda: self._authorize_output("get_tool_output", (), owner))
 
     async def _exec_remote_target(self, target, command: str, timeout: int):
         """Process-manager transport using one exact leased target."""
@@ -1120,7 +1119,7 @@ class ToolExecutor:
         return ToolResult(
             output=output,
             ok=not is_error,
-            error=scrub_output_secrets(raw_result[:200]) if is_error else None,
+            error=valid_unicode(scrub_output_secrets(raw_result[:200])) if is_error else None,
             exit_code=exit_code,
             truncated="truncated" in outcome.violations or bool(
                 isinstance(output, DeliveredOutput) and output.truncated
@@ -1370,6 +1369,19 @@ class ToolExecutor:
         provider = getattr(self, "audio_provider", None)
         return enabled(provider() if provider is not None else None)
 
+    def _tool_usable(self, name: str) -> bool:
+        """Whether this turn has a built-in, for a result that would point at it."""
+        from ..runtime.pdf_resources import pdf_available
+
+        policy = getattr(self, "_builtin_policy", None)
+        if (policy is not None and policy.is_disabled(name)) or not tool_scope_allows(name):
+            return False
+        if self.check_permission(name, self._current_user_id):
+            return False
+        if name == "analyze_audio":
+            return self._audio_available()
+        return name != "analyze_pdf" or pdf_available()
+
     async def _handle_analyze_audio(self, inp: dict) -> ToolResult:
         from .handlers.audio_source import prepare_audio, validate_audio_args
         from .hosts import HostForceRevokedError
@@ -1454,7 +1466,9 @@ class ToolExecutor:
                             command_shell=self._command_shell_mode() if use_command_shell else "sh",
                         )
                 except BulkheadFullError:
-                    return 1, "Error: subprocess bulkhead full — too many concurrent local commands"
+                    return 1, CommandUnavailable(
+                        "Error: subprocess bulkhead full — too many concurrent local commands"
+                    )
             return await run_local_command(
                 command, timeout=timeout, on_output=on_output, cwd=cwd,
                 command_shell=self._command_shell_mode() if use_command_shell else "sh",
@@ -1492,7 +1506,9 @@ class ToolExecutor:
                 async with bh.acquire():
                     return await run_ssh_command(**ssh_kwargs)
             except BulkheadFullError:
-                return 1, "Error: SSH bulkhead full — too many concurrent SSH commands"
+                return 1, CommandUnavailable(
+                    "Error: SSH bulkhead full — too many concurrent SSH commands"
+                )
         return await run_ssh_command(**ssh_kwargs)
 
     async def _run_on_host(

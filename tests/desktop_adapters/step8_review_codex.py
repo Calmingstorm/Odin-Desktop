@@ -6,7 +6,8 @@ selects a payload-union branch by an "action" const as well as "operation", and
 the manage_process row supplies {"payload": ...}, its per-action strict wire; and
 (Desktop 1.10.0) Odin v4.27.0's own two edits: double_click and middle_click take a
 point instead of a region, and each computer_session row supplies its per-operation
-payload contract.
+payload contract; and (Desktop 1.13.0) Odin v4.38.0's own two edits: rows for
+activate_window and open_app, which a sequence step cannot be.
 The catalog equality assertion and every other assertion remain unchanged.
 No tool handler, live endpoint, desktop input or owner admission is involved.
 """
@@ -37,30 +38,37 @@ CASES_BEFORE_SHA256 = "b22ea6fcd27874e3bd5e451a8011a1592ff75c51590aa356174d6ccfb
 CASES_AFTER_SHA256 = "e151540d2c8add211332ae8dd78388c92d29ae1fed70091974959884fe7a6762"
 CASES_SOURCE = 'cases = [\n    _case("builtin-" + name, name, expected,\n          supplied={"payload": expected} if name == "manage_process" else None)\n    for name, expected in BUILTIN_INPUTS.items()\n]'
 OPERATIONS_BEFORE_SHA256 = "6107e5538c298d83fea37824482e1a72bfbd1b1a3c4194eb97e9b71621a93f35"
-OPERATIONS_AFTER_SHA256 = "f76e35bf04ac13d09537e184f3fa3ad63f8d0bf3adeacb2f425f64146255e80f"
-OPERATIONS_SOURCE = 'OPERATIONS = {\n    "focus": {"x": 0, "y": 0, "expect": EXPECT},\n    "click": {"x": 0, "y": 0, "count": 1, "modifiers": [], "expect": EXPECT},\n    "double_click": {"x": 0, "y": 0, "expect": EXPECT},\n    "right_click": {"x": 0, "y": 1, "expect": EXPECT},\n    "middle_click": {"x": 1, "y": 0, "expect": EXPECT},\n    "scroll": {\n        "x": 0, "y": 0, "direction": "down", "count": 1, "modifiers": ["shift"], "expect": EXPECT,\n    },\n    "type": {"text": "quoted \\"雪\\"\\nline", "expect": EXPECT},\n    "key": {"key": "ctrl+shift+s", "expect": EXPECT},\n    "drag": {\n        "points": [[0, 0], [10, 10]], "duration": 0, "modifiers": ["shift"], "expect": EXPECT,\n    },\n    "polyline": {"points": [[0, 0], [10, 10], [20, 0]], "duration": 0.5, "expect": EXPECT},\n    "replace_field": {\n        "text": "", "target": "field",\n        "expect": {"type": "field_text_equals", "target": "field", "text": ""},\n    },\n    "replace_field_pixels": {"text": "", "region": REGION, "expect": EXPECT},\n    "sequence": {"steps": [\n        {"action_id": "step", "operation": "click", "x": 0, "y": 0, "expect": EXPECT},\n    ]},\n    "strokes": {"strokes": [\n        {"action_id": "one", "points": [[0, 0], [10, 10]], "duration": 0, "modifiers": []},\n        {"action_id": "two", "points": [[20, 0], [30, 10]], "duration": 0.5,\n         "modifiers": ["shift"]},\n    ]},\n}'
+OPERATIONS_AFTER_SHA256 = "0d480cb6a9e02ebfbd460a80b5f7d786c2a7f0d3ec823845e0936f0dcb37f48f"
+OPERATIONS_SOURCE = 'OPERATIONS = {\n    "focus": {"x": 0, "y": 0, "expect": EXPECT},\n    "activate_window": {"window_choice": "ab" * 16, "expect": EXPECT},\n    "open_app": {"desktop_id": "org.example.Editor.desktop", "expect": EXPECT},\n    "click": {"x": 0, "y": 0, "count": 1, "modifiers": [], "expect": EXPECT},\n    "double_click": {"x": 0, "y": 0, "expect": EXPECT},\n    "right_click": {"x": 0, "y": 1, "expect": EXPECT},\n    "middle_click": {"x": 1, "y": 0, "expect": EXPECT},\n    "scroll": {\n        "x": 0, "y": 0, "direction": "down", "count": 1, "modifiers": ["shift"], "expect": EXPECT,\n    },\n    "type": {"text": "quoted \\"雪\\"\\nline", "expect": EXPECT},\n    "key": {"key": "ctrl+shift+s", "expect": EXPECT},\n    "drag": {\n        "points": [[0, 0], [10, 10]], "duration": 0, "modifiers": ["shift"], "expect": EXPECT,\n    },\n    "polyline": {"points": [[0, 0], [10, 10], [20, 0]], "duration": 0.5, "expect": EXPECT},\n    "replace_field": {\n        "text": "", "target": "field",\n        "expect": {"type": "field_text_equals", "target": "field", "text": ""},\n    },\n    "replace_field_pixels": {"text": "", "region": REGION, "expect": EXPECT},\n    "sequence": {"steps": [\n        {"action_id": "step", "operation": "click", "x": 0, "y": 0, "expect": EXPECT},\n    ]},\n    "strokes": {"strokes": [\n        {"action_id": "one", "points": [[0, 0], [10, 10]], "duration": 0, "modifiers": []},\n        {"action_id": "two", "points": [[20, 0], [30, 10]], "duration": 0.5,\n         "modifiers": ["shift"]},\n    ]},\n}'
 SESSION_CASES_BEFORE_SHA256 = "b1f0197a27deae5d649c8ac88f07879d6dc9c0fc3aadcafffb3900a991e3da09"
 SESSION_CASES_AFTER_SHA256 = "5fda4c6f829feb77c11ae1557bbe3daa7a5589969c664107017a959d4f253eb5"
 SESSION_CASES_SOURCE = 'for operation in ("start", "inventory_targets", "status", "stop", "pause", "resume",\n                  "reconcile", "cancel", "close", "export"):\n    # Session calls are per-operation payload contracts, like computer_act.\n    expected = {"operation": operation}\n    if operation not in {"start", "inventory_targets"}:\n        expected |= {"session_id": "s", "generation": 1}\n    if operation == "export":\n        expected["name"] = "result"\n    cases.append(_case("session-" + operation, "computer_session", expected,\n                       supplied={"payload": expected}))'
+SEQUENCE_CASES_BEFORE_SHA256 = "ff9eb4eda1f3d2f53754edea03fd10091442b436e5d5c2efa8ef4845756313e9"
+SEQUENCE_CASES_AFTER_SHA256 = "b90d9cb54f36c2f64efd1b4fe2c338fd22a2ed17e9925485bc82ae6aec03f43a"
+SEQUENCE_CASES_SOURCE = 'for operation, fields in OPERATIONS.items():\n    if operation in {\n        "focus", "activate_window", "open_app", "replace_field_pixels", "sequence", "strokes",\n    }:\n        continue\n    expected = COMMON | {"operation": "sequence", "steps": [\n        {"action_id": "step", "operation": operation} | fields,\n    ]}\n    cases.append(_case("sequence-" + operation, "computer_act", expected,\n                       supplied={"payload": expected}))'
 SETUP_HUNKS = (
     (22, 0, BEFORE_SHA256, AFTER_SHA256, AFTER_SOURCE),
     (145, 0, POPULATE_WIRE_BEFORE_SHA256, POPULATE_WIRE_AFTER_SHA256, POPULATE_WIRE_SOURCE),
     (216, 0, OPERATIONS_BEFORE_SHA256, OPERATIONS_AFTER_SHA256, OPERATIONS_SOURCE),
     (248, 4, CASES_BEFORE_SHA256, CASES_AFTER_SHA256, CASES_SOURCE),
     (253, 4, SESSION_CASES_BEFORE_SHA256, SESSION_CASES_AFTER_SHA256, SESSION_CASES_SOURCE),
+    (260, 4, SEQUENCE_CASES_BEFORE_SHA256, SEQUENCE_CASES_AFTER_SHA256, SEQUENCE_CASES_SOURCE),
 )
 # (symbol, operation, kind) per hunk, for evidence only.
 HUNK_EVIDENCE = (
     ("<module>", "documentation_catalog_import", "statement"),
     ("_populate_wire", "odin_4_16_payload_union_branch_by_action_const", "function"),
-    ("OPERATIONS", "odin_4_27_point_clicks", "statement"),
+    ("OPERATIONS", "odin_4_27_point_clicks_and_4_38_window_and_app_operations", "statement"),
     ("_cases", "odin_4_16_manage_process_payload_case", "statement"),
     ("_cases", "odin_4_27_session_payload_contracts", "statement"),
+    ("_cases", "odin_4_38_no_window_or_app_operation_inside_a_sequence", "statement"),
 )
 REVIEW_AUTHORITY = "Claude, review of #35, round 2"
 # The two Odin v4.16.0 hunks above: Claude, Desktop 1.1.1, reviewed with the PR by Odin.
 # The two Odin v4.27.0 hunks (OPERATIONS, the session cases): Claude, Desktop 1.10.0.
-HUNK_AUTHORITY = "Odin v4.16.0 and v4.27.0 test edits mirrored for Desktop 1.1.1 and 1.10.0"
+# Odin v4.38.0's two rows in OPERATIONS and the sequence loop: Claude, Desktop 1.13.0.
+HUNK_AUTHORITY = ("Odin v4.16.0, v4.27.0 and v4.38.0 test edits mirrored for Desktop 1.1.1, "
+                  "1.10.0 and 1.13.0")
 # Odin v4.33.0's matrix row for analyze_audio (PR #835), after analyze_image as in Odin's matrix:
 # Claude, Desktop 1.11.0.
 AUDIO_INPUT_SOURCE = '{"url": URL, "start_s": 0, "end_s": 2, "question": "Describe the sound"}'

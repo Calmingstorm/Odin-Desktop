@@ -90,4 +90,7 @@ deb:
     - ffmpeg (>= 7:6.1)
     - bubblewrap (>= 0.8.0)
     - util-linux
+    # Computer use types and presses shortcuts only when it can read the keyboard layout through this library.
+    # Cinnamon and GNOME bring it; a lighter X11 desktop may not.
+    - libxkbcommon-x11-0
 publish: null

@@ -15,7 +15,7 @@ const samples = {
   auditTail: { lines: 200, cursor: 'opaque' }, logsStats: {}, logsTail: { lines: 200 },
   knowledgeChunks: { source: 'note' }, knowledgeDuplicates: { threshold: 0.5 },
   knowledgeMerge: { keep_source: 'note', remove_source: 'copy' }, knowledgeVersion: { source: 'note', version: 0 },
-  knowledgeDiff: { source: 'note', v1: 0, v2: 1 }, learnedList: {}, learnedUpdate: { key: 'lesson', content: '', category: '' }, learnedDelete: { key: 'lesson' },
+  knowledgeDiff: { source: 'note', v1: 0, v2: 1 }, learnedList: {}, learnedUpdate: { key: 'lesson', user_id: 'owner', content: '', category: '' }, learnedDelete: { key: 'lesson', user_id: null },
   observabilityStats: {}, observabilityRisk: {}, observabilityFreshness: {}, observabilityBulkheads: {}, observabilityCompression: {},
   recoveryStats: {}, recoveryRecent: { limit: 20 }, capacitySnapshot: {}, poolsSsh: {}, poolsHttp: {}, poolsClose: { host: 'lab', ssh_user: 'odin' },
   openrouterCatalogue: {}, openrouterEndpoints: { model: 'author/model' }, openrouterSelect: { model: 'author/model', provider_tag: '' }, providersCompatDiagnostic: {},
@@ -60,5 +60,6 @@ describe('completion named bridge contracts', () => {
     expect(parseRequest(MANAGEMENT_SCHEMAS.trajectoriesSearch, { limit: 501 }).ok).toBe(true)
     expect(parseRequest(MANAGEMENT_SCHEMAS.recoveryRecent, { limit: 0 }).ok).toBe(true)
     expect(parseRequest(MANAGEMENT_SCHEMAS.learnedUpdate, { key: 'k', content: '' }).ok).toBe(true)
+    expect(parseRequest(MANAGEMENT_SCHEMAS.learnedDelete, { key: 'k', user_id: 7 }).ok).toBe(false)
   })
 })

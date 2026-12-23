@@ -1043,8 +1043,9 @@ export interface ManagementCalls {
   knowledgeVersion: [{ source: string; version: number }, ManagementRecord]
   knowledgeDiff: [{ source: string; v1: number; v2: number }, ManagementRecord]
   learnedList: [Empty, ManagementRecord]
-  learnedUpdate: [{ key: string; content?: string; category?: string }, ManagementRecord]
-  learnedDelete: [{ key: string }, ManagementRecord]
+  /** `user_id` says whose entry the key names, null for the shared one; one key can have both. */
+  learnedUpdate: [{ key: string; user_id?: string | null; content?: string; category?: string }, ManagementRecord]
+  learnedDelete: [{ key: string; user_id?: string | null }, ManagementRecord]
   observabilityStats: [Empty, ManagementRecord]
   observabilityRisk: [Empty, ManagementRecord]
   observabilityFreshness: [Empty, ManagementRecord]

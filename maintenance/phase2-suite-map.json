@@ -559,6 +559,43 @@
       "qualification_group": "phase2-step3-restored-corpus",
       "reason": "Attachment intent/type/filename, previews, image/PDF/text/binary, archive bounds and temp-workspace cleanup belong to attachment adoption. Explicit ingest only emits a marker, never runs knowledge ingestion. Adapt committed core inputs retaining all results/bounds; unsafe traversal/archive fixtures need reviewed safe pure/stub substitutions before execution.",
       "restoration": {
+        "case_retirements": [
+          {
+            "case": "TestArchiveExtended.test_archive_size_limit",
+            "reason": "Odin 4.41.0 (PR #918) keeps a file over its limit as a saved file instead of dropping it, and says so in other words; Odin's version runs in tests/test_desktop_odin_4410_attachments.py",
+            "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)",
+            "source_path": "tests/test_attachments.py",
+            "source_sha256": "fd45c95e1c4ea5c2d0bca39bf8809b1912194695523973ebf0d8370bc58743f6"
+          },
+          {
+            "case": "TestImageHandler.test_jpg_alias",
+            "reason": "Odin 4.41.0 (PR #918) gives the image handler the message's ids, so it can keep an image; Odin's version, the same assertions, runs in tests/test_desktop_odin_4410_attachments.py",
+            "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)",
+            "source_path": "tests/test_attachments.py",
+            "source_sha256": "fd45c95e1c4ea5c2d0bca39bf8809b1912194695523973ebf0d8370bc58743f6"
+          },
+          {
+            "case": "TestImageHandler.test_read_failure",
+            "reason": "Odin 4.41.0 (PR #918) gives the image handler the message's ids, so it can keep an image; Odin's version, the same assertions, runs in tests/test_desktop_odin_4410_attachments.py",
+            "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)",
+            "source_path": "tests/test_attachments.py",
+            "source_sha256": "fd45c95e1c4ea5c2d0bca39bf8809b1912194695523973ebf0d8370bc58743f6"
+          },
+          {
+            "case": "TestImageHandler.test_size_limit",
+            "reason": "Odin 4.41.0 (PR #918) keeps a file over its limit as a saved file instead of dropping it, and says so in other words; Odin's version runs in tests/test_desktop_odin_4410_attachments.py",
+            "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)",
+            "source_path": "tests/test_attachments.py",
+            "source_sha256": "fd45c95e1c4ea5c2d0bca39bf8809b1912194695523973ebf0d8370bc58743f6"
+          },
+          {
+            "case": "TestPdfHandler.test_size_limit",
+            "reason": "Odin 4.41.0 (PR #918) keeps a file over its limit as a saved file instead of dropping it, and says so in other words; Odin's version runs in tests/test_desktop_odin_4410_attachments.py",
+            "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)",
+            "source_path": "tests/test_attachments.py",
+            "source_sha256": "fd45c95e1c4ea5c2d0bca39bf8809b1912194695523973ebf0d8370bc58743f6"
+          }
+        ],
         "mode": "frozen-adapter",
         "reason": "Complete retained frozen corpus through exact Desktop fixture adapters; original bytes/assertions/signatures/decorators/parameters remain pinned with complete AST reverse replay. Only explicitly recorded #35 removed-surface case/branch dispositions are excluded.",
         "selectors": [
@@ -5654,8 +5691,16 @@
         "selectors": [
           "tests/test_desktop_step8_6a_tools_corpus.py"
         ],
-        "reason": "All71 inherited functions unchanged; real stdio subprocess and private fake remote HTTP endpoint transport. These are MCP client HTTP contracts, not removed Odin HTTP listeners or bearer sessions.",
-        "retired_cases": []
+        "reason": "All71 inherited functions unchanged; real stdio subprocess and private fake remote HTTP endpoint transport. These are MCP client HTTP contracts, not removed Odin HTTP listeners or bearer sessions. Odin 4.41.0 (PR #918, Desktop 1.13.0) lets a server that refuses the probe be initialized: the adapter retires that one case under its own reviewed authority, and Odin's 4.41.0 versions run in tests/test_desktop_odin_4410_mcp_client_eras.py.",
+        "retired_cases": [
+          {
+            "case": "TestHttpStrictEraEvidence.test_non_evidence_never_initializes",
+            "reason": "Odin 4.41.0 (PR #918) initializes a server that refuses the probe with an unrecognized 4xx, which this case's probe-404-empty row forbids; Odin's versions of its rows run in tests/test_desktop_odin_4410_mcp_client_eras.py",
+            "reviewer": "Claude, Odin Desktop 1.13.0 carry of Odin 4.36.1-4.41.0 (PR #918)",
+            "source_path": "tests/test_mcp_client_eras.py",
+            "source_sha256": "62c51bc82631c0554f09138ceccf7461c069e7231da58377ca55751a8cdc73a8"
+          }
+        ]
       }
     },
     {

@@ -24,9 +24,15 @@ _loaded = load(globals())
 
 
 def test_review_search_attachments_complete_frozen_corpus():
-    assert set(adapter.CORPUS_EXCLUSIONS) == {"test_session_search"}
+    assert set(adapter.CORPUS_EXCLUSIONS) == {"test_session_search", "test_attachments"}
     assert [item["case"] for item in adapter.CORPUS_EXCLUSIONS["test_session_search"]] == [
         "TestSessionSearchAPI.test_search_with_user_filter"]
+    # Odin 4.41.0 keeps an attachment over its limit; its versions of these run in
+    # tests/test_desktop_odin_4410_attachments.py.
+    assert [item["case"] for item in adapter.CORPUS_EXCLUSIONS["test_attachments"]] == [
+        "TestArchiveExtended.test_archive_size_limit", "TestImageHandler.test_jpg_alias",
+        "TestImageHandler.test_read_failure", "TestImageHandler.test_size_limit",
+        "TestPdfHandler.test_size_limit"]
     assert all(selection is None for selection in adapter.CORPUS_SELECTIONS.values())
     for path, (original, adapted) in _loaded.items():
         assert corpus(original) == corpus(adapted)

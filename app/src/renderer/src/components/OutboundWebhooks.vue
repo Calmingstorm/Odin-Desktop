@@ -87,7 +87,8 @@ async function save(): Promise<void> {
   const current = draft.value
   if (!current || locked.value) return
   const reviewed = JSON.stringify(current)
-  const body: OutboundWebhookSave = { expected_revision: current.revision, ...(current.original ? { id: current.original.id } : {}), name: current.name, events: [...current.events], enabled: current.enabled, scrub_secrets: current.scrub, verify_ssl: current.tls }
+  // A name nobody changed is not sent: an address standing in for one can be longer than a name may be.
+  const body: OutboundWebhookSave = { expected_revision: current.revision, ...(current.original ? { id: current.original.id } : {}), ...(current.original?.name === current.name ? {} : { name: current.name }), events: [...current.events], enabled: current.enabled, scrub_secrets: current.scrub, verify_ssl: current.tls }
   if (!current.original || current.urlIntent === 'replace') {
     try { const url = new URL(current.url); if (!['http:', 'https:'].includes(url.protocol) || current.url.includes('[REDACTED]')) throw new Error() } catch { error.value = 'Enter a complete HTTP or HTTPS endpoint URL. Masked URLs cannot be saved.'; return }
     body.url = current.url

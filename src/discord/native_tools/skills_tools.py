@@ -10,9 +10,11 @@ dispatch-table file. Behavior is pinned by
   and reports ``effects.rebuild_system_prompt=True``
 - ``invoke_skill`` fails loudly on missing name / unknown skill /
   non-dict input / missing required fields
-- ``export_skill`` ALWAYS stages, in both pipelines
-- file delivery: ``"send"`` posts to the conversation now (chat), ``"stage"``
-  appends to the per-conversation pending-files queue (autonomous loop)
+- ``export_skill`` ALWAYS stages: the file goes out with the final reply, or
+  when the background work ends
+- a skill's own messages and files are posted to the conversation when the skill
+  posts them (``"send"``), whatever runs it: chat, loop, schedule, agent or
+  background task. ``"stage"`` keeps a file for the final reply instead
 
 Delivery is injected by the request-owning composition. No conversation-wide
 in-memory queue is treated as an artifact publication receipt.
@@ -195,6 +197,14 @@ class SkillTools:
         raise KeyError(f"not a native tool: {tool_name}")  # callers gate on handles()
 
     # -- skill callbacks ----------------------------------------------------------
+
+    def callbacks(self, message, producer: str) -> dict:
+        """What the skill ``producer`` posts, for work that runs outside dispatch."""
+        return {
+            "message_callback": self._skill_message_cb(message),
+            "file_callback": self._skill_file_cb(message, "send", producer),
+        }
+
     # These mirror the old inline closures exactly. scrub_response_secrets is
     # imported from response_guards, whose definition is byte-identical to
     # client.py's copy (verified at extraction).

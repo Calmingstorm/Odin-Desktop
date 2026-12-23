@@ -166,7 +166,7 @@ def test_approved_audit_vocabulary_is_not_silently_shrunk():
     # Independent of the scanner: removing a code that is no longer emitted
     # must still fail. Update only after reviewing intentional vocabulary edits.
     assert hashlib.sha256("\n".join(sorted(_AUDIT_REASON_CODES)).encode()).hexdigest() == (
-        "05a251474b52e2541cd816145dd42fef5caff251d78b23f60e927259b5d3fb01"
+        "a10884ccc009a2d6bc277215624073644d8cdd60099814d8825c7307d24eb1ca"
     )
 
 

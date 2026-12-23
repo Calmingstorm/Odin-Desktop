@@ -15,12 +15,15 @@ from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
+from weakref import WeakKeyDictionary
 
 from ..odin_log import get_logger
+from .execution_outcome import ToolFailure
+from .page_links import COLLECT_LINKS_JS, link_list, links_wanted
 from .result_capture import capture_active
 
 if TYPE_CHECKING:
-    from playwright.async_api import Browser, Playwright, ViewportSize
+    from playwright.async_api import Browser, Page, Playwright, Request, ViewportSize
 
 log = get_logger("browser")
 
@@ -137,6 +140,17 @@ def _transport_abort_code(exc: BaseException) -> str:
     return "blockedbyclient"
 
 
+def _navigation_page(request: Request) -> Page | None:
+    """Return the page whose main frame initiated this navigation, if known."""
+    if not request.is_navigation_request():
+        return None
+    try:
+        frame = request.frame
+    except Exception:  # noqa: BLE001 - a new window's first request has no frame yet
+        return None
+    return frame.page if frame.parent_frame is None else None
+
+
 def _validate_url(url: str, allowed_urls: list[str] | None = None) -> None:
     """Reject dangerous URL schemes and SSRF targets."""
     from .url_safety import validate_url_safe
@@ -178,6 +192,38 @@ class BrowserManager:
         self._launch_env = launch_env
         self._startup_timeout_seconds = startup_timeout_seconds
         self.allowed_urls = allow_private_targets or []
+        # Per page, the latest reached address for each requested main document.
+        self._landed: WeakKeyDictionary[Page, dict[str, str]] = WeakKeyDictionary()
+
+    async def document_address(self, page: Page) -> str:
+        """The link base for the open document, not the most recent request.
+
+        The guard follows redirects itself, so Chromium records the requested
+        address. Navigation timing identifies the document that actually opened,
+        even after a History API change or a later request that did not commit.
+        """
+        landed = self._landed.get(page)
+        if not landed:
+            return page.url
+        try:
+            navigation = await page.evaluate(
+                '() => window.performance?.getEntriesByType?.("navigation")?.[0]?.name'
+            )
+        except Exception:  # noqa: BLE001 - page scripts can replace or break the timing API
+            navigation = None
+        visible = page.url
+        shown = visible.partition("#")[0]
+        asked = navigation.partition("#")[0] if isinstance(navigation, str) else ""
+        reached = landed.get(asked)
+        if reached is None:
+            # Without usable timing, trust only a load of this exact address.
+            return landed.get(shown, visible)
+        if shown == asked:
+            return reached
+        path, mark, query = shown.partition("?")
+        if asked.partition("?")[0] == path:
+            return reached.partition("#")[0].partition("?")[0] + mark + query
+        return visible
 
     def wait_timeout_ms(self, value: object = None) -> int:
         """Resolve a bounded selector/action wait without Playwright's zero=infinite."""
@@ -378,6 +424,7 @@ class BrowserManager:
                 async with asyncio.timeout(route_timeout):
                     request = route.request
                     url = str(request.url)
+                    navigation_page = _navigation_page(request)
                     request_headers = {
                         key: value
                         for key, value in (await request.all_headers()).items()
@@ -412,6 +459,10 @@ class BrowserManager:
                         for key, value in response.headers.items()
                         if key.lower() not in _RESPONSE_HEADERS_TO_DROP
                     }
+                    if navigation_page is not None:
+                        asked = url.partition("#")[0]
+                        # Publish before fulfill lets the document run its scripts.
+                        self._landed.setdefault(navigation_page, {})[asked] = response.url
                     await _await_bounded(
                         route.fulfill(
                             status=response.status,
@@ -578,6 +629,8 @@ async def handle_browser_read_page(
     wait_timeout_ms = (
         manager.wait_timeout_ms(inp.get("wait_timeout_seconds")) if selector else None
     )
+    with_links = links_wanted(inp.get("links"))
+    links: list[list[str]] = []
 
     _validate_url(url, allowed_urls=manager.allowed_urls)
 
@@ -586,6 +639,7 @@ async def handle_browser_read_page(
         if wait_seconds:
             await page.wait_for_timeout(wait_seconds * 1000)
 
+        element = None
         if selector:
             element = await page.wait_for_selector(selector, timeout=wait_timeout_ms)
             if not element:
@@ -593,14 +647,29 @@ async def handle_browser_read_page(
             text = await element.inner_text()
         else:
             text = await page.inner_text("body")
+        if with_links:
+            root = element or page.locator("body").first
+            links = await root.evaluate(COLLECT_LINKS_JS, await manager.document_address(page))
         title = await page.title()
         final_url = page.url
 
     text = text.strip()
     if not capture_active() and len(text) > max_chars:
         text = text[:max_chars] + "\n\n... (content truncated)"
+    if with_links:
+        text += "\n\n" + link_list((label, address) for label, address in links)
 
     return f"**{title}** ({final_url})\n\n{text}"
+
+
+def _markdown_table_cell(cell: str) -> str:
+    """One markdown table cell: line breaks become spaces and pipes are escaped.
+
+    A backslash run right before a pipe is doubled so it stays literal; other
+    backslashes are left as written (escaping them would change code spans).
+    """
+    text = re.sub(r"[\r\n]+", " ", cell)
+    return re.sub(r"(\\*)\|", lambda m: m.group(1) * 2 + "\\|", text)
 
 
 async def handle_browser_read_table(
@@ -649,7 +718,7 @@ async def handle_browser_read_table(
     # Format as markdown table
     lines = []
     for i, row in enumerate(table_data):
-        line = "| " + " | ".join(str(cell) for cell in row) + " |"
+        line = "| " + " | ".join(_markdown_table_cell(str(cell)) for cell in row) + " |"
         lines.append(line)
         if i == 0:
             # Add header separator
@@ -682,12 +751,19 @@ async def handle_browser_click(
         try:
             await page.click(selector, timeout=wait_timeout_ms)
         except Exception as e:
-            return f"Failed to click `{selector}`: {e}"
+            return ToolFailure(f"Failed to click `{selector}`: {e}")
 
-        # Wait for any navigation or rendering after click
-        await page.wait_for_timeout(1000)
-        new_url = page.url
-        title = await page.title()
+        try:
+            # Wait for any navigation or rendering after click
+            await page.wait_for_timeout(1000)
+            new_url = page.url
+            title = await page.title()
+        except Exception as e:
+            # The click was made: what it did is unknown, so it is never replayed.
+            return ToolFailure(
+                f"Clicked `{selector}`, but the page could not be read afterwards: {e}",
+                uncertain_outcome=True,
+            )
 
     return f"Clicked `{selector}`. Page is now: **{title}** ({new_url})"
 
@@ -711,17 +787,31 @@ async def handle_browser_fill(
         try:
             await page.fill(selector, value, timeout=wait_timeout_ms)
         except Exception as e:
-            return f"Failed to fill `{selector}`: {e}"
+            return ToolFailure(f"Failed to fill `{selector}`: {e}")
 
         if submit:
             try:
                 await page.press(selector, "Enter", timeout=wait_timeout_ms)
-                await page.wait_for_timeout(2000)
             except Exception as e:
-                return f"Filled `{selector}` but submit failed: {e}"
-
-        title = await page.title()
-        new_url = page.url
+                # Enter may have reached the page before the error.
+                return ToolFailure(
+                    f"Filled `{selector}`, but submitting it may have failed: {e}",
+                    uncertain_outcome=True,
+                )
+            try:
+                await page.wait_for_timeout(2000)
+                title = await page.title()
+                new_url = page.url
+            except Exception as e:
+                # The form was submitted: what it did is unknown, so it is never replayed.
+                return ToolFailure(
+                    f"Filled `{selector}` and submitted it, but the page could not be read "
+                    f"afterwards: {e}",
+                    uncertain_outcome=True,
+                )
+        else:
+            title = await page.title()
+            new_url = page.url
 
     result = f"Filled `{selector}` with value. Page: **{title}** ({new_url})"
     if submit:
@@ -748,7 +838,7 @@ async def handle_browser_evaluate(
         try:
             result = await page.evaluate(expression)
         except Exception as e:
-            return f"JavaScript evaluation failed: {e}"
+            return ToolFailure(f"JavaScript evaluation failed: {e}")
 
     # Convert result to string
     if isinstance(result, (dict, list)):

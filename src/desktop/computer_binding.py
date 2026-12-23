@@ -527,8 +527,14 @@ class ComputerBindingService:
             self._bindings.reset(token)
 
     def prepare_settings(self, desired, changes):
-        """Only the opt-in flag is editable; native settings come from the session."""
+        """Only the opt-in flag changes a running core; native settings come from the session.
+
+        The list of apps Odin may open is read at the next start, as in Odin."""
         paths = {".".join(path) if not isinstance(path, str) else path for path, _ in changes}
+        paths = {path for path in paths
+                 if path.split(".", 2)[:2] != ["computer", "open_app_allowlist"]}
+        if not paths:
+            return None
         if paths != {"computer.enabled"}:
             raise MethodError("capability_unavailable",
                               "Native runtime configuration requires qualification")

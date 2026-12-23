@@ -151,7 +151,12 @@ CORPUS_SELECTIONS = {
     "test_apply_patch": None,
     "test_apply_patch_payload": None,
     "test_email_tools": None,
-    "test_email_campaign": None,
+    # Odin 4.39.0 reads SELECT's own reply before it searches, and gave the other two cases a
+    # stand-in with one; both run in tests/test_desktop_odin_4410_email_campaign.py.
+    "test_email_campaign": {
+        "test_smtp_context_and_real_stdlib_quit_failure_preserve_acceptance",
+        "test_config_tls_secure_default_and_explicit_opt_out",
+    },
     "test_affordances": None,
     # Odin 4.26.0 (#748) rewrote this module's one case for wait_for_agents' 8,000-byte previews
     # and return_when='any'; its 4.26.0 form runs in tests/test_desktop_odin_4260_cases.py.

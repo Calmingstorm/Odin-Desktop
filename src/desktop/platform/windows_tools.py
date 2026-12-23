@@ -29,7 +29,7 @@ from .windows_patch import apply_on_host
 from .windows_read import is_absolute, read_on_host
 from .windows_remote import run_ssh_command as remote_ssh
 from .windows_ssh import known_hosts_option
-from .windows_validate import VALIDATION_HOSTS, local_alias
+from .windows_validate import POWERSHELL_START, VALIDATION_HOSTS, local_alias
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -274,10 +274,13 @@ for (i = 1; i <= returned; i++) {
         text = _drop_known_awk_warnings(text)
 
     if raw_mode and (code == 0 or code is None):
-        raw_transport = text.strip("\n")
-        if raw_transport.startswith("ERROR\t"):
+        # The envelope is the end of the output. Without connection reuse
+        # every command logs in by itself, and what ssh prints then (a
+        # login banner, a warning) comes before it.
+        before, _, last_line = text.rstrip("\n").rpartition("\n")
+        if last_line.startswith("ERROR\t"):
             try:
-                oversize_line = int(raw_transport.split("\t", 1)[1])
+                oversize_line = int(last_line.split("\t", 1)[1])
             except ValueError:
                 return "Error: read_file raw transport returned an invalid envelope.", 1
             return (
@@ -286,15 +289,8 @@ for (i = 1; i <= returned; i++) {
                 1,
             )
         try:
-            metadata_prefix = "ODIN_READ_FILE_RAW_META_V1\t"
-            marker = "\n" + metadata_prefix
-            if marker in text:
-                encoded, metadata_line = text.rstrip("\n").rsplit("\n", 1)
-            elif text.startswith(metadata_prefix):
-                encoded, metadata_line = "", text.rstrip("\n")
-            else:
-                raise ValueError("missing raw metadata")
-            fields = metadata_line.split("\t")
+            encoded = before.rpartition("\n")[2]
+            fields = last_line.split("\t")
             if len(fields) != 7 or fields[0] != "ODIN_READ_FILE_RAW_META_V1":
                 raise ValueError("missing raw metadata")
             requested_start = int(fields[1])
@@ -454,7 +450,7 @@ def validate_host_details(alias: Any, body: Mapping[str, Any]) -> dict[str, Any]
 
 # Lifted from the Linux original (HostEnrollmentManager._test).
 async def host_test(self, candidate: HostCandidate) -> HostCandidate:
-    from src.tools.hosts.control import _TEST_TIMEOUT, _is_host_key_mismatch, _run_argv, is_local_address, replace, sanitized_diagnostic, time  # noqa: E501, I001
+    from src.tools.hosts.control import _PROBE_LINE, _TEST_TIMEOUT, _is_host_key_mismatch, _run_argv, _ssh_reason, is_local_address, replace, sanitized_diagnostic, time  # noqa: E501, I001
     token = candidate.token
     if is_local_address(candidate.address):
         argv = None  # Windows: this computer is checked through its command runner
@@ -481,10 +477,12 @@ async def host_test(self, candidate: HostCandidate) -> HostCandidate:
                 self._candidate_trust.pop(known_hosts, None)
             else:
                 self._candidate_trust[known_hosts] = self._trust_identity(candidate)
+        # One write on a line of its own: the output also carries what ssh
+        # itself prints, a login banner or a warning about the connection.
         remote = (
-            "printf 'odin-host-test '; "
-            "case \"$(uname -s)\" in Linux) echo linux;; "
-            "Darwin) echo macos;; *) echo unknown;; esac"
+            "case \"$(uname -s)\" in Linux) platform=linux;; "
+            "Darwin) platform=macos;; *) platform=unknown;; esac; "
+            "printf '\\nodin-host-test %s\\n' \"$platform\""
         )
         argv = [
             "ssh",
@@ -519,6 +517,7 @@ async def host_test(self, candidate: HostCandidate) -> HostCandidate:
             f"{candidate.ssh_user}@{candidate.address}",
             remote,
         ]
+    output = b""
     try:
         code, output = await (local_host_test(_TEST_TIMEOUT) if argv is None
                               else _run_argv(argv, _TEST_TIMEOUT))
@@ -528,20 +527,19 @@ async def host_test(self, candidate: HostCandidate) -> HostCandidate:
             "detail": "connection test timed out",
         }
     else:
-        text = sanitized_diagnostic(output)
-        # Windows: this computer's check returns text, a remote one bytes.
-        probe_ran = output.startswith(
-            b"odin-host-test " if isinstance(output, bytes) else "odin-host-test ")
-        observed = text.rsplit(" ", 1)[-1].strip() if probe_ran else ""
-        ok = code == 0 and probe_ran and observed == candidate.os
+        if isinstance(output, str):  # Windows: this computer's check returns text
+            output = output.encode("utf-8", "replace")
+        probe = _PROBE_LINE.search(output)
+        observed = probe[1].decode() if probe else ""
+        ok = code == 0 and observed == candidate.os
         if ok:
             detail = "authentication and platform verified"
-        elif code == 0 and probe_ran:
+        elif code == 0 and probe:
             detail = sanitized_diagnostic(
                 f"platform mismatch: observed {observed}; selected {candidate.os}"
             )
         else:
-            detail = text or f"ssh exit {code}"
+            detail = _ssh_reason(output) or f"ssh exit {code}"
         result = {
             "ok": ok,
             "checked_at": time.time(),
@@ -552,9 +550,7 @@ async def host_test(self, candidate: HostCandidate) -> HostCandidate:
     # state is being persisted. Recheck identity inside the publication lock.
     async with self._publication_lock:
         active = self.registry.get(candidate.alias)
-        mismatch = not result["ok"] and _is_host_key_mismatch(
-            str(result.get("detail", ""))
-        )
+        mismatch = not result["ok"] and _is_host_key_mismatch(output)
         testing_active_identity = bool(
             active is not None
             and candidate.address == active.address
@@ -578,7 +574,7 @@ async def host_test(self, candidate: HostCandidate) -> HostCandidate:
 # Lifted from the Linux original.
 async def handle_run_script(self, inp: dict) -> str | tuple[str, int]:
     """Write a script to a temp file, execute it, and clean up."""
-    from src.tools.handlers.system import ToolFailure, _truncate_lines, base64, is_test_command, is_test_failure, os, shlex  # noqa: E501, I001
+    from src.tools.handlers.system import _NODE_SCRIPTS, ToolFailure, _truncate_lines, base64, is_test_command, is_test_failure, os, shlex  # noqa: E501, I001
     host = inp.get("host")
     script = inp.get("script")
     if not host:
@@ -623,14 +619,21 @@ async def handle_run_script(self, inp: dict) -> str | tuple[str, int]:
     # Base64-encode script to avoid all quoting/heredoc issues
     encoded = base64.b64encode(script.encode()).decode()
 
-    safe_filename = shlex.quote(os.path.basename(filename))
+    # The file keeps a real extension: Node runs `import` and top-level
+    # await only by it. mktemp on macOS fills in the random part only at
+    # the end of a name, so the extension is added once the file is ours.
+    stem, extension = os.path.splitext(os.path.basename(filename))
+    if interpreter == "node" and extension not in _NODE_SCRIPTS:
+        extension += ext
+    named = f'"$TMPF"{shlex.quote(extension or ext)}'
     # Write to temp file, execute, capture output, clean up. The traps go
     # in right after the file exists, so a stopped script (TERM, HUP or
     # INT to its group) still removes it; only a KILL can leave it.
     cmd = (
-        f"TMPF=$(mktemp /tmp/{safe_filename}.XXXXXXXX) && "
+        f"TMPF=$(mktemp /tmp/{shlex.quote(stem)}.XXXXXXXX) && "
         """trap 'rm -f "$TMPF"' EXIT && """
         "trap 'exit 129' HUP && trap 'exit 130' INT && trap 'exit 143' TERM && "
+        f'mv -f "$TMPF" {named} && TMPF={named} && '
         f"echo '{encoded}' | base64 -d > \"$TMPF\" && "
         f'chmod +x "$TMPF" && '
         f'{interpreter} "$TMPF" 2>&1; EXIT=$?; '
@@ -950,7 +953,9 @@ async def handle_apply_patch(self, inp: dict) -> str | tuple[str, int]:
     if code != 0:
         return text, code
     try:
-        result = json.loads(text)
+        # The runner's JSON is the end of the output, after what ssh
+        # printed when it had to log in for this command (see read_file).
+        result = json.loads(text[max(text.rfind('{"ok":'), 0) :])
     except (json.JSONDecodeError, TypeError):
         return "Error: apply_patch host returned an invalid result envelope.", 1
     if not isinstance(result, dict) or result.get("ok") is not True:
@@ -1017,7 +1022,7 @@ async def exec_command(
     when its SSH channel closes (see run_ssh_command). Local commands
     already end with their supervisor.
     """
-    from src.tools.executor import BulkheadFullError, _current_tool_timeout_ctx, _host_lease_ctx, is_local_address  # noqa: E501, I001
+    from src.tools.executor import BulkheadFullError, CommandUnavailable, _current_tool_timeout_ctx, _host_lease_ctx, is_local_address  # noqa: E501, I001
     if timeout is None:
         timeout = _current_tool_timeout_ctx.get() or self.config.command_timeout_seconds
     active_lease = _host_lease_ctx.get()
@@ -1044,7 +1049,9 @@ async def exec_command(
                         command_shell=self._command_shell_mode() if use_command_shell else "sh",
                     )
             except BulkheadFullError:
-                return 1, "Error: subprocess bulkhead full — too many concurrent local commands"
+                return 1, CommandUnavailable(
+                    "Error: subprocess bulkhead full — too many concurrent local commands"
+                )
         return await run_local_command(
             command, timeout=timeout, on_output=on_output, cwd=cwd,
             command_shell=self._command_shell_mode() if use_command_shell else "sh",
@@ -1082,7 +1089,9 @@ async def exec_command(
             async with bh.acquire():
                 return await remote_ssh(**ssh_kwargs)
         except BulkheadFullError:
-            return 1, "Error: SSH bulkhead full — too many concurrent SSH commands"
+            return 1, CommandUnavailable(
+                "Error: SSH bulkhead full — too many concurrent SSH commands"
+            )
     return await remote_ssh(**ssh_kwargs)
 
 
@@ -1265,16 +1274,20 @@ async def handle_validate_action(self, inp: dict) -> str:
         # ends when its channel closes (a timeout, a cancelled check),
         # whatever its workspace and shell choices.
         target = lease.target
+        local = is_local_address(target.address)
+        # Windows: PowerShell's own start is not part of the check's limit. The address and port
+        # probes end by themselves at that limit, with their answer (a closed port takes 2 s to
+        # refuse); the service, process and log ones have no limit but this.
+        limit = timeout + POWERSHELL_START if local and not use_command_shell else timeout
         return await lease.run(
             lambda: self._exec_command(
                 target.address,
                 command,
                 target.ssh_user,
-                timeout=timeout,
+                timeout=limit,
                 use_workspace=use_workspace,
                 target=target,
-                use_command_shell=(use_command_shell
-                                   or is_local_address(target.address)),
+                use_command_shell=use_command_shell or local,
                 end_with_channel=True,
             )
         )

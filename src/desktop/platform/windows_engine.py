@@ -231,10 +231,10 @@ def config_file_lock(target):
 
 
 def dump_atomic(document, config_path, orig_mode, *, raw_text=None, sequence_indent=None,
-                guard=None):
+                guard=None, staged_env=None, offline=False):
     """Serialize *document* over *config_path*; the directory barrier stays best effort.
 
-    As Odin 4.32.0's original: *guard* is ``(old_text, edited_paths, expected)``, and the write is
+    As Odin 4.37.0's original: *guard* is ``(old_text, edited_paths, expected)``, and the write is
     refused unless the file loads at startup as the save intends."""
     import io
 
@@ -256,9 +256,11 @@ def dump_atomic(document, config_path, orig_mode, *, raw_text=None, sequence_ind
         ry.dump(document, buf)
     else:
         buf.write(raw_text)
-    _assert_startup_reader_loads(buf.getvalue())
     if guard is not None:
-        _assert_lossless(guard[0], buf.getvalue(), guard[1], guard[2])
+        _assert_lossless(guard[0], buf.getvalue(), guard[1], guard[2],
+                         staged_env=staged_env, offline=offline)
+    else:
+        _assert_startup_reader_loads(buf.getvalue())
     config_path = Path(config_path)
     try:
         # The commit point is the rename; its final flush is a durability nicety only,

@@ -150,16 +150,19 @@ const record = (value: unknown): Row => (value && typeof value === 'object' && !
 const text = (value: unknown): string => (typeof value === 'string' ? value : value == null ? '' : String(value))
 const when = (value: unknown): string => (typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? new Date(value).toLocaleString() : '')
 
+/** A shared lesson and a personal one can have the same key, so an entry is its key and whose it is. */
+const ownerOf = (entry: Row): string | null => (typeof entry.user_id === 'string' ? entry.user_id : null)
+const learnedId = (entry: Row): string => `learned:${text(entry.key)}${ownerOf(entry) === null ? '' : `\u0000${ownerOf(entry)}`}`
+const learnedName = (entry: Row): string => `${text(entry.key)}${ownerOf(entry) === null ? '' : ' (personal)'}`
 /** The learned entry being edited in place, if any. */
-const editing = ref<{ key: string; content: string; category: string; original: { content: string; category: string } } | null>(null)
+const editing = ref<{ key: string; user_id: string | null; content: string; category: string; original: { content: string; category: string } } | null>(null)
 const learnedEntries = computed(() => rows(record(reads.learned.value).entries))
-const learnedKey = computed(() => editing.value?.key ?? '')
 const learnedUnavailable = ref(false)
 const learnedConfirming = ref(false)
 const learnedNoteKey = ref('')
-const learnedLock = (): boolean => Boolean(management.busy[`learned:${learnedKey.value.trim()}`])
+const learnedLock = (): boolean => Boolean(editing.value && management.busy[learnedId(editing.value)])
 /** A receipt for an entry no longer listed, such as one just deleted, shows under the list. */
-const listNote = computed(() => learnedNoteKey.value && !learnedEntries.value.some((entry) => `learned:${text(entry.key)}` === learnedNoteKey.value)
+const listNote = computed(() => learnedNoteKey.value && !learnedEntries.value.some((entry) => learnedId(entry) === learnedNoteKey.value)
   ? management.notes[learnedNoteKey.value] ?? '' : '')
 
 async function learned(): Promise<void> {
@@ -168,19 +171,18 @@ async function learned(): Promise<void> {
 
 function startEdit(entry: Row): void {
   const content = text(entry.content), category = text(entry.category)
-  editing.value = { key: text(entry.key), content, category, original: { content, category } }
+  editing.value = { key: text(entry.key), user_id: ownerOf(entry), content, category, original: { content, category } }
 }
 
 async function updateLearned(): Promise<void> {
   const draft = editing.value
-  const key = draft?.key.trim() ?? ''
-  if (!draft || !key || learnedUnavailable.value || reads.learned.unavailable || learnedLock()) return
+  if (!draft?.key || learnedUnavailable.value || reads.learned.unavailable || learnedLock()) return
   const changes = { ...(draft.content !== draft.original.content ? { content: draft.content } : {}),
     ...(draft.category !== draft.original.category ? { category: draft.category } : {}) }
   if (!Object.keys(changes).length) return
-  const args = { key, ...changes }
+  const args = { key: draft.key, user_id: draft.user_id, ...changes }
   const sent = { content: draft.content, category: draft.category }
-  learnedNoteKey.value = `learned:${key}`
+  learnedNoteKey.value = learnedId(draft)
   await act(learnedNoteKey.value, async () => {
     const result = await call(odin.learnedUpdate && (() => odin.learnedUpdate(args)))
     learnedUnavailable.value = !result.ok && isUnavailable(result.error)
@@ -196,20 +198,21 @@ async function updateLearned(): Promise<void> {
   }, learned)
 }
 
-async function deleteLearned(key: string): Promise<void> {
-  if (!key || learnedUnavailable.value || reads.learned.unavailable || management.busy[`learned:${key}`] || learnedConfirming.value) return
+async function deleteLearned(entry: Row): Promise<void> {
+  const key = text(entry.key), id = learnedId(entry)
+  if (!key || learnedUnavailable.value || reads.learned.unavailable || management.busy[id] || learnedConfirming.value) return
   learnedConfirming.value = true
   try {
-    const confirmed = await ask({ title: 'Delete this learned entry?', message: `Remove ${key} from learned context.`, confirmLabel: 'Delete', danger: true })
-    if (!confirmed || management.busy[`learned:${key}`]) return
-    learnedNoteKey.value = `learned:${key}`
+    const confirmed = await ask({ title: 'Delete this learned entry?', message: `Remove ${learnedName(entry)} from learned context.`, confirmLabel: 'Delete', danger: true })
+    if (!confirmed || management.busy[id]) return
+    learnedNoteKey.value = id
     await act(learnedNoteKey.value, async () => {
-      const result = await call(odin.learnedDelete && (() => odin.learnedDelete({ key })))
+      const result = await call(odin.learnedDelete && (() => odin.learnedDelete({ key, user_id: ownerOf(entry) })))
       learnedUnavailable.value = !result.ok && isUnavailable(result.error)
       return result
     }, () => {
       // Only a confirmed deletion, now or by a late receipt, closes the entry's editor.
-      if (editing.value?.key === key) editing.value = null
+      if (editing.value && learnedId(editing.value) === id) editing.value = null
       return 'Deleted.'
     }, learned)
   } finally {
@@ -363,17 +366,18 @@ onMounted(() => void learned())
     <p v-else-if="reads.learned.unavailable" class="manage-desc" role="status">{{ unavailableText('Learned context') }}</p>
     <p v-else-if="reads.learned.error" class="warn" role="alert">{{ reads.learned.error }}</p>
     <ul v-else-if="reads.learned.loaded" class="manage-list" aria-label="Learned entries">
-      <li v-for="entry in learnedEntries" :key="text(entry.key)" class="manage-row">
+      <li v-for="entry in learnedEntries" :key="learnedId(entry)" class="manage-row">
         <div class="manage-line">
           <code class="manage-name">{{ text(entry.key) }}</code>
           <span v-if="text(entry.category)" class="state-chip">{{ text(entry.category) }}</span>
+          <span v-if="ownerOf(entry) !== null" class="state-chip">personal</span>
           <span class="manage-actions">
-            <button class="ghost" :aria-label="`Edit learned entry ${text(entry.key)}`" :disabled="learnedUnavailable || Boolean(management.busy[`learned:${text(entry.key)}`])" @click="startEdit(entry)">Edit</button>
-            <button class="ghost danger-item" :aria-label="`Delete learned entry ${text(entry.key)}…`" :disabled="learnedUnavailable || learnedConfirming || Boolean(management.busy[`learned:${text(entry.key)}`])" @click="deleteLearned(text(entry.key))">Delete…</button>
+            <button class="ghost" :aria-label="`Edit learned entry ${learnedName(entry)}`" :disabled="learnedUnavailable || Boolean(management.busy[learnedId(entry)])" @click="startEdit(entry)">Edit</button>
+            <button class="ghost danger-item" :aria-label="`Delete learned entry ${learnedName(entry)}…`" :disabled="learnedUnavailable || learnedConfirming || Boolean(management.busy[learnedId(entry)])" @click="deleteLearned(entry)">Delete…</button>
           </span>
         </div>
         <p class="manage-desc">{{ text(entry.content) }}</p>
-        <form v-if="editing && editing.key === text(entry.key)" class="inline-editor" :aria-label="`Edit learned entry ${editing.key}`" @submit.prevent="updateLearned">
+        <form v-if="editing && learnedId(editing) === learnedId(entry)" class="inline-editor" :aria-label="`Edit learned entry ${learnedName(editing)}`" @submit.prevent="updateLearned">
           <SettingsRow label="Content" :control-id="`learned-content-${editing.key}`" full-width><textarea :id="`learned-content-${editing.key}`" v-model="editing.content" rows="4" /></SettingsRow>
           <SettingsRow label="Category" :control-id="`learned-category-${editing.key}`"><input :id="`learned-category-${editing.key}`" v-model="editing.category" /></SettingsRow>
           <div class="settings-editor-actions">
@@ -381,7 +385,7 @@ onMounted(() => void learned())
             <button class="ghost" type="button" @click="editing = null">Cancel</button>
           </div>
         </form>
-        <p v-if="management.notes[`learned:${text(entry.key)}`]" class="manage-note" role="status">{{ management.notes[`learned:${text(entry.key)}`] }}</p>
+        <p v-if="management.notes[learnedId(entry)]" class="manage-note" role="status">{{ management.notes[learnedId(entry)] }}</p>
       </li>
       <li v-if="!learnedEntries.length" class="manage-row manage-desc">Nothing learned yet.</li>
     </ul>

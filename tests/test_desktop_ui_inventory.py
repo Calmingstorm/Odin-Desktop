@@ -139,11 +139,16 @@ def test_every_recursive_registry_field_has_one_explicit_disposition():
     validate_core(core_rows())
 
 
+# The computer settings the owner may change (1.13.0 added the apps Odin may open); the rest of the
+# native computer configuration is derived from the session.
+OWNER_COMPUTER_SETTINGS = {"computer.enabled", "computer.open_app_allowlist"}
+
+
 def test_review_a_disposition_counts_and_advanced_groups():
     rows = core_rows()
-    assert len(rows) == 291
+    assert len(rows) == 292
     assert Counter(row["disposition"] for row in rows) == {
-        "primary": 77, "more-options": 42, "advanced": 61,
+        "primary": 77, "more-options": 43, "advanced": 61,
         "internal-or-legacy": 81, "unsupported-on-desktop": 30,
     }
     assert len({r["editor"] for r in rows if r["disposition"] == "advanced"}) == 29
@@ -171,18 +176,18 @@ def test_more_options_is_the_explicit_user_policy_selection_not_numeric_leftover
         "mcp.servers.cwd", "mcp.servers.tool_allowlist", "mcp.servers.timeout_seconds",
         "agents.thinking_mode", "agents.model_selection_hints",
         "outbound_webhooks.targets.scrub_secrets", "outbound_webhooks.targets.verify_ssl",
-        "turn_state.auto_resume",
+        "turn_state.auto_resume", "computer.open_app_allowlist",
     }
     rows = [r for r in core_rows() if r["disposition"] == "more-options"]
     assert {r["path"] for r in rows} == expected
     # Page ownership follows the explicit editor IDs, not the core schema groups.
     assert Counter(r["editor"].split(".")[0] for r in rows) == {
-        "models": 17, "tools": 8, "skills": 1, "mcp": 5, "hosts": 4, "work": 4, "data": 3,
+        "models": 17, "tools": 9, "skills": 1, "mcp": 5, "hosts": 4, "work": 4, "data": 3,
     }
     groups = {page: {r["editor"] for r in rows if r["editor"].startswith(page + ".")}
               for page in ("models", "tools", "skills", "mcp", "hosts", "work", "data")}
     assert {page: len(editors) for page, editors in groups.items()} == {
-        "models": 8, "tools": 6, "skills": 1, "mcp": 2, "hosts": 2, "work": 3, "data": 2,
+        "models": 8, "tools": 7, "skills": 1, "mcp": 2, "hosts": 2, "work": 3, "data": 2,
     }
     # The documented models exception is seven OpenRouter choices plus ten
     # other explicit policy/model choices, not a claim of eight scalar fields.
@@ -262,7 +267,7 @@ def test_unsupported_native_fields_match_actual_desktop_write_boundary():
     rows = core_rows()
     unsupported = {r["path"] for r in rows if r["disposition"] == "unsupported-on-desktop"}
     assert unsupported == {p for p in schema_facts()
-                           if p.startswith("computer.") and p != "computer.enabled"} | {
+                           if p.startswith("computer.") and p not in OWNER_COMPUTER_SETTINGS} | {
                                "outbound_webhooks.enabled", "outbound_webhooks.scrub_secrets",
                                "outbound_webhooks.rate_limit_seconds"}
 
@@ -307,7 +312,8 @@ async def test_outbound_global_fields_have_no_actual_desktop_write_contract(tmp_
 
 
 @pytest.mark.parametrize("path", [p for p in schema_facts()
-                                  if p.startswith("computer.") and p != "computer.enabled"])
+                                  if p.startswith("computer.")
+                                  and p not in OWNER_COMPUTER_SETTINGS])
 async def test_every_native_unsupported_field_is_rejected_by_real_desktop_owner(tmp_path, path):
     from src.desktop.management import MethodError
     from src.desktop.paths import ProfilePaths

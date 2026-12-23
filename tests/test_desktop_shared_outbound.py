@@ -5,13 +5,18 @@ import asyncio
 import json
 import os
 import threading
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
 
 from src.config.schema import Config, OutboundWebhookTarget
 from src.desktop.core import CoreService, profile_config
-from src.desktop.integrations import IntegrationsService, ProfileOutboundWebhookDispatcher
+from src.desktop.integrations import (
+    IntegrationsService,
+    ProfileOutboundWebhookDispatcher,
+    write_rows,
+)
 from src.desktop.management import ManagementService, MethodError
 from src.notifications.outbound_webhooks import OutboundWebhookDispatcher, sign_payload
 from tests.test_desktop_core_lifecycle import profile
@@ -305,9 +310,10 @@ async def test_live_config_replacement_adopts_targets_without_replacing_owner(gr
     rows = [OutboundWebhookTarget(
         id="live", name="live", url="https://example.invalid/live", events=["health"])]
     previous_config = graph.settings.config
+    write = partial(write_rows, graph.settings.paths.config_file, {}, rows[0].model_dump())
     graph.settings.save_changes([(("outbound_webhooks", "targets"),
                                   [row.model_dump() for row in rows])],
-                                method="webhooks.outbound.save")
+                                method="webhooks.outbound.save", write=write)
     desired = graph.settings.config
     assert desired is not previous_config
     assert (await owner.dispatch("health", {}))[0].success

@@ -1319,12 +1319,12 @@
       "source_sha256": "ff03e85bdbbb4168c14ce9a41ec407d175914d6763b215c8f35e789d0874d15c",
       "disposition": "executable",
       "executable": [
-        "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[OK-_handle_email_search-query0]"
+        "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[OK-_handle_email_search-query0]"
       ],
       "replacement_cases": [],
-      "collection_evidence": ".test-state/qualification-collected.json",
+      "collection_evidence": ".test-state/additional-desktop-boundaries.xml",
       "triage_source": null,
-      "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+      "reason": "Odin 4.39.0 (PR #883) reads SELECT's own reply before it searches and gave this case's stand-in one, so the frozen case is superseded; Odin's 4.41.0 version runs under the same name in tests/test_desktop_odin_4410_email_campaign.py. Execution and independent review remain separate acceptance gates.",
       "blocks_phase1": false
     },
     {
@@ -1332,12 +1332,12 @@
       "source_sha256": "ff03e85bdbbb4168c14ce9a41ec407d175914d6763b215c8f35e789d0874d15c",
       "disposition": "executable",
       "executable": [
-        "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[OK-_handle_email_list_recent-query1]"
+        "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[OK-_handle_email_list_recent-query1]"
       ],
       "replacement_cases": [],
-      "collection_evidence": ".test-state/qualification-collected.json",
+      "collection_evidence": ".test-state/additional-desktop-boundaries.xml",
       "triage_source": null,
-      "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+      "reason": "Odin 4.39.0 (PR #883) reads SELECT's own reply before it searches and gave this case's stand-in one, so the frozen case is superseded; Odin's 4.41.0 version runs under the same name in tests/test_desktop_odin_4410_email_campaign.py. Execution and independent review remain separate acceptance gates.",
       "blocks_phase1": false
     },
     {
@@ -1345,12 +1345,12 @@
       "source_sha256": "ff03e85bdbbb4168c14ce9a41ec407d175914d6763b215c8f35e789d0874d15c",
       "disposition": "executable",
       "executable": [
-        "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[NO-_handle_email_search-query0]"
+        "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[NO-_handle_email_search-query0]"
       ],
       "replacement_cases": [],
-      "collection_evidence": ".test-state/qualification-collected.json",
+      "collection_evidence": ".test-state/additional-desktop-boundaries.xml",
       "triage_source": null,
-      "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+      "reason": "Odin 4.39.0 (PR #883) reads SELECT's own reply before it searches and gave this case's stand-in one, so the frozen case is superseded; Odin's 4.41.0 version runs under the same name in tests/test_desktop_odin_4410_email_campaign.py. Execution and independent review remain separate acceptance gates.",
       "blocks_phase1": false
     },
     {
@@ -1358,12 +1358,12 @@
       "source_sha256": "ff03e85bdbbb4168c14ce9a41ec407d175914d6763b215c8f35e789d0874d15c",
       "disposition": "executable",
       "executable": [
-        "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[NO-_handle_email_list_recent-query1]"
+        "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[NO-_handle_email_list_recent-query1]"
       ],
       "replacement_cases": [],
-      "collection_evidence": ".test-state/qualification-collected.json",
+      "collection_evidence": ".test-state/additional-desktop-boundaries.xml",
       "triage_source": null,
-      "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+      "reason": "Odin 4.39.0 (PR #883) reads SELECT's own reply before it searches and gave this case's stand-in one, so the frozen case is superseded; Odin's 4.41.0 version runs under the same name in tests/test_desktop_odin_4410_email_campaign.py. Execution and independent review remain separate acceptance gates.",
       "blocks_phase1": false
     },
     {
@@ -1371,12 +1371,12 @@
       "source_sha256": "ff03e85bdbbb4168c14ce9a41ec407d175914d6763b215c8f35e789d0874d15c",
       "disposition": "executable",
       "executable": [
-        "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[BAD-_handle_email_search-query0]"
+        "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[BAD-_handle_email_search-query0]"
       ],
       "replacement_cases": [],
-      "collection_evidence": ".test-state/qualification-collected.json",
+      "collection_evidence": ".test-state/additional-desktop-boundaries.xml",
       "triage_source": null,
-      "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+      "reason": "Odin 4.39.0 (PR #883) reads SELECT's own reply before it searches and gave this case's stand-in one, so the frozen case is superseded; Odin's 4.41.0 version runs under the same name in tests/test_desktop_odin_4410_email_campaign.py. Execution and independent review remain separate acceptance gates.",
       "blocks_phase1": false
     },
     {
@@ -1384,12 +1384,12 @@
       "source_sha256": "ff03e85bdbbb4168c14ce9a41ec407d175914d6763b215c8f35e789d0874d15c",
       "disposition": "executable",
       "executable": [
-        "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[BAD-_handle_email_list_recent-query1]"
+        "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[BAD-_handle_email_list_recent-query1]"
       ],
       "replacement_cases": [],
-      "collection_evidence": ".test-state/qualification-collected.json",
+      "collection_evidence": ".test-state/additional-desktop-boundaries.xml",
       "triage_source": null,
-      "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+      "reason": "Odin 4.39.0 (PR #883) reads SELECT's own reply before it searches and gave this case's stand-in one, so the frozen case is superseded; Odin's 4.41.0 version runs under the same name in tests/test_desktop_odin_4410_email_campaign.py. Execution and independent review remain separate acceptance gates.",
       "blocks_phase1": false
     },
     {
@@ -54258,27 +54258,27 @@
     },
     {
       "original": "tests/test_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[search_email-extra0-True]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_all_imap_paths_receive_explicit_tls_context[search_email-extra0-True]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[search_email-extra0-True]"
     },
     {
       "original": "tests/test_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[search_email-extra0-False]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_all_imap_paths_receive_explicit_tls_context[search_email-extra0-False]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[search_email-extra0-False]"
     },
     {
       "original": "tests/test_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[read_email-extra1-True]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_all_imap_paths_receive_explicit_tls_context[read_email-extra1-True]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[read_email-extra1-True]"
     },
     {
       "original": "tests/test_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[read_email-extra1-False]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_all_imap_paths_receive_explicit_tls_context[read_email-extra1-False]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[read_email-extra1-False]"
     },
     {
       "original": "tests/test_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[list_recent-extra2-True]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_all_imap_paths_receive_explicit_tls_context[list_recent-extra2-True]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[list_recent-extra2-True]"
     },
     {
       "original": "tests/test_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[list_recent-extra2-False]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_all_imap_paths_receive_explicit_tls_context[list_recent-extra2-False]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_all_imap_paths_receive_explicit_tls_context[list_recent-extra2-False]"
     },
     {
       "original": "tests/test_email_campaign.py::test_smtp_context_and_real_stdlib_quit_failure_preserve_acceptance[True]",
@@ -54294,27 +54294,27 @@
     },
     {
       "original": "tests/test_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[OK-_handle_email_search-query0]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[OK-_handle_email_search-query0]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[OK-_handle_email_search-query0]"
     },
     {
       "original": "tests/test_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[OK-_handle_email_list_recent-query1]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[OK-_handle_email_list_recent-query1]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[OK-_handle_email_list_recent-query1]"
     },
     {
       "original": "tests/test_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[NO-_handle_email_search-query0]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[NO-_handle_email_search-query0]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[NO-_handle_email_search-query0]"
     },
     {
       "original": "tests/test_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[NO-_handle_email_list_recent-query1]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[NO-_handle_email_list_recent-query1]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[NO-_handle_email_list_recent-query1]"
     },
     {
       "original": "tests/test_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[BAD-_handle_email_search-query0]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[BAD-_handle_email_search-query0]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[BAD-_handle_email_search-query0]"
     },
     {
       "original": "tests/test_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[BAD-_handle_email_list_recent-query1]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_email_campaign_real_handlers_distinguish_failed_search_from_verified_empty[BAD-_handle_email_list_recent-query1]"
+      "executable": "tests/test_desktop_odin_4410_email_campaign.py::test_real_handlers_distinguish_failed_search_from_verified_empty[BAD-_handle_email_list_recent-query1]"
     },
     {
       "original": "tests/test_affordances.py::TestGetAffordance::test_known_tool_exact",

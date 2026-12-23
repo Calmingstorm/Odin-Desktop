@@ -41,7 +41,8 @@ def _wire(provider: str, messages: list[dict]) -> tuple[list[str], list[str]]:
     Desktop's inherited copy of that file stays frozen at Odin 4.13.
     """
     if provider == "codex":
-        wire = CodexChatClient._convert_messages_with_tools(None, messages)
+        client = CodexChatClient(auth=object(), model="gpt-6.1-sol")
+        wire = client._convert_messages_with_tools(messages)
         outputs = [x["output"] for x in wire if x.get("type") == "function_call_output"]
         images = [part["image_url"].rsplit(",", 1)[1] for x in wire
                   if isinstance(x.get("content"), list) for part in x["content"]

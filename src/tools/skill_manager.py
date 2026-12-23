@@ -6,19 +6,23 @@ import importlib.util
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from importlib.metadata import PackageNotFoundError, distribution, distributions
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from jsonschema.validators import validator_for
 from packaging.requirements import InvalidRequirement, Requirement
@@ -29,6 +33,7 @@ from ..desktop.paths import private_directory
 from ..llm.secret_scrubber import is_credential_key, scrub_output_secrets
 from ..odin_log import get_logger
 from .defs.agent_only import AGENT_ONLY_TOOL_NAMES
+from .execution_outcome import ToolFailure
 from .registry import TOOLS
 from .skill_context import ResourceTracker, SkillContext
 
@@ -42,6 +47,10 @@ SKILL_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,49}$")
 BUILTIN_TOOL_NAMES = {t["name"] for t in TOOLS} | AGENT_ONLY_TOOL_NAMES
 SKILL_EXECUTE_TIMEOUT = 120  # seconds
 MAX_SKILL_OUTPUT_CHARS = 50000  # truncate skill output beyond this
+
+
+class SkillBusy(ToolFailure):
+    """Another change of this skill, or a reload, is still running; this one changed nothing."""
 
 
 def validate_skill_definition(definition: Any) -> None:
@@ -397,7 +406,7 @@ def _extract_dependencies_from_source(source: str) -> list[str]:
     """
     try:
         tree = ast.parse(source)
-    except SyntaxError:
+    except (SyntaxError, ValueError):
         return []
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
@@ -756,6 +765,50 @@ class LoadedSkill:
     total_executions: int = 0
 
 
+def _write_skill_source(path: Path, code: str, *, exclusive: bool = False) -> None:
+    """Atomically replace the source, not a link to it in the skills directory.
+
+    ``exclusive`` never replaces a file: it raises FileExistsError instead.
+    """
+    target = path.resolve()
+    try:
+        original = target.stat()
+    except FileNotFoundError:
+        original = None
+
+    # Owner-authored Python may contain credentials: a new source file is private
+    # from its first byte. An edit is staged privately until the old permissions
+    # can be restored. The staged name is outside startup's *.py scan.
+    temporary = target.with_name(f".{uuid4().hex}.tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    claimed = False
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(code)
+            if original is not None and not exclusive:
+                stream.flush()
+                current = os.fstat(fd)
+                owner = original.st_uid, original.st_gid
+                if hasattr(os, "fchown") and (current.st_uid, current.st_gid) != owner:
+                    with suppress(PermissionError):
+                        os.fchown(fd, *owner)
+                # Changing ownership can clear mode bits.
+                permissions = stat.S_IMODE(original.st_mode)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, permissions)
+                else:
+                    temporary.chmod(permissions)
+        if exclusive:
+            os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            claimed = True
+        os.replace(temporary, target)
+        claimed = False
+    finally:
+        if claimed:
+            target.unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
+
+
 class SkillManager:
     """Manages user-created Python skill files in data/skills/."""
 
@@ -803,11 +856,11 @@ class SkillManager:
         self._skill_memory_lock = threading.Lock()
         self._disabled: set[str] = self._load_disabled_set()
         # Every writer of the disabled-name ledger derives, persists and
-        # publishes its candidate under this lock. A create, edit or delete
-        # also reserves its name under it for the whole operation, so no
-        # other one can work on that name meanwhile; a reload waits for those
-        # to finish and refuses new ones until it is done. Never held while
-        # skill code loads or runs.
+        # publishes its candidate under this lock. A create, edit, delete or
+        # settings change also reserves its name under it for the whole
+        # operation, so no other one can work on that name meanwhile; a reload
+        # waits for those to finish and refuses new ones until it is done.
+        # Never held while skill code loads or runs.
         self._activation_lock = threading.Lock()
         self._settled = threading.Condition(self._activation_lock)
         self._reserved: set[str] = set()
@@ -818,6 +871,42 @@ class SkillManager:
         self._session_manager = None
         self._scheduler = None
         self._load_all()
+
+    @contextmanager
+    def _change(self, name: str) -> Iterator[SkillBusy | None]:
+        """Reserve the name, not the whole manager, through validation and publication (#863).
+
+        Loading new code can install packages for minutes. A delete in between would be
+        undone when that ends.
+        """
+        with self._activation_lock:
+            busy = self._reserve(name)
+        if busy:
+            yield busy
+            return
+        try:
+            yield None
+        finally:
+            self._release(name)
+
+    def _reserve(self, name: str) -> SkillBusy | None:
+        """Claim a name for one change, or say why not. The caller holds the lock."""
+        if self._reloading:
+            return SkillBusy(
+                "Skills are being reloaded. Nothing was changed; try again when that is done."
+            )
+        if name in self._reserved:
+            return SkillBusy(
+                f"Skill '{name}' is still being saved, which can take minutes when it "
+                "installs packages. Nothing was changed; try again when that is done."
+            )
+        self._reserved.add(name)
+        return None
+
+    def _release(self, name: str) -> None:
+        with self._activation_lock:
+            self._reserved.discard(name)
+            self._settled.notify_all()
 
     def _load_disabled_set(self) -> set[str]:
         """Load the set of disabled skill names from disk."""
@@ -861,37 +950,39 @@ class SkillManager:
 
     def _load_all(self) -> None:
         for path in sorted(self.skills_dir.glob("*.py")):
-            skill = self._load_skill(path)
-            if skill:
-                with self._activation_lock:
-                    # Persisted disabled state applies before publication.
-                    if skill.name in self._disabled:
-                        skill.status = SkillStatus.DISABLED
-                    self._skills[skill.name] = skill
+            loaded = self._load_skill(path)
+            if loaded:
+                self._publish(*loaded)
         if self._skills:
             log.info("Loaded %d skill(s): %s", len(self._skills), ", ".join(self._skills))
 
-    def _load_skill(self, path: Path) -> LoadedSkill | None:
+    def _prepare_dependencies(self, path: Path, source: str) -> list[SkillDiagnostic]:
+        deps = _extract_dependencies_from_source(source)
+        if not deps:
+            return []
+        _, _, diagnostics = resolve_dependencies(deps, self._packages_dir)
+        for d in diagnostics:
+            lvl = log.warning if d.level == "warn" else log.error
+            lvl("Skill %s deps: %s", path.name, d.message)
+        return diagnostics
+
+    def _load_skill(
+        self, path: Path, source: str | None = None,
+    ) -> tuple[LoadedSkill, ModuleType] | None:
+        """Load startup files or proposed source. Only _publish changes the live skill."""
         module_name = self._module_prefix + path.stem
-        previous_module = sys.modules.get(module_name)
-        accepted = False
 
         # Pre-load: extract and resolve dependencies from source *before*
         # executing the module, so that imports succeed.
-        dep_diagnostics: list[SkillDiagnostic] = []
-        try:
-            source = path.read_text()
-        except Exception as e:
-            self.definition_errors[path.name] = type(e).__name__ + ": cannot read skill module"
-            log.error("Cannot read skill file %s: %s", path, e)
-            return None
+        if source is None:
+            try:
+                source = path.read_text()
+            except Exception as e:
+                self.definition_errors[path.name] = type(e).__name__ + ": cannot read skill module"
+                log.error("Cannot read skill file %s: %s", path, e)
+                return None
 
-        pre_deps = _extract_dependencies_from_source(source)
-        if pre_deps:
-            _, _, dep_diagnostics = resolve_dependencies(pre_deps, self._packages_dir)
-            for d in dep_diagnostics:
-                lvl = log.warning if d.level == "warn" else log.error
-                lvl("Skill %s deps: %s", path.name, d.message)
+        dep_diagnostics = self._prepare_dependencies(path, source)
         try:
             spec = importlib.util.spec_from_file_location(module_name, path)
             if not spec or not spec.loader:
@@ -900,10 +991,20 @@ class SkillManager:
                 return None
 
             module = importlib.util.module_from_spec(spec)
-            sys.modules[module_name] = module
             # Validate the source we just read, not an importlib timestamp/size
             # cache that can still contain a previous same-size edit.
-            exec(compile(source, str(path), "exec"), module.__dict__)
+            code = compile(source, str(path), "exec")
+            # Dataclasses need registration during exec; pickle needs the same
+            # name after restart. Restore the accepted module until publication.
+            previous_module = sys.modules.get(module_name)
+            sys.modules[module_name] = module
+            try:
+                exec(code, module.__dict__)
+            finally:
+                if previous_module is None:
+                    sys.modules.pop(module_name, None)
+                else:
+                    sys.modules[module_name] = previous_module
 
             # Shared startup/create/edit/install publication boundary. Loading
             # remains trusted execution; no mandatory static preflight is added.
@@ -917,7 +1018,7 @@ class SkillManager:
             actual_deps = definition.get("dependencies", [])
             if (isinstance(actual_deps, list)
                     and all(isinstance(dep, str) for dep in actual_deps)
-                    and actual_deps != pre_deps):
+                    and actual_deps != _extract_dependencies_from_source(source)):
                 _, _, dynamic_diagnostics = resolve_dependencies(actual_deps, self._packages_dir)
                 dep_diagnostics.extend(dynamic_diagnostics)
                 for d in dynamic_diagnostics:
@@ -929,7 +1030,6 @@ class SkillManager:
             if not callable(execute_fn):
                 self.definition_errors[path.name] = "LoadError: missing execute() function"
                 log.warning("Skill %s: missing execute() function", path.name)
-                del sys.modules[module_name]
                 return None
 
             # Parse rich metadata from definition
@@ -941,12 +1041,8 @@ class SkillManager:
             # Merge dependency diagnostics with metadata diagnostics
             all_diagnostics = dep_diagnostics + meta_diagnostics
 
-            name = definition["name"]
-            accepted = True
-            self.definition_errors.pop(path.name, None)
-            log.info("Loaded skill: %s from %s", name, path.name)
             return LoadedSkill(
-                name=name,
+                name=definition["name"],
                 definition=definition,
                 execute_fn=execute_fn,
                 file_path=path,
@@ -955,21 +1051,31 @@ class SkillManager:
                 status=SkillStatus.LOADED,
                 metadata=metadata,
                 diagnostics=all_diagnostics,
-            )
+            ), module
 
         except Exception as e:
             self.definition_errors[path.name] = (
                 type(e).__name__ + ": invalid skill definition or module"
             )
             log.error("Failed to load skill %s: %s", path.name, e)
-            sys.modules.pop(module_name, None)
             return None
-        finally:
-            if not accepted:
-                if previous_module is not None:
-                    sys.modules[module_name] = previous_module
-                else:
-                    sys.modules.pop(module_name, None)
+
+    def _publish(
+        self, skill: LoadedSkill, module: ModuleType, *, disabled: bool | None = None
+    ) -> None:
+        """Make a loaded skill the live one; ``disabled`` None keeps its recorded state."""
+        with self._activation_lock:
+            # The disabled state applies before publication, also one set meanwhile.
+            if disabled is None:
+                live = self._skills.get(skill.name)
+                disabled = skill.name in self._disabled or (
+                    live is not None and live.status == SkillStatus.DISABLED)
+            if disabled:
+                skill.status = SkillStatus.DISABLED
+            sys.modules[skill.module_name] = module
+            self._skills[skill.name] = skill
+        self.definition_errors.pop(skill.file_path.name, None)
+        log.info("Loaded skill: %s from %s", skill.name, skill.file_path.name)
 
     def _unload_skill(self, name: str) -> None:
         if name in self._skills:
@@ -995,35 +1101,40 @@ class SkillManager:
     def create_skill(
         self, name: str, code: str, *, enabled: bool = True, exclusive: bool = False
     ) -> str:
-        """Write a new skill file and hot-load it.
+        """Load new code, then write its file and publish it.
 
-        The name is claimed for the whole create, so a concurrent create of the
-        same name reports that it exists instead of writing over it.
-        ``exclusive`` also never replaces a source file already on disk, loaded
-        or not. ``enabled=False`` records the skill as disabled before its
-        source is written, so it is never published, or loaded after a
-        restart, enabled.
+        The name is reserved for the whole create. ``exclusive`` never replaces a
+        source file already on disk, loaded or not, and a name another change holds
+        counts as taken. ``enabled=False`` records the skill as disabled before its
+        source is written, so it is never published, or loaded after a restart,
+        enabled.
         """
         error = self._validate_name(name)
         if error:
-            return error
+            return ToolFailure(error)
 
+        exists = ToolFailure(f"Skill '{name}' already exists. Use edit_skill to modify it.")
         with self._activation_lock:
-            if name in self._skills or name in self._reserved:
-                return f"Skill '{name}' already exists. Use edit_skill to modify it."
-            if self._reloading:
-                return f"Skill '{name}' is busy; try again."
-            recorded = not enabled and name not in self._disabled
-            if recorded:
-                candidate = self._disabled | {name}
-                try:
-                    self._save_disabled_set(candidate)
-                except Exception as e:
-                    return f"Failed to record the skill as disabled: {e}"
-                self._disabled = candidate
-            self._reserved.add(name)
+            if name in self._skills or (exclusive and name in self._reserved):
+                return exists
+            busy = self._reserve(name)
+            if busy:
+                return busy
+        recorded = False
         try:
-            return self._create_claimed(name, code, enabled=enabled, exclusive=exclusive)
+            if not enabled:
+                with self._activation_lock:
+                    recorded = name not in self._disabled
+                    if recorded:
+                        candidate = self._disabled | {name}
+                        try:
+                            self._save_disabled_set(candidate)
+                        except Exception as e:
+                            recorded = False
+                            return ToolFailure(f"Failed to record the skill as disabled: {e}")
+                        self._disabled = candidate
+            return self._create_reserved(name, code, enabled=enabled, exclusive=exclusive,
+                                         exists=exists)
         finally:
             with self._activation_lock:
                 if recorded and name not in self._skills:
@@ -1035,148 +1146,91 @@ class SkillManager:
                         log.warning("Could not clear the disabled record of %s", name)
             self._release(name)
 
-    def _reserve(self, name: str) -> bool:
-        """Claim a name for one edit or delete. The caller holds the lock."""
-        if name in self._reserved or self._reloading:
-            return False
-        self._reserved.add(name)
-        return True
-
-    def _release(self, name: str) -> None:
-        with self._activation_lock:
-            self._reserved.discard(name)
-            self._settled.notify_all()
-
-    def _create_claimed(self, name: str, code: str, *, enabled: bool, exclusive: bool) -> str:
+    def _create_reserved(
+        self, name: str, code: str, *, enabled: bool, exclusive: bool, exists: ToolFailure
+    ) -> str:
         path = self.skills_dir / f"{name}.py"
         with self._activation_lock:
             holds_other = any(loaded.file_path == path for loaded in self._skills.values())
         if holds_other:
-            return (
+            return ToolFailure(
                 f"'{path.name}' holds another loaded skill. Use edit_skill on that skill instead."
             )
-        # A same-name file that failed to load is not in _skills, and only the
-        # app deletes failed skills. A candidate that does not load puts the
-        # original bytes (and their recorded error) back instead of removing them.
-        previous: bytes | None = None
-        previous_error = self.definition_errors.get(path.name)
-        if not exclusive and path.exists():
-            try:
-                previous = path.read_bytes()
-            except OSError as e:
-                return f"Failed to read the existing skill file: {e}"
+        if exclusive and path.exists():
+            return exists
         try:
-            # Owner-authored Python may contain credentials; make new source
-            # files private before writing, without changing authoring policy.
-            flags = os.O_CREAT | os.O_WRONLY | (os.O_EXCL if exclusive else 0)
-            fd = os.open(path, flags, 0o600)
-            os.close(fd)
-            path.write_text(code)
+            result = self._save_skill(name, path, code, exclusive=exclusive, enabled=enabled)
         except FileExistsError:
-            return f"Skill '{name}' already exists. Use edit_skill to modify it."
-        except Exception as e:
-            return f"Failed to write skill file: {e}"
-
-        skill = self._load_skill(path)
-        if not skill:
-            restored = self._restore_rejected_candidate(path, previous, previous_error)
-            return (
-                "Skill file written but failed to load. Check syntax and required "
-                "exports (SKILL_DEFINITION dict + async execute function)." + restored
-            )
-
-        if skill.name != name:
-            # The candidate was never published. Its declared name may belong
-            # to an unrelated working skill; unload only the candidate module.
-            sys.modules.pop(skill.module_name, None)
-            restored = self._restore_rejected_candidate(path, previous, previous_error)
-            return (
-                f"SKILL_DEFINITION.name ('{skill.name}') doesn't match filename "
-                f"('{name}'). They must be identical." + restored
-            )
-
-        if not enabled:
-            skill.status = SkillStatus.DISABLED
-            self._skills[name] = skill
-            return f"Skill '{name}' created and loaded, disabled until it is enabled."
-        self._skills[name] = skill
-        return f"Skill '{name}' created and loaded successfully. It's now available as a tool."
-
-    def _restore_rejected_candidate(
-        self, path: Path, previous: bytes | None, previous_error: str | None
-    ) -> str:
-        """Undo a rejected create_skill write; return a note for the caller."""
-        if previous is None:
-            path.unlink(missing_ok=True)
-            return ""
-        try:
-            path.write_bytes(previous)
-        except OSError as e:
-            log.error("Could not restore skill file %s: %s", path.name, e)
-            return f" The previous {path.name} could not be restored: {e}"
-        if previous_error is None:
-            self.definition_errors.pop(path.name, None)
-        else:
-            self.definition_errors[path.name] = previous_error
-        return f" The previous {path.name} was kept unchanged."
+            return exists
+        return result
 
     def edit_skill(self, name: str, code: str) -> str:
         """Replace a skill's code and reload it."""
-        with self._activation_lock:
-            if name not in self._skills:
-                return f"Skill '{name}' not found."
-            if not self._reserve(name):
-                return f"Skill '{name}' is busy; try again."
-            previous_skill = self._skills[name]
-        try:
-            return self._edit_reserved(name, code, previous_skill)
-        finally:
-            self._release(name)
+        with self._change(name) as busy:
+            if busy:
+                return busy
+            skill = self._skills.get(name)
+            if skill is None:
+                return ToolFailure(f"Skill '{name}' not found.")
+            return self._save_skill(name, skill.file_path, code)
 
-    def _edit_reserved(self, name: str, code: str, previous_skill: LoadedSkill) -> str:
-        path = previous_skill.file_path
-        old_code = path.read_text() if path.exists() else ""
-
-        try:
-            path.write_text(code)
-        except Exception as e:
-            return f"Failed to write skill file: {e}"
-
-        previous_module = sys.modules.get(previous_skill.module_name)
-        skill = self._load_skill(path)
-        if not skill:
-            # Restore old code
-            path.write_text(old_code)
-            return "New code failed to load. Reverted to previous version."
-
+    def _save_skill(
+        self, name: str, path: Path, code: str, *, exclusive: bool = False, enabled: bool = True
+    ) -> str:
+        previous = self._skills.get(name)
+        # A file that failed to load is not in _skills. Preserve its own
+        # diagnostic if a proposed repair also fails, just as we preserve its source.
+        repair = not previous and path.exists()
+        previous_error = self.definition_errors.get(path.name)
+        note = f" The previous {path.name} was kept unchanged." if repair else ""
+        loaded = self._load_skill(path, code)
+        if not loaded:
+            if previous:
+                return ToolFailure("New code failed to load. Reverted to previous version.")
+            if repair:
+                if previous_error is None:
+                    self.definition_errors.pop(path.name, None)
+                else:
+                    self.definition_errors[path.name] = previous_error
+            return ToolFailure(
+                "Skill file written but failed to load. Check syntax and required "
+                "exports (SKILL_DEFINITION dict + async execute function)." + note
+            )
+        skill, module = loaded
         if skill.name != name:
-            # Name mismatch — revert to old code
-            path.write_text(old_code)
-            if previous_module is not None:
-                sys.modules[previous_skill.module_name] = previous_module
-            return (
+            if not repair:
+                self.definition_errors.pop(path.name, None)
+            if previous:
+                note = " Reverted to previous version."
+            return ToolFailure(
                 f"SKILL_DEFINITION.name ('{skill.name}') doesn't match filename "
-                f"('{name}'). They must be identical. Reverted to previous version."
+                f"('{name}'). They must be identical." + note
             )
 
-        with self._activation_lock:
-            if name in self._disabled or previous_skill.status == SkillStatus.DISABLED:
-                skill.status = SkillStatus.DISABLED
-            self._skills[name] = skill
-        return f"Skill '{name}' updated and reloaded successfully."
+        # Readers (including startup's *.py scan) see only complete, accepted source.
+        try:
+            _write_skill_source(path, code, exclusive=exclusive)
+        except FileExistsError:
+            raise
+        except Exception as e:
+            return ToolFailure(f"Failed to write skill file: {e}")
+
+        self._publish(skill, module, disabled=None if previous else not enabled)
+        if previous:
+            return f"Skill '{name}' updated and reloaded successfully."
+        if not enabled:
+            return f"Skill '{name}' created and loaded, disabled until it is enabled."
+        return f"Skill '{name}' created and loaded successfully. It's now available as a tool."
 
     def delete_skill(self, name: str) -> str:
         """Delete a skill file and unload it."""
-        with self._activation_lock:
-            if name not in self._skills:
-                return f"Skill '{name}' not found."
-            if not self._reserve(name):
-                return f"Skill '{name}' is busy; try again."
-            path = self._skills[name].file_path
-        try:
-            return self._delete_reserved(name, path)
-        finally:
-            self._release(name)
+        with self._change(name) as busy:
+            if busy:
+                return busy
+            skill = self._skills.get(name)
+            if skill is None:
+                return ToolFailure(f"Skill '{name}' not found.")
+            return self._delete_reserved(name, skill.file_path)
 
     def _delete_reserved(self, name: str, path: Path) -> str:
         if self._config_store is not None:
@@ -1199,20 +1253,15 @@ class SkillManager:
         Resolve by the recorded filename, not a user-supplied filesystem path.
         Keep the diagnostic if unlink fails so the operator can retry.
         """
-        with self._activation_lock:
-            if not self._reserve(name):
-                return f"Skill '{name}' is busy; try again."
-        try:
-            return self._delete_failed_reserved(name)
-        finally:
-            self._release(name)
+        with self._change(name) as busy:
+            return busy if busy else self._delete_failed_reserved(name)
 
     def _delete_failed_reserved(self, name: str) -> str:
         loaded_files = {skill.file_path.name for skill in self._skills.values()}
         filename = next((filename for filename in self.definition_errors
                          if Path(filename).stem == name and filename not in loaded_files), None)
         if filename is None or name in self._skills:
-            return f"Skill '{name}' not found."
+            return ToolFailure(f"Skill '{name}' not found.")
         path = self.skills_dir / filename
         path.unlink(missing_ok=True)
         del self.definition_errors[filename]
@@ -1225,7 +1274,7 @@ class SkillManager:
 
     def _enable_skill(self, name: str) -> str:
         if name not in self._skills:
-            return f"Skill '{name}' not found."
+            return ToolFailure(f"Skill '{name}' not found.")
         skill = self._skills[name]
         if skill.status != SkillStatus.DISABLED:
             return f"Skill '{name}' is already enabled."
@@ -1242,7 +1291,7 @@ class SkillManager:
 
     def _disable_skill(self, name: str) -> str:
         if name not in self._skills:
-            return f"Skill '{name}' not found."
+            return ToolFailure(f"Skill '{name}' not found.")
         skill = self._skills[name]
         if skill.status == SkillStatus.DISABLED:
             return f"Skill '{name}' is already disabled."
@@ -1275,16 +1324,19 @@ class SkillManager:
 
     def set_skill_config(self, name: str, values: dict) -> list[str]:
         """Set runtime config for a skill. Returns list of validation errors (empty = success)."""
-        skill = self._skills.get(name)
-        if not skill:
-            return [f"Skill '{name}' not found."]
-        schema = skill.metadata.config_schema
-        if schema:
-            errors = validate_config(schema, values)
-            if errors:
-                return errors
-        self._save_config_file(name, values)
-        return []
+        with self._change(name) as busy:
+            if busy:
+                return [busy]
+            skill = self._skills.get(name)
+            if not skill:
+                return [f"Skill '{name}' not found."]
+            schema = skill.metadata.config_schema
+            if schema:
+                errors = validate_config(schema, values)
+                if errors:
+                    return errors
+            self._save_config_file(name, values)
+            return []
 
     def _load_config_file(self, name: str) -> dict:
         if self._config_store is not None:
@@ -1327,8 +1379,7 @@ class SkillManager:
         ]
         loaded_files = {s.file_path.name for s in self._skills.values()}
         for filename, error in sorted(self.definition_errors.items()):
-            # A rejected create is deleted; a rejected edit restores the active
-            # skill. Neither should appear as a second, failed listing entry.
+            # A rejected save is not a second, failed on-disk skill.
             if filename in loaded_files or not (self.skills_dir / filename).exists():
                 continue
             skills.append({
@@ -1579,7 +1630,7 @@ class SkillManager:
         This is not a Python sandbox. Authoring intake uses the retained owner
         permission path; source text and skill credentials supply no authority.
         """
-        from .execution_outcome import DispatchEvidence, ToolFailure, dispatch_evidence
+        from .execution_outcome import DispatchEvidence, dispatch_evidence
         from .output_authorization import tool_scope_allows
 
         # invoke_skill is only a wrapper, not authority for its selected skill.
@@ -1758,7 +1809,7 @@ class SkillManager:
         """
         skill = self._skills.get(name)
         if not skill:
-            return f"Skill '{name}' not found."
+            return ToolFailure(f"Skill '{name}' not found.")
         try:
             code = skill.file_path.read_text()
             return code.encode("utf-8"), f"{name}.py"
@@ -1771,7 +1822,7 @@ class SkillManager:
         """Return a formatted status report for a skill."""
         skill = self._skills.get(name)
         if not skill:
-            return f"Skill '{name}' not found."
+            return ToolFailure(f"Skill '{name}' not found.")
 
         lines = [f"**Skill: {name}**"]
         lines.append(f"Description: {skill.definition.get('description', 'N/A')}")

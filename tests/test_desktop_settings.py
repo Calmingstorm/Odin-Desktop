@@ -68,10 +68,10 @@ async def test_existing_missing_timezone_stays_utc_for_save_reload_and_delete(se
     assert "timezone" not in yaml.safe_load(service.paths.config_file.read_text())
 
 
-def test_computer_schema_exposes_only_opt_in(service):
+def test_computer_schema_exposes_only_the_owners_choices(service):
     fields = [field["path"] for field in service.schema()["fields"]
               if field["path"].startswith("computer.")]
-    assert fields == ["computer.enabled"]
+    assert fields == ["computer.enabled", "computer.open_app_allowlist"]
 
 
 def test_codex_context_utilization_schema_matches_core_validator(service):

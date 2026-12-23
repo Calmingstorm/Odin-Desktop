@@ -43,6 +43,8 @@ async def execute(inp: dict, context) -> str:
 | `skill_status` | Version, author, dependencies, config, execution stats. |
 | `list_skills` | List all user-created skills. |
 
+While chat is saving a skill, **Settings → Skills** refuses changes to that skill, and vice versa. The refused change has no effect. Try again after the save finishes. New code replaces the skill's file only after it has loaded.
+
 ## Context API
 
 The `context` parameter passed to `execute()` provides:
@@ -57,6 +59,8 @@ The `context` parameter passed to `execute()` provides:
 ### HTTP
 - `http_get(url, headers={})` → `dict | str | bytes`
 - `http_post(url, json={}, headers={})` → `dict | str | bytes`
+
+JSON comes back parsed and text as `str`. A file (image, audio, PDF, archive, Office document) comes back as `bytes`, ready for `post_file`.
 
 ### Memory & Knowledge
 - `remember(key, value)` — Store persistent fact
