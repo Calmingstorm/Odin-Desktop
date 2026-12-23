@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.nodes import SequenceNode
 
 from ..config.persistence import (
     _config_file_lock,
@@ -28,7 +29,7 @@ from ..config.persistence import (
     resolve_submitted,
 )
 from ..config.schema import OutboundWebhookTarget
-from ..config.webhook_text import WebhookTextPatch
+from ..config.webhook_text import WebhookTextPatch, _content_end, _render
 from ..notifications.outbound_webhooks import OutboundWebhookDispatcher
 from .errors import refusal_reason
 from .management import MethodError
@@ -80,20 +81,39 @@ def _public_url(url: str) -> str:
     return parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1]).geturl()
 
 
+class _RowText(WebhookTextPatch):
+    """Odin's text editor, for two layouts more."""
+
+    def _replace_value(self, key, value, replacement):
+        """Also a list that starts in its key's own column, as every ordinary settings save
+        writes one: a flow list cannot start there."""
+        start = value.start_mark
+        if (isinstance(value, SequenceNode) and not value.flow_style
+                and start.column == key.start_mark.column):
+            self._splice(start.index, _content_end(value), "  " + _render(replacement, flow=True))
+        else:
+            super()._replace_value(key, value, replacement)
+
+    def _indented(self, value, indent):
+        """Also a new row for a list indented by one space: less than the row has by itself."""
+        lines = super()._indented(value, max(indent, 0))
+        return lines if indent >= 0 else "".join(
+            line[-indent:] for line in lines.splitlines(keepends=True))
+
+
 def write_rows(path, edits, added=None, removed=None):
     """Change webhooks in the file by their place there, and nothing else. The caller has its lock.
 
-    Odin's text editor makes the change, which leaves the rest of the file as it is. It cannot
-    edit every layout (an events list as an ordinary settings save writes one, for example);
-    such a file is written as for any other setting. His patch_webhook_targets has only the
-    first way, and looks for a row by its ID, which a second row can have too.
+    As in Odin the text itself is edited: the writer of the other settings would take along the
+    comments after a list or a row it replaces. And YAML anchors are refused: through one, a
+    change would reach another row. Odin's own patch_webhook_targets looks for a row by its ID,
+    which a second row can have too.
     """
     path = path.resolve()  # a linked settings file stays a link
     document, mode = _load_document(path)
     with path.open(newline="") as stream:
         text = stream.read()
-    source = WebhookTextPatch(text)
-    source._nodes()  # refuses YAML anchors: through one, a change would reach another row
+    source = _RowText(text)
     edits = {place: _yaml11_safe(edit) for place, edit in edits.items()}
     if document.get("outbound_webhooks") is None:
         document["outbound_webhooks"] = CommentedMap()
@@ -103,26 +123,19 @@ def write_rows(path, edits, added=None, removed=None):
     for place, edit in edits.items():
         for field, value in edit.items():
             rows[place][field] = value
+        source.update(place, edit)
     written = {place - (removed is not None and place > removed): edit
                for place, edit in edits.items()}
     if removed is not None:
         del rows[removed]
+        source.delete(removed)
     if added is not None:
         added = written[len(rows)] = _yaml11_safe(added)
         rows.append(CommentedMap(added))
-    try:
-        for place, edit in edits.items():
-            source.update(place, edit)
-        if removed is not None:
-            source.delete(removed)
-        if added is not None:
-            source.append(added)
-        source.validate(document)
-        edited = source.text
-    except Exception:
-        edited = None
+        source.append(added)
+    source.validate(document)
     _dump_atomic(
-        document, path, mode, raw_text=edited, offline=True,
+        document, path, mode, raw_text=source.text, offline=True,
         guard=(text, [_TARGET_PATH],
                [(((*_TARGET_PATH, *field),), value) for field, value in _flatten(written)]),
     )
@@ -414,7 +427,9 @@ class IntegrationsService:
         As in Odin, a save writes what it changes, as typed, and nothing else: not what the form
         only sends back, and no other row. With one exception: the keyring knows a webhook by its
         ID. One that has an entry there gets its ID written, if that was made from its place and
-        address so far, because either can change.
+        address so far, because either can change. One whose entry was not found is left as it
+        is, for when its ID, its address or the keyring is back. Only without any ID in the file
+        it gets the present one when this edit moves it, or that would be gone.
         """
         rows, live, edits, added = [], [], {}, None
         for index, (row, key) in enumerate(zip(original, _runtime_ids(original))):
@@ -429,9 +444,10 @@ class IntegrationsService:
                         # The events that stay keep their references.
                         edit[field] = item if field != "events" else as_saved(
                             spelled[index].get(field), item)
-            if row.id != key and (
-                "url" in edit or any(now[field] is not False for field in _MARKERS)
-            ):
+            stored = any(now[field] is not False for field in _MARKERS)
+            moved = not (row.id or spelled[index].get("id")) and (
+                _runtime_id(row, len(rows)) != key)
+            if row.id != key and ("url" in edit or stored and (target is not None or moved)):
                 edit["id"] = key
             rows.append(row.model_copy(update={field: now[field] for field in edit}))
             live.append(target)

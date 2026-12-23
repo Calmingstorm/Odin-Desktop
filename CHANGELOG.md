@@ -24,8 +24,8 @@
   - A `${VAR}` reference in the configuration file stays there through later edits, also in lists, webhooks and MCP
     servers and in their addresses. An address you enter with a sign-in or a key is kept as you typed it. A refused
     save does not show a variable's value.
-  - Saving or deleting a webhook changes only that webhook in the file. Before, one of two webhooks written there by
-    hand with the same address could overwrite the other.
+  - Saving or deleting a webhook changes only that webhook in the file, and your comments around it stay. Before, one
+    of two webhooks written there by hand with the same address could overwrite the other.
   - A webhook whose name you clear shows its address without the sign-in. Before, the password showed there and could
     end up in the configuration file. Give such a webhook a new name.
   - Changing the agent model no longer applies another model's thinking mode. Switching a custom endpoint's preset or

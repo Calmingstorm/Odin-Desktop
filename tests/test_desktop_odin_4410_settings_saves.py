@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from src.config import persistence, schema
+from src.config.webhook_text import WebhookTextPatch
 from src.desktop.authority import OwnerAuthority
 from src.desktop.integrations import (
     IntegrationsService,
@@ -624,16 +625,19 @@ async def test_a_webhooks_events_change_after_any_other_save(service):
     hooks = IntegrationsService(service)
     row = await hooks.handle("webhooks.outbound.save", {
         "name": "office", "url": "https://example.invalid/office", "events": ["alert"]})
+    later = "\n# for later:\n# tools:\n#   tool_timeouts: {web_search: 55}\n"
+    service.paths.config_file.write_text(text(service) + later)
     for zone, events in (("Europe/Oslo", ["alert", "health"]), ("Europe/Rome", []),
                          ("UTC", ["loop"])):
         await save(service, "settings.set", [{"path": "timezone", "value": zone}])
         row = await hooks.handle("webhooks.outbound.save", sent_back(row, events=events))
         assert row["events"] == targets(service)[0]["events"] == events
-        assert restarted(service) == service.config and "# preserved" in text(service)
+        assert restarted(service) == service.config
+        assert "# preserved" in text(service) and later in text(service)
 
 
 @pytest.mark.parametrize("layout", [
-    "[${E}, 'loop']", "\n        - ${E}\n        - loop  # gone with the list",
+    "[${E}, 'loop']", "\n        - ${E}\n        - loop",
     "\n      - ${E}\n      - loop",  # as an ordinary save writes it
 ])
 @pytest.mark.parametrize("chosen, written", [
@@ -647,19 +651,60 @@ async def test_the_events_that_stay_keep_their_references(
     monkeypatch.setenv("ODIN_828_EVENT", "health")
     reference = "${ODIN_828_EVENT}"
     written = [event.replace("${E}", reference) for event in written or chosen]
-    head = "# kept\noutbound_webhooks:\n  targets:\n    - name: one  # kept too\n"
-    service = profile(tmp_path, (
-        head + "      url: https://example.invalid/one\n      events: " + layout
-        + "\n      enabled: true\n").replace("${E}", f"'{reference}'"))
+    head = ("# kept\noutbound_webhooks:\n  targets:\n    - name:   one   # as it is\n"
+            "      url: https://example.invalid/one\n      events:")
+    tail = "  # why\n\n    # - url: https://example.invalid/later\n      enabled: true\n"
+    service = profile(tmp_path, f"{head} {layout}{tail}".replace("${E}", f"'{reference}'"))
     hooks = IntegrationsService(service)
     row, = (await hooks.handle("webhooks.outbound.list", {}))["webhooks"]
     assert row["events"] == ["health", "loop"]
     answer = await hooks.handle("webhooks.outbound.save", sent_back(row, events=chosen))
     assert answer["events"] == targets(service)[0]["events"] == written
-    assert "# kept\n" in text(service) and "# kept too\n" in text(service)
+    assert text(service).startswith(head) and tail in text(service)
     monkeypatch.setenv("ODIN_828_EVENT", "schedule")
     assert restarted(service).outbound_webhooks.targets[0].events == (
         persistence.resolve_submitted(written))
+
+
+@pytest.mark.parametrize("dash", [" - ", "  - ", "   - ", "    - ", "  -\n    ", "{"])
+@pytest.mark.parametrize("events", ["[alert]", "\n{}- alert"])
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+async def test_a_webhook_save_touches_nothing_else_in_the_file(tmp_path, dash, events, line_end):
+    """What a person wrote around the webhooks stays: remarks, blank lines, spacing, line ends."""
+    indent = " " * len(dash.splitlines()[-1])
+
+    def row(name):
+        if dash == "{":
+            return f"    - {{name: {name}, url: 'https://example.invalid/{name}', events: [alert]}}"
+        return (f"{dash}name: {name}   # {name}\n{indent}url: https://example.invalid/{name}\n"
+                f"{indent}# inside {name}\n{indent}events: {events.format(indent)}")
+
+    head = ("timezone:   UTC # zone\n\n# before\noutbound_webhooks:\n"
+            f"{' ' if dash == ' - ' else '  '}targets:  # these\n")
+    between = "\n\n    # between\n# - name: parked\n"
+    tail = "\n\n    # after\n# later:\n#   more: 1\nbrowser: {enabled:   false}\n"
+    before = (head + row("one") + between + row("two") + tail).replace("\n", line_end)
+    service = profile(tmp_path, before)
+    hooks = IntegrationsService(service)
+
+    async def change(method, **params):
+        await hooks.handle(f"webhooks.outbound.{method}", params)
+        written = service.paths.config_file.read_bytes().decode()
+        assert written.replace("\r\n", "").count("\n") == (
+            0 if line_end == "\r\n" else written.count("\n"))
+        assert restarted(service) == service.config
+        return written.replace("\r\n", "\n")
+
+    one, two = (await hooks.handle("webhooks.outbound.list", {}))["webhooks"]
+    written = await change("save", **sent_back(two, events=["health", "loop"]))
+    assert written.startswith(head + row("one") + between) and written.endswith(tail)
+    assert targets(service)[1]["events"] == ["health", "loop"]
+    written = await change("save", name="three", url="https://example.invalid/three")
+    assert written.startswith(head + row("one") + between) and written.endswith(tail)
+    assert [target["name"] for target in targets(service)] == ["one", "two", "three"]
+    written = await change("delete", id=one["id"])
+    assert written.startswith(head) and between in written and written.endswith(tail)
+    assert [target["name"] for target in targets(service)] == ["two", "three"]
 
 
 async def test_a_webhook_section_with_anchors_is_left_as_it_is(tmp_path):
@@ -674,6 +719,25 @@ async def test_a_webhook_section_with_anchors_is_left_as_it_is(tmp_path):
         with pytest.raises(MethodError, match="not saved"):
             await hooks.handle(f"webhooks.outbound.{method}", params)
         assert text(service) == before and restarted(service) == service.config
+
+
+async def test_an_edit_that_would_reach_another_webhook_is_refused(tmp_path, monkeypatch):
+    """The text is read again before it is written, with every webhook in it."""
+    before = ("outbound_webhooks:\n  targets:\n  - url: https://example.invalid/one\n"
+              "  - url: https://example.invalid/two\n    name: two\n")
+    service = profile(tmp_path, before)
+    hooks = IntegrationsService(service)
+    _, row = (await hooks.handle("webhooks.outbound.list", {}))["webhooks"]
+    replace = WebhookTextPatch._replace_value
+
+    def too_much(source, *args):
+        replace(source, *args)
+        source.text = source.text.replace("invalid/one", "invalid/other")
+
+    monkeypatch.setattr(WebhookTextPatch, "_replace_value", too_much)
+    with pytest.raises(MethodError, match="not saved"):
+        await hooks.handle("webhooks.outbound.save", sent_back(row, name="new"))
+    assert text(service) == before and restarted(service) == service.config
 
 
 async def test_a_webhook_edit_the_app_cannot_adopt_gives_the_file_back(tmp_path, monkeypatch):
@@ -755,6 +819,56 @@ async def test_a_key_stored_under_the_first_address_is_still_found(
     assert [saved["url"] for saved in status["webhooks"] if saved["has_secret"]] == [
         "https://example.invalid/south"]
     assert "skipped_webhooks" not in status
+
+
+@pytest.mark.parametrize("own, how, meanwhile", [
+    ({"url": "https://example.invalid/${ODIN_828_NOW}"}, "edit", "south"),
+    ({"url": "https://example.invalid/${ODIN_828_NOW}"}, "add", "south"),
+    # An ID that is another webhook's for now, and one that is empty.
+    *(({"id": "${ODIN_828_NOW}"}, how, "other") for how in ("edit", "add", "delete")),
+    *(({"id": "${ODIN_828_NOW:-}"}, how, None) for how in ("edit", "add", "delete")),
+])
+@pytest.mark.parametrize("name, value", [
+    (_secret_name, "fixture-signing-value"), (_url_secret_name, "https://user:key@")])
+@pytest.mark.parametrize("marked, locked", [(True, False), (True, True), (False, True)])
+async def test_a_webhook_whose_entry_is_not_found_waits_for_it(
+    tmp_path, monkeypatch, own, how, meanwhile, name, value, marked, locked
+):
+    """Its variable has another value for now, or the keyring is locked: no save settles that."""
+    monkeypatch.setenv("ODIN_828_NOW", "north")
+    row = {"name": "alerts", "url": "https://example.invalid/one", **own}
+    if marked:
+        row["signing_key_stored" if name is _secret_name else "private_url_stored"] = True
+    service = profile(tmp_path, yaml.safe_dump({"outbound_webhooks": {"targets": [
+        {"id": "other", "name": "other", "url": "https://example.invalid/other",
+         "signing_key_stored": False, "private_url_stored": False}, row]}}).replace(
+             "${ODIN_828_NOW:-}", "'${ODIN_828_NOW:-}'"))
+    target = service.config.outbound_webhooks.targets[1]
+    service.secrets.set(name(_runtime_id(target, 1)), (
+        value if name is _secret_name else target.url.replace("https://", value)))
+
+    async def start(now, locked=False):
+        if now is None:
+            monkeypatch.delenv("ODIN_828_NOW")
+        else:
+            monkeypatch.setenv("ODIN_828_NOW", now)
+        service.secrets._backend.locked = locked
+        hooks = IntegrationsService(
+            SettingsService(service.paths, service.secrets, config=restarted(service)))
+        return hooks, await hooks.handle("webhooks.outbound.list", {})
+
+    hooks, status = await start(meanwhile, locked)
+    other = next(saved for saved in status["webhooks"] if saved["name"] == "other")
+    if how == "delete":
+        await hooks.handle("webhooks.outbound.delete", {"id": other["id"]})
+    else:
+        await hooks.handle("webhooks.outbound.save", sent_back(other, enabled=False) if (
+            how == "edit") else {"url": "https://example.invalid/new"})
+    assert row in targets(service)
+    _, status = await start("north")
+    assert "skipped_webhooks" not in status
+    saved = next(saved for saved in status["webhooks"] if saved["name"] == "alerts")
+    assert saved["has_secret"] if name is _secret_name else "REDACTED" in saved["url"]
 
 
 def test_an_id_made_for_a_row_is_never_one_that_another_row_has():
