@@ -856,7 +856,7 @@ class AgentTaskTools:
             conversation_id=message.conversation_id,
             requester=message.owner_id,
             requester_id=message.owner_id,
-            nested_payload_validated=nested_validated,
+            current_tools=self._tool_catalog.merged_definitions if nested_validated else None,
         )
         background = self._background_admission.register_background(
             message, "task", uuid4().hex, description

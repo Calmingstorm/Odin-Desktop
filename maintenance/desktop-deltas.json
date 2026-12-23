@@ -22829,16 +22829,16 @@
       ]
     },
     {
-      "after_sha256": "e88847b7adbe57dc53efb69475ef6aaf698a0c1ae7371ba87b23d2c7ffa7135d",
+      "after_sha256": "8615ff8dab1b6c122a02170ba82becc19e3ac4522c30a3b08db1890a450a0182",
       "approval": "pending independent review",
       "backport": "Desktop boundary; applicability review pending",
       "before_sha256": "d18ea4cf50f33fb95267369ae3274dd44e76ebb8a4798486397aac913c02ad8b",
-      "contract": "Internal progress preparation is not a durable event receipt or crash-resume implementation; native task admission and publication await Phase 2. | Retained step conditions failure cancellation and output handling unchanged; native entry supplies sealed request and publisher. | 1.1.0: After an aborting failure, each unrun step gets a skipped result (index, tool, description, 0 ms) and the summary says 'Task aborted after N of M steps' and 'k step(s) skipped.' | 1.4.0: Odin's change applied exactly. | 1.11.0: Odin 4.34.0's lines merged onto Desktop's earlier deltas, which are unchanged. | 1.13.0: A step may still say on_failure: continue.",
+      "contract": "Internal progress preparation is not a durable event receipt or crash-resume implementation; native task admission and publication await Phase 2. | Retained step conditions failure cancellation and output handling unchanged; native entry supplies sealed request and publisher. | 1.1.0: After an aborting failure, each unrun step gets a skipped result (index, tool, description, 0 ms) and the summary says 'Task aborted after N of M steps' and 'k step(s) skipped.' | 1.4.0: Odin's change applied exactly. | 1.11.0: Odin 4.34.0's lines merged onto Desktop's earlier deltas, which are unchanged. | 1.13.0: A step may still say on_failure: continue. | 1.13.1: A task that asks for the check brings the tools it is made against; the list says which tools exist, not who may run them.",
       "date": "2026-10-04",
       "dependency_assets": "see manifest closure",
       "destination_commit": "pending parent commit/PR",
       "evidence": "Exact bytes only; not test execution, qualification or approval",
-      "invariant": "Preserve step conditions, bounded results, input redaction and cancellation that waits for owned runner cleanup; never publish a success after cancellation. | No unadmitted work or publication; cancellation acknowledgment never implies resource release. | 1.1.0: on_failure=continue never skips; condition skips unchanged; Desktop's publisher and conversation reporting unchanged. | 1.4.0: A result without found_by keeps the old score text. | 1.13.0: The owner boundary, conversation binding and no-Discord rules are unchanged.",
+      "invariant": "Preserve step conditions, bounded results, input redaction and cancellation that waits for owned runner cleanup; never publish a success after cancellation. | No unadmitted work or publication; cancellation acknowledgment never implies resource release. | 1.1.0: on_failure=continue never skips; condition skips unchanged; Desktop's publisher and conversation reporting unchanged. | 1.4.0: A result without found_by keeps the old score text. | 1.13.0: The owner boundary, conversation binding and no-Discord rules are unchanged. | 1.13.1: No skill, MCP or knowledge step runs outside the request's own limit.",
       "next_revisit": "next upstream release or weekly review",
       "origin": "Odin to Desktop",
       "owner": "Odin",
@@ -22904,6 +22904,12 @@
           "start": 2990
         },
         {
+          "end": 3116,
+          "new_base64": "ICAgICMgU2V0IGZvciBzdGVwcyB0aGF0IHRoZSByZXF1ZXN0J3Mgb3duIGNoZWNrIGFjY2VwdGVkOiBnaXZlcyB0aGUgdG9vbHMgb2YgdGhlIG1vbWVudC4gRWFjaAogICAgIyBzdGVwJ3MgZmluYWwgaW5wdXQgaXMgY2hlY2tlZCBhZ2FpbnN0IHRoZW0gYWdhaW4ganVzdCBiZWZvcmUgaXQgcnVucy4gVGhlIGxpc3Qgc2F5cyB3aGljaAogICAgIyB0b29scyBleGlzdCwgbm90IHdobyBtYXkgcnVuIHRoZW0uCiAgICBjdXJyZW50X3Rvb2xzOiBDYWxsYWJsZVtbXSwgbGlzdFtkaWN0XV0gfCBOb25lID0gZmllbGQoZGVmYXVsdD1Ob25lLCByZXByPUZhbHNlKQo=",
+          "old_base64": "ICAgIG5lc3RlZF9wYXlsb2FkX3ZhbGlkYXRlZDogYm9vbCA9IEZhbHNlCg==",
+          "start": 3073
+        },
+        {
           "end": 3351,
           "new_base64": "ICAgIHByb2dyZXNzX3RleHQ6IHN0ciA9ICIiCiAgICBzdW1tYXJ5X3RleHQ6IHN0ciA9ICIiCiAgICBmb2xsb3d1cF90ZXh0OiBzdHIgPSAiIgogICAgcHVibGlzaDogQ2FsbGFibGUgfCBOb25lID0gZmllbGQoZGVmYXVsdD1Ob25lLCByZXByPUZhbHNlKQogICAgIyBUaGUgbWVzc2FnZSBhbmQgZmlsZSBjYWxsYmFja3Mgb2YgdGhlIG5hbWVkIHNraWxsLCBib3VuZCB0byB0aGlzIHRhc2sncyBkZWxpdmVyeS4KICAgIHNraWxsX2NhbGxiYWNrczogU2tpbGxDYWxsYmFja3MgfCBOb25lID0gZmllbGQoZGVmYXVsdD1Ob25lLCByZXByPUZhbHNlKQo=",
           "old_base64": "",
@@ -22926,6 +22932,24 @@
           "new_base64": "ICAgIGNvbmRpdGlvbl9zb3VyY2U6IHN0ciB8IFRvb2xSZXN1bHQgPSAiIgo=",
           "old_base64": "",
           "start": 5617
+        },
+        {
+          "end": 6617,
+          "new_base64": "ICAgICAgICBpZiB0YXNrLmN1cnJlbnRfdG9vbHMgaXMgbm90IE5vbmU6Cg==",
+          "old_base64": "ICAgICAgICBpZiB0YXNrLm5lc3RlZF9wYXlsb2FkX3ZhbGlkYXRlZDoK",
+          "start": 6575
+        },
+        {
+          "end": 6867,
+          "new_base64": "",
+          "old_base64": "ICAgICAgICAgICAgICAgIGNhdGFsb2cgPSBnZXRhdHRyKGV4ZWN1dG9yLCAiX3Rvb2xfY2F0YWxvZyIsIE5vbmUpCiAgICAgICAgICAgICAgICBkZWZpbml0aW9ucyA9IGNhdGFsb2cubWVyZ2VkX2RlZmluaXRpb25zKCkgaWYgY2F0YWxvZyBpcyBub3QgTm9uZSBlbHNlIFtdCg==",
+          "start": 6710
+        },
+        {
+          "end": 7047,
+          "new_base64": "ICAgICAgICAgICAgICAgICAgICB0YXNrLmN1cnJlbnRfdG9vbHMoKSwK",
+          "old_base64": "ICAgICAgICAgICAgICAgICAgICBkZWZpbml0aW9ucywK",
+          "start": 7014
         },
         {
           "end": 8230,
@@ -23006,8 +23030,14 @@
           "start": 19760
         },
         {
+          "end": 20096,
+          "new_base64": "ICAgIGZyb20gLi50b29scy5vdXRwdXRfYXV0aG9yaXphdGlvbiBpbXBvcnQgdG9vbF9zY29wZV9hbGxvd3MK",
+          "old_base64": "",
+          "start": 20096
+        },
+        {
           "end": 20359,
-          "new_base64": "ICAgICMgQ2VudHJhbCBzY29wZSBnYXRlIGZvciBkZWZlcnJlZC9iYWNrZ3JvdW5kIGV4ZWN1dGlvbi4gU2tpbGxzLCBNQ1AsIGFuZCB0aGUK",
+          "new_base64": "ICAgICMgVGhlIHJlcXVlc3QgdGhhdCBzdGFydGVkIHRoZSB0YXNrIG1heSBiZSBsaW1pdGVkIHRvIGNlcnRhaW4gdG9vbHMuIE1DUCBhbmQgdGhlIGtub3dsZWRnZQogICAgIyB0b29scyBiZWxvdyBoYXZlIG5vIG90aGVyIGNoZWNrIG9mIGl0LgogICAgaWYgbm90IHRvb2xfc2NvcGVfYWxsb3dzKHRvb2xfbmFtZSk6CiAgICAgICAgcmV0dXJuIFRvb2xSZXN1bHQoCiAgICAgICAgICAgIG91dHB1dD0iUGVybWlzc2lvbiBkZW5pZWQ6IHRvb2wgc2NvcGUgcmV2b2tlZCBvciB1bmF2YWlsYWJsZS4iLAogICAgICAgICAgICBvaz1GYWxzZSwgZXJyb3I9InBlcm1pc3Npb25fZGVuaWVkIiwgdG9vbF9uYW1lPXRvb2xfbmFtZSwKICAgICAgICApCgogICAgIyBDZW50cmFsIHNjb3BlIGdhdGUgZm9yIGRlZmVycmVkL2JhY2tncm91bmQgZXhlY3V0aW9uLiBTa2lsbHMsIE1DUCwgYW5kIHRoZQo=",
           "old_base64": "ICAgICMgQ2VudHJhbCBSQkFDIGdhdGUgZm9yIGRlZmVycmVkL2JhY2tncm91bmQgZXhlY3V0aW9uLiBTa2lsbHMsIE1DUCwgYW5kIHRoZQo=",
           "start": 20279
         },
@@ -23052,6 +23082,12 @@
           "new_base64": "ICAgICMgU2tpbGxzLiBXaGF0IGEgc2tpbGwgcG9zdHMgZ29lcyB0byB0aGUgdGFzaydzIGNvbnZlcnNhdGlvbiwgYXMgaXQgZG9lcyBpbiBjaGF0LgogICAgZGVmIHBvc3Rpbmcoc2tpbGw6IHN0cikgLT4gZGljdDoKICAgICAgICByZXR1cm4gc2tpbGxfY2FsbGJhY2tzKHNraWxsKSBpZiBza2lsbF9jYWxsYmFja3MgaXMgbm90IE5vbmUgZWxzZSB7fQoK",
           "old_base64": "ICAgICMgU2tpbGxzCg==",
           "start": 24935
+        },
+        {
+          "end": 25183,
+          "new_base64": "",
+          "old_base64": "ICAgICAgICBmcm9tIC4udG9vbHMub3V0cHV0X2F1dGhvcml6YXRpb24gaW1wb3J0IHRvb2xfc2NvcGVfYWxsb3dzCgo=",
+          "start": 25115
         },
         {
           "end": 26409,
@@ -23169,7 +23205,7 @@
         }
       ],
       "path": "src/discord/background_task.py",
-      "reason": "Merge of #62 with main: BackgroundTask holds conversation_id and task-owned progress_text/summary_text/followup_text rather than transport message objects; internal workflow execution and request_cancel settlement remain. Actual merged main6A/PR37 durable work admission bytes and skill delivery integration; both original owners preserved. | Merge of #58 with main: Merge of #42 with step 6B and main #40: Replace deferred publication gates with injected admitted durable progress summary and follow-up callbacks. PR37 integration: capture actual merged main/PR37 bytes and current named evidence; no qualification or independent approval claim. | 1.1.0: Odin 4.14 (#642): an aborted task records a skipped result for every step it never ran. | 1.1.1: Odin 4.16: list_knowledge reads the knowledge store in a worker thread (a write can hold its connection lock). | 1.4.0: Odin 4.20.0 (PR #671): knowledge results in background task summaries say how they matched (match_label). | 1.11.0: Odin 4.32.0 (PR #823, #800): neutral failure text and typed tracebacks; Odin 4.33.0 (PR #835, audio input): audio-aware results. | 1.13.0: Odin 4.37.0 (#764, #808, #782): a failed knowledge import fails its step, and a condition reads the complete earlier output. Odin 4.41.0 (PR #918) (#894): a skill's messages and files are delivered.",
+      "reason": "Merge of #62 with main: BackgroundTask holds conversation_id and task-owned progress_text/summary_text/followup_text rather than transport message objects; internal workflow execution and request_cancel settlement remain. Actual merged main6A/PR37 durable work admission bytes and skill delivery integration; both original owners preserved. | Merge of #58 with main: Merge of #42 with step 6B and main #40: Replace deferred publication gates with injected admitted durable progress summary and follow-up callbacks. PR37 integration: capture actual merged main/PR37 bytes and current named evidence; no qualification or independent approval claim. | 1.1.0: Odin 4.14 (#642): an aborted task records a skipped result for every step it never ran. | 1.1.1: Odin 4.16: list_knowledge reads the knowledge store in a worker thread (a write can hold its connection lock). | 1.4.0: Odin 4.20.0 (PR #671): knowledge results in background task summaries say how they matched (match_label). | 1.11.0: Odin 4.32.0 (PR #823, #800): neutral failure text and typed tracebacks; Odin 4.33.0 (PR #835, audio input): audio-aware results. | 1.13.0: Odin 4.37.0 (#764, #808, #782): a failed knowledge import fails its step, and a condition reads the complete earlier output. Odin 4.41.0 (PR #918) (#894): a skill's messages and files are delivered. | 1.13.1: Odin 4.41.1 (#187): the task is given the tools of the conversation that started it (current_tools), against which each step's final input is checked. It looked for them on the executor, where nothing had put them, so with a Codex model every skill and MCP step failed. A step is also compared with a limit on the request's tools before anything runs.",
       "release_status": "unreleased Phase 1",
       "review_deadline": "before Phase 1 merge",
       "reviewer": "pending Claude",
@@ -23178,7 +23214,8 @@
       "state": "pending",
       "test_sha256": {
         "tests/test_desktop_background_core.py": "695146bb16e1ee12f5ca27620e18b30a2f5abf3e77ee8e889a4ba7365ce435b1",
-        "tests/test_desktop_background_task_abort_skips.py": "5a72929920c1ce2dfc8b5ec5c0de909ae5bafdbcd903b58e5050df04b59f8382",
+        "tests/test_desktop_background_task_abort_skips.py": "92c67b98aa361a19bb02d0badfa35088252e1202785498371a36ca149684778a",
+        "tests/test_desktop_background_task_tools.py": "190cfff72faf23c426f9a35acbafdfa18b0a15f01d401fcabc2b52815b3abe65",
         "tests/test_desktop_hybrid_tie_policy.py": "ef1e100ecc0497b5645c6fc576747de4dcf128d6304ebe1e7378ecb14d3ebc3f",
         "tests/test_desktop_knowledge_event_loop_reads.py": "edd4ea86b3fa22a670ae8d974b36305a070646f107975d1ba10a2b08e206a172",
         "tests/test_desktop_odin_4410_background_task_failure_visibility.py": "0d1c4cd86472e772c00b5cb56e316c21a518e26474d6cc7081aab0eead2cf050",
@@ -23192,6 +23229,7 @@
       "tests": [
         "tests/test_desktop_background_core.py",
         "tests/test_desktop_background_task_abort_skips.py",
+        "tests/test_desktop_background_task_tools.py",
         "tests/test_desktop_hybrid_tie_policy.py",
         "tests/test_desktop_knowledge_event_loop_reads.py",
         "tests/test_desktop_odin_4410_background_task_failure_visibility.py",
@@ -24223,7 +24261,7 @@
       ]
     },
     {
-      "after_sha256": "baa365c629f1df9047f3a63a92b8395ffc4ff917e0e41a5319be3cac030881aa",
+      "after_sha256": "7a1735d89a8a69aaef787e87cb171b48811cc4c54f2b8e7aefb33f8780d84b86",
       "approval": "pending independent review",
       "backport": "Desktop boundary; applicability review pending",
       "before_sha256": "19511930ba65d4aaa46c01355d4a9e89889188740768e50113e6f38b33f0addd",
@@ -24346,9 +24384,9 @@
           "start": 33824
         },
         {
-          "end": 34295,
-          "new_base64": "ICAgICAgICAgICAgY29udmVyc2F0aW9uX2lkPW1lc3NhZ2UuY29udmVyc2F0aW9uX2lkLAogICAgICAgICAgICByZXF1ZXN0ZXI9bWVzc2FnZS5vd25lcl9pZCwKICAgICAgICAgICAgcmVxdWVzdGVyX2lkPW1lc3NhZ2Uub3duZXJfaWQsCg==",
-          "old_base64": "ICAgICAgICAgICAgY2hhbm5lbD1tZXNzYWdlLmNoYW5uZWwsCiAgICAgICAgICAgIHJlcXVlc3Rlcj1zdHIobWVzc2FnZS5hdXRob3IpLAogICAgICAgICAgICByZXF1ZXN0ZXJfaWQ9c3RyKG1lc3NhZ2UuYXV0aG9yLmlkKSwK",
+          "end": 34350,
+          "new_base64": "ICAgICAgICAgICAgY29udmVyc2F0aW9uX2lkPW1lc3NhZ2UuY29udmVyc2F0aW9uX2lkLAogICAgICAgICAgICByZXF1ZXN0ZXI9bWVzc2FnZS5vd25lcl9pZCwKICAgICAgICAgICAgcmVxdWVzdGVyX2lkPW1lc3NhZ2Uub3duZXJfaWQsCiAgICAgICAgICAgIGN1cnJlbnRfdG9vbHM9c2VsZi5fdG9vbF9jYXRhbG9nLm1lcmdlZF9kZWZpbml0aW9ucyBpZiBuZXN0ZWRfdmFsaWRhdGVkIGVsc2UgTm9uZSwK",
+          "old_base64": "ICAgICAgICAgICAgY2hhbm5lbD1tZXNzYWdlLmNoYW5uZWwsCiAgICAgICAgICAgIHJlcXVlc3Rlcj1zdHIobWVzc2FnZS5hdXRob3IpLAogICAgICAgICAgICByZXF1ZXN0ZXJfaWQ9c3RyKG1lc3NhZ2UuYXV0aG9yLmlkKSwKICAgICAgICAgICAgbmVzdGVkX3BheWxvYWRfdmFsaWRhdGVkPW5lc3RlZF92YWxpZGF0ZWQsCg==",
           "start": 34166
         },
         {
@@ -24785,7 +24823,7 @@
         }
       ],
       "path": "src/discord/native_tools/agents_tasks.py",
-      "reason": "Merge of #62 with main: _handle_delegate_task, _handle_start_loop, _handle_spawn_agent and child invocation context paths raise Phase 2 errors before accessing managers or synthetic request attributes. Actual merged main6A/PR37 durable work admission bytes and skill delivery integration; both original owners preserved. | Merge of #58 with main: Merge of #42 with step 6B and main #40: Restore actual agent task and loop creation using durable background request owners and shared work controls. | _handle_delegate_task, _handle_start_loop, _handle_spawn_agent and child invocation context paths raise Phase 2 errors before accessing managers or synthetic request attributes. PR37 integration: capture actual merged main/PR37 bytes and current named evidence; no qualification or independent approval claim. | 1.0.5: Loop end posts are kind loop_end (L20); task progress is not posted except a cancelled task's last line (L8); clear failures return ToolFailure (L11). | 1.2.0: Odin 4.17: a spawned agent's valid image marker becomes a typed ToolResult with image blocks (the MCP path) instead of the unsupported_agent_image refusal; a malformed marker is a malformed_image_result failure; Codex requests are measured where they are assembled. | 1.2.1: Odin 4.18: a delegated background task runs under its own cache ID (with_new_session on its runner), never the creator's. | 1.3.0: Odin 4.19.0 (PR #668, agents report up): spawn binds the receiver from the actual invoker (the agent's own tool cycle, else the conversation turn); agent-only tools join both agent catalogs; the report_to_parent handler. Desktop: a background request (is_background: schedules, loops, other durable work) has no receiver, matching Odin's id-0 proxies. | 1.5.0: Odin 4.21.0 (PR #672): start_loop's iteration callback asks for allow_empty_reply when the loop is silent, inside Desktop's admitted loop iteration. | 1.9.0: Odin 4.26.0 (#748, #746): the wait_for_agents handler parses return_when (default 'all', anything else refused) and, for 'any', hands the manager the authorized IDs whose durable result is terminal. | 1.11.0: Odin 4.32.0 (PR #823, #800): a model client gone mid-turn is a setup failure; Odin 4.33.0 (PR #835, audio input): agents hear audio. | 1.12.0: Odin 4.35.1 carry: spawn_agent and start_loop receipts mark a cut goal (_receipt_goal_preview, byte-identical to Odin's) | 1.13.0: Odin 4.37.0 (#813, #782, #842): an agent's model uses the owner's own effort and thinking choice, never another model's; a workflow condition can read an agent's whole result. Odin 4.41.0 (PR #918) (#894): tasks deliver what skills post.",
+      "reason": "Merge of #62 with main: _handle_delegate_task, _handle_start_loop, _handle_spawn_agent and child invocation context paths raise Phase 2 errors before accessing managers or synthetic request attributes. Actual merged main6A/PR37 durable work admission bytes and skill delivery integration; both original owners preserved. | Merge of #58 with main: Merge of #42 with step 6B and main #40: Restore actual agent task and loop creation using durable background request owners and shared work controls. | _handle_delegate_task, _handle_start_loop, _handle_spawn_agent and child invocation context paths raise Phase 2 errors before accessing managers or synthetic request attributes. PR37 integration: capture actual merged main/PR37 bytes and current named evidence; no qualification or independent approval claim. | 1.0.5: Loop end posts are kind loop_end (L20); task progress is not posted except a cancelled task's last line (L8); clear failures return ToolFailure (L11). | 1.2.0: Odin 4.17: a spawned agent's valid image marker becomes a typed ToolResult with image blocks (the MCP path) instead of the unsupported_agent_image refusal; a malformed marker is a malformed_image_result failure; Codex requests are measured where they are assembled. | 1.2.1: Odin 4.18: a delegated background task runs under its own cache ID (with_new_session on its runner), never the creator's. | 1.3.0: Odin 4.19.0 (PR #668, agents report up): spawn binds the receiver from the actual invoker (the agent's own tool cycle, else the conversation turn); agent-only tools join both agent catalogs; the report_to_parent handler. Desktop: a background request (is_background: schedules, loops, other durable work) has no receiver, matching Odin's id-0 proxies. | 1.5.0: Odin 4.21.0 (PR #672): start_loop's iteration callback asks for allow_empty_reply when the loop is silent, inside Desktop's admitted loop iteration. | 1.9.0: Odin 4.26.0 (#748, #746): the wait_for_agents handler parses return_when (default 'all', anything else refused) and, for 'any', hands the manager the authorized IDs whose durable result is terminal. | 1.11.0: Odin 4.32.0 (PR #823, #800): a model client gone mid-turn is a setup failure; Odin 4.33.0 (PR #835, audio input): agents hear audio. | 1.12.0: Odin 4.35.1 carry: spawn_agent and start_loop receipts mark a cut goal (_receipt_goal_preview, byte-identical to Odin's) | 1.13.0: Odin 4.37.0 (#813, #782, #842): an agent's model uses the owner's own effort and thinking choice, never another model's; a workflow condition can read an agent's whole result. Odin 4.41.0 (PR #918) (#894): tasks deliver what skills post. | 1.13.1: Odin 4.41.1 (#187): delegate_task hands the task the conversation's tool list instead of a flag that asked for a check without one.",
       "release_status": "unreleased Phase 1",
       "review_deadline": "before Phase 1 merge",
       "reviewer": "pending Claude",
@@ -24800,6 +24838,7 @@
         "tests/test_desktop_agent_reports.py": "c7ce3c25be4c4dfa96a621740e318ee137e1896223cd014acc6ea7dc904af9ce",
         "tests/test_desktop_agent_vision.py": "3c75ce2c30f074d5a454610648df42abd3956f7cbda7d87c5f1a83f8edc6c67d",
         "tests/test_desktop_background_core.py": "695146bb16e1ee12f5ca27620e18b30a2f5abf3e77ee8e889a4ba7365ce435b1",
+        "tests/test_desktop_background_task_tools.py": "190cfff72faf23c426f9a35acbafdfa18b0a15f01d401fcabc2b52815b3abe65",
         "tests/test_desktop_cache_session.py": "8952c4dc267daa886bd968699a33bd8836f778a389c1803646313ecb7eb32c6b",
         "tests/test_desktop_d17_parity_visibility.py": "41dc1b271cc63d43788dd4e77906c4d2e095cdd12648dfe2cb8c5e79d68ac024",
         "tests/test_desktop_odin_4260_cases.py": "988bf60e615b9773de7b8fa7988f222c3fbad0642bafb3924de6493441f828a4",
@@ -24823,6 +24862,7 @@
         "tests/test_desktop_agent_reports.py",
         "tests/test_desktop_agent_vision.py",
         "tests/test_desktop_background_core.py",
+        "tests/test_desktop_background_task_tools.py",
         "tests/test_desktop_cache_session.py",
         "tests/test_desktop_d17_parity_visibility.py",
         "tests/test_desktop_odin_4260_cases.py",
@@ -40565,6 +40605,63 @@
         "tests/test_desktop_effort_capabilities.py",
         "tests/test_desktop_odin_4250_cases.py",
         "tests/test_desktop_odin_4340_model_hints.py"
+      ]
+    },
+    {
+      "after_sha256": "3c66ab74ea687c7364d9018aea28628d94b906b68e0e7589be12c19d4d2e62fb",
+      "approval": "pending independent review",
+      "backport": "Desktop boundary; applicability review pending",
+      "before_sha256": "0f2a0a56c586179de4c9f9a722de67efd0c87629e2f884ea7da2f29e84cafb4d",
+      "contract": "What else a step lacks is still said by delegate_task in its own words.",
+      "date": "2026-10-04",
+      "dependency_assets": "see manifest closure",
+      "destination_commit": "pending parent commit/PR",
+      "evidence": "Exact bytes only; not test execution, qualification or approval",
+      "invariant": "Schema and existence checks only; they never authorize a call.",
+      "next_revisit": "next upstream release or weekly review",
+      "origin": "Odin to Desktop",
+      "owner": "Odin",
+      "patch": [
+        {
+          "end": 4948,
+          "new_base64": "ICAgIGRlZiBzY2hlbWFfb2YodGFyZ2V0LCBsYWJlbCk6Cg==",
+          "old_base64": "ICAgIGRlZiBjaGVjayh0YXJnZXQsIHBheWxvYWQsIGxhYmVsKToK",
+          "start": 4909
+        },
+        {
+          "end": 5124,
+          "new_base64": "ICAgICAgICByZXR1cm4gc2NoZW1hCgogICAgZGVmIGNoZWNrKHRhcmdldCwgcGF5bG9hZCwgbGFiZWwpOgogICAgICAgIHNjaGVtYSA9IHNjaGVtYV9vZih0YXJnZXQsIGxhYmVsKQo=",
+          "old_base64": "",
+          "start": 5124
+        },
+        {
+          "end": 7592,
+          "new_base64": "ICAgICAgICAgICAgaWYgbm90IGlzaW5zdGFuY2Uoc3RlcCwgZGljdCkgb3Igbm90IHN0ZXAuZ2V0KCJ0b29sX25hbWUiKToKICAgICAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgICAgIGlmIGlzaW5zdGFuY2Uoc3RlcC5nZXQoInRvb2xfaW5wdXQiKSwgZGljdCk6Cg==",
+          "old_base64": "ICAgICAgICAgICAgaWYgKAogICAgICAgICAgICAgICAgaXNpbnN0YW5jZShzdGVwLCBkaWN0KQogICAgICAgICAgICAgICAgYW5kIHN0ZXAuZ2V0KCJ0b29sX25hbWUiKQogICAgICAgICAgICAgICAgYW5kIGlzaW5zdGFuY2Uoc3RlcC5nZXQoInRvb2xfaW5wdXQiKSwgZGljdCkKICAgICAgICAgICAgKToK",
+          "start": 7418
+        },
+        {
+          "end": 7677,
+          "new_base64": "ICAgICAgICAgICAgZWxzZTogICMgd2l0aG91dCBpbnB1dCB0b28sIHRoZSB0b29sIG11c3QgYmUgb25lIG9mIHRoZSByZXF1ZXN0J3MKICAgICAgICAgICAgICAgIHNjaGVtYV9vZihzdGVwWyJ0b29sX25hbWUiXSwgZiJzdGVwIHtpfSB0b29sX2lucHV0IikK",
+          "old_base64": "",
+          "start": 7677
+        }
+      ],
+      "path": "src/tools/nested_payload.py",
+      "reason": "Desktop 1.13.1: Odin 4.41.1's file, unchanged (#187). A delegate_task step without input that names a tool the request does not have is refused when the task is created; the steps before it used to run first.",
+      "release_status": "unreleased Phase 1",
+      "review_deadline": "before Phase 1 merge",
+      "reviewer": "pending Claude",
+      "severity": "safety review required",
+      "source_commit": "cd7530906e9cfa10a0fa900247d7ce2a8bb33e25",
+      "state": "pending",
+      "test_sha256": {
+        "tests/test_desktop_background_task_tools.py": "190cfff72faf23c426f9a35acbafdfa18b0a15f01d401fcabc2b52815b3abe65",
+        "tests/test_strict_nested_payload.py": "d3d052c1557ebfbfb15635a3d403b07e913aa237327c9db4f3dde93d5239ee44"
+      },
+      "tests": [
+        "tests/test_desktop_background_task_tools.py",
+        "tests/test_strict_nested_payload.py"
       ]
     },
     {
@@ -57391,7 +57488,7 @@
       ]
     },
     {
-      "after_sha256": "5a72929920c1ce2dfc8b5ec5c0de909ae5bafdbcd903b58e5050df04b59f8382",
+      "after_sha256": "92c67b98aa361a19bb02d0badfa35088252e1202785498371a36ca149684778a",
       "approval": "pending independent review",
       "backport": "Desktop boundary; applicability review pending",
       "before_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -57407,13 +57504,13 @@
       "patch": [
         {
           "end": 0,
-          "new_base64": "IiIiQWJvcnRlZCB3b3JrZmxvd3MgcmV0YWluIGEgcmVzdWx0IGZvciBldmVyeSB1bmV4ZWN1dGVkIHRyYWlsaW5nIHN0ZXAgKE9kaW4gNC4xNCAjNjQyLCBjYXJyaWVkKS4KCk9kaW4ncyBjYXNlcywgb24gRGVza3RvcCdzIHRhc2s6IGl0IHJlcG9ydHMgdG8gYSBjb252ZXJzYXRpb24gdGhyb3VnaCBpdHMgcHVibGlzaGVyLCBub3QgdG8gYQpEaXNjb3JkIGNoYW5uZWwsIHNvIHRoZSBwcm9ncmVzcyBhbmQgc3VtbWFyeSB0ZXh0cyBhcmUgcmVhZCBmcm9tIHdoYXQgaXQgcHVibGlzaGVzLgoiIiIKCmZyb20gdW5pdHRlc3QubW9jayBpbXBvcnQgQXN5bmNNb2NrLCBNYWdpY01vY2ssIHBhdGNoCgppbXBvcnQgcHl0ZXN0Cgpmcm9tIHNyYy5kaXNjb3JkLmJhY2tncm91bmRfdGFzayBpbXBvcnQgQmFja2dyb3VuZFRhc2ssIF9zZW5kX3Byb2dyZXNzLCBydW5fYmFja2dyb3VuZF90YXNrCmZyb20gc3JjLnRvb2xzLnJlc3VsdF92YWxpZGF0b3IgaW1wb3J0IFRvb2xSZXN1bHQKCgpkZWYgbWFrZV90YXNrKHN0ZXBzKToKICAgIHRhc2sgPSBCYWNrZ3JvdW5kVGFzaygidDEiLCAiYWJvcnQgdGVzdCIsIHN0ZXBzLCAiY29udmVyc2F0aW9uIiwgIm93bmVyIikKICAgIHB1Ymxpc2hlZCA9IFtdCgogICAgYXN5bmMgZGVmIHB1Ymxpc2goa2luZCwgdGV4dCk6CiAgICAgICAgcHVibGlzaGVkLmFwcGVuZCgoa2luZCwgdGV4dCkpCgogICAgdGFzay5wdWJsaXNoID0gcHVibGlzaAogICAgcmV0dXJuIHRhc2ssIHB1Ymxpc2hlZAoKCkBweXRlc3QubWFyay5wYXJhbWV0cml6ZSgiZmFpbHVyZSIsIFsic3RydWN0dXJlZCIsICJzdHJpbmciLCAiZXhjZXB0aW9uIiwgImJsb2NrZWQiLCAiaW52YWxpZCJdKQphc3luYyBkZWYgdGVzdF9hYm9ydF9yZWNvcmRzX3RyYWlsaW5nX3NraXBfYW5kX2NvdW50c19pdChmYWlsdXJlKToKICAgIHN0ZXBzID0gWwogICAgICAgIHsidG9vbF9uYW1lIjogInJ1bl9jb21tYW5kIiwgInRvb2xfaW5wdXQiOiB7ImNvbW1hbmQiOiBmInN0ZXB7aX0ifSwKICAgICAgICAgImRlc2NyaXB0aW9uIjogZiJzdGVwIHtpfSJ9CiAgICAgICAgZm9yIGkgaW4gcmFuZ2UoMykKICAgIF0KICAgIG91dHB1dHMgPSBbInJlYWR5Il0KICAgIGlmIGZhaWx1cmUgPT0gInN0cnVjdHVyZWQiOgogICAgICAgIG91dHB1dHMuYXBwZW5kKFRvb2xSZXN1bHQob3V0cHV0PSJmYWlsZWQiLCBvaz1GYWxzZSwgdG9vbF9uYW1lPSJydW5fY29tbWFuZCIpKQogICAgZWxpZiBmYWlsdXJlID09ICJzdHJpbmciOgogICAgICAgIG91dHB1dHMuYXBwZW5kKCJFcnJvciBleGVjdXRpbmcgcnVuX2NvbW1hbmQ6IGZhaWxlZCIpCiAgICBlbGlmIGZhaWx1cmUgPT0gImV4Y2VwdGlvbiI6CiAgICAgICAgb3V0cHV0cy5hcHBlbmQoUnVudGltZUVycm9yKCJmYWlsZWQiKSkKICAgIGVsaWYgZmFpbHVyZSA9PSAiYmxvY2tlZCI6CiAgICAgICAgc3RlcHNbMV1bInRvb2xfbmFtZSJdID0gImRlbGVnYXRlX3Rhc2siCiAgICBlbGlmIGZhaWx1cmUgPT0gImludmFsaWQiOgogICAgICAgIHN0ZXBzWzFdWyJ0b29sX2lucHV0Il0gPSB7fQoKICAgIHRhc2ssIHB1Ymxpc2hlZCA9IG1ha2VfdGFzayhzdGVwcykKICAgIGV4ZWN1dG9yID0gTWFnaWNNb2NrKCkKICAgIGV4ZWN1dG9yLmNoZWNrX3Blcm1pc3Npb24ucmV0dXJuX3ZhbHVlID0gTm9uZQogICAgaWYgZmFpbHVyZSA9PSAiaW52YWxpZCI6CiAgICAgICAgdGFzay5uZXN0ZWRfcGF5bG9hZF92YWxpZGF0ZWQgPSBUcnVlCiAgICAgICAgZXhlY3V0b3IuX3Rvb2xfY2F0YWxvZy5tZXJnZWRfZGVmaW5pdGlvbnMucmV0dXJuX3ZhbHVlID0gWwogICAgICAgICAgICB7Im5hbWUiOiAicnVuX2NvbW1hbmQiLCAiaW5wdXRfc2NoZW1hIjogewogICAgICAgICAgICAgICAgInR5cGUiOiAib2JqZWN0IiwgInJlcXVpcmVkIjogWyJjb21tYW5kIl0sCiAgICAgICAgICAgICAgICAicHJvcGVydGllcyI6IHsiY29tbWFuZCI6IHsidHlwZSI6ICJzdHJpbmcifX0sCiAgICAgICAgICAgIH19CiAgICAgICAgXQoKICAgIGV4ZWN1dGUgPSBBc3luY01vY2soc2lkZV9lZmZlY3Q9b3V0cHV0cykKICAgIHdpdGggcGF0Y2goInNyYy5kaXNjb3JkLmJhY2tncm91bmRfdGFzay5fZXhlY3V0ZV90b29sIiwgZXhlY3V0ZSk6CiAgICAgICAgYXdhaXQgcnVuX2JhY2tncm91bmRfdGFzayh0YXNrLCBleGVjdXRvciwgTWFnaWNNb2NrKCkpCgogICAgYXNzZXJ0IHRhc2suc3RhdHVzID09ICJmYWlsZWQiCiAgICBhc3NlcnQgW3Iuc3RhdHVzIGZvciByIGluIHRhc2sucmVzdWx0c10gPT0gWyJvayIsICJlcnJvciIsICJza2lwcGVkIl0KICAgIGFzc2VydCBbci5pbmRleCBmb3IgciBpbiB0YXNrLnJlc3VsdHNdID09IFswLCAxLCAyXQogICAgdHJhaWxpbmcgPSB0YXNrLnJlc3VsdHNbMl0KICAgIGFzc2VydCAodHJhaWxpbmcudG9vbF9uYW1lLCB0cmFpbGluZy5kZXNjcmlwdGlvbikgPT0gKCJydW5fY29tbWFuZCIsICJzdGVwIDIiKQogICAgYXNzZXJ0ICJhYm9ydGVkIiBpbiB0cmFpbGluZy5vdXRwdXQubG93ZXIoKQogICAgYXNzZXJ0IHRyYWlsaW5nLmVsYXBzZWRfbXMgPT0gMAogICAgYXNzZXJ0IGV4ZWN1dGUuYXdhaXRfY291bnQgPT0gKDEgaWYgZmFpbHVyZSBpbiAoImJsb2NrZWQiLCAiaW52YWxpZCIpIGVsc2UgMikKICAgIHN1bW1hcnkgPSAiICIuam9pbih0ZXh0IGZvciBraW5kLCB0ZXh0IGluIHB1Ymxpc2hlZCBpZiBraW5kID09ICJzdW1tYXJ5IikKICAgIGFzc2VydCAiVGFzayBhYm9ydGVkIGFmdGVyIDIgb2YgMyBzdGVwcyIgaW4gc3VtbWFyeSBhbmQgIjEgc3RlcChzKSBza2lwcGVkLiIgaW4gc3VtbWFyeQogICAgYXdhaXQgX3NlbmRfcHJvZ3Jlc3ModGFzaywgTm9uZSkKICAgIGFzc2VydCAiT0s6IDEgfCBFcnJvcnM6IDEgfCBTa2lwcGVkOiAxIiBpbiB0YXNrLnByb2dyZXNzX3RleHQKICAgIGFzc2VydCAiU3RlcCAzIChzdGVwIDIpIiBpbiB0YXNrLnByb2dyZXNzX3RleHQKCgphc3luYyBkZWYgdGVzdF9hYm9ydF9yZXRhaW5zX2NvbmRpdGlvbl9za2lwX2FuZF9tdWx0aXBsZV90YWlsX3N0ZXBzKCk6CiAgICB0YXNrLCBfID0gbWFrZV90YXNrKFsKICAgICAgICB7InRvb2xfbmFtZSI6ICJydW5fY29tbWFuZCIsICJjb25kaXRpb24iOiAiYWJzZW50In0sCiAgICAgICAgeyJ0b29sX25hbWUiOiAicnVuX2NvbW1hbmQifSwKICAgICAgICB7InRvb2xfbmFtZSI6ICJydW5fY29tbWFuZCJ9LAogICAgICAgIHsidG9vbF9uYW1lIjogInJ1bl9jb21tYW5kIn0sCiAgICBdKQogICAgZXhlY3V0ZSA9IEFzeW5jTW9jayhyZXR1cm5fdmFsdWU9IkVycm9yOiBmYWlsZWQiKQogICAgd2l0aCBwYXRjaCgic3JjLmRpc2NvcmQuYmFja2dyb3VuZF90YXNrLl9leGVjdXRlX3Rvb2wiLCBleGVjdXRlKToKICAgICAgICBhd2FpdCBydW5fYmFja2dyb3VuZF90YXNrKHRhc2ssIE1hZ2ljTW9jaygpLCBNYWdpY01vY2soKSkKICAgIGFzc2VydCBbci5zdGF0dXMgZm9yIHIgaW4gdGFzay5yZXN1bHRzXSA9PSBbInNraXBwZWQiLCAiZXJyb3IiLCAic2tpcHBlZCIsICJza2lwcGVkIl0KICAgIGFzc2VydCBbci5pbmRleCBmb3IgciBpbiB0YXNrLnJlc3VsdHNdID09IFswLCAxLCAyLCAzXQogICAgYXNzZXJ0IHRhc2sucmVzdWx0c1swXS5vdXRwdXQgPT0gIkNvbmRpdGlvbiBub3QgbWV0OiBhYnNlbnQiCgoKYXN5bmMgZGVmIHRlc3RfY29udGludWVfZXJyb3JfZG9lc19ub3Rfc2tpcF90YWlsKCk6CiAgICB0YXNrLCBfID0gbWFrZV90YXNrKFsKICAgICAgICB7InRvb2xfbmFtZSI6ICJydW5fY29tbWFuZCIsICJvbl9mYWlsdXJlIjogImNvbnRpbnVlIn0sCiAgICAgICAgeyJ0b29sX25hbWUiOiAicnVuX2NvbW1hbmQifSwKICAgIF0pCiAgICBleGVjdXRlID0gQXN5bmNNb2NrKHNpZGVfZWZmZWN0PVsiRXJyb3I6IGZhaWxlZCIsICJyZWFkeSJdKQogICAgd2l0aCBwYXRjaCgic3JjLmRpc2NvcmQuYmFja2dyb3VuZF90YXNrLl9leGVjdXRlX3Rvb2wiLCBleGVjdXRlKToKICAgICAgICBhd2FpdCBydW5fYmFja2dyb3VuZF90YXNrKHRhc2ssIE1hZ2ljTW9jaygpLCBNYWdpY01vY2soKSkKICAgIGFzc2VydCB0YXNrLnN0YXR1cyA9PSAiY29tcGxldGVkIgogICAgYXNzZXJ0IFtyLnN0YXR1cyBmb3IgciBpbiB0YXNrLnJlc3VsdHNdID09IFsiZXJyb3IiLCAib2siXQogICAgYXNzZXJ0IGV4ZWN1dGUuYXdhaXRfY291bnQgPT0gMgo=",
+          "new_base64": "IiIiQWJvcnRlZCB3b3JrZmxvd3MgcmV0YWluIGEgcmVzdWx0IGZvciBldmVyeSB1bmV4ZWN1dGVkIHRyYWlsaW5nIHN0ZXAgKE9kaW4gNC4xNCAjNjQyLCBjYXJyaWVkKS4KCk9kaW4ncyBjYXNlcywgb24gRGVza3RvcCdzIHRhc2s6IGl0IHJlcG9ydHMgdG8gYSBjb252ZXJzYXRpb24gdGhyb3VnaCBpdHMgcHVibGlzaGVyLCBub3QgdG8gYQpEaXNjb3JkIGNoYW5uZWwsIHNvIHRoZSBwcm9ncmVzcyBhbmQgc3VtbWFyeSB0ZXh0cyBhcmUgcmVhZCBmcm9tIHdoYXQgaXQgcHVibGlzaGVzLgoiIiIKCmZyb20gdW5pdHRlc3QubW9jayBpbXBvcnQgQXN5bmNNb2NrLCBNYWdpY01vY2ssIHBhdGNoCgppbXBvcnQgcHl0ZXN0Cgpmcm9tIHNyYy5kaXNjb3JkLmJhY2tncm91bmRfdGFzayBpbXBvcnQgQmFja2dyb3VuZFRhc2ssIF9zZW5kX3Byb2dyZXNzLCBydW5fYmFja2dyb3VuZF90YXNrCmZyb20gc3JjLnRvb2xzLnJlc3VsdF92YWxpZGF0b3IgaW1wb3J0IFRvb2xSZXN1bHQKCgpkZWYgbWFrZV90YXNrKHN0ZXBzKToKICAgIHRhc2sgPSBCYWNrZ3JvdW5kVGFzaygidDEiLCAiYWJvcnQgdGVzdCIsIHN0ZXBzLCAiY29udmVyc2F0aW9uIiwgIm93bmVyIikKICAgIHB1Ymxpc2hlZCA9IFtdCgogICAgYXN5bmMgZGVmIHB1Ymxpc2goa2luZCwgdGV4dCk6CiAgICAgICAgcHVibGlzaGVkLmFwcGVuZCgoa2luZCwgdGV4dCkpCgogICAgdGFzay5wdWJsaXNoID0gcHVibGlzaAogICAgcmV0dXJuIHRhc2ssIHB1Ymxpc2hlZAoKCkBweXRlc3QubWFyay5wYXJhbWV0cml6ZSgiZmFpbHVyZSIsIFsic3RydWN0dXJlZCIsICJzdHJpbmciLCAiZXhjZXB0aW9uIiwgImJsb2NrZWQiLCAiaW52YWxpZCJdKQphc3luYyBkZWYgdGVzdF9hYm9ydF9yZWNvcmRzX3RyYWlsaW5nX3NraXBfYW5kX2NvdW50c19pdChmYWlsdXJlKToKICAgIHN0ZXBzID0gWwogICAgICAgIHsidG9vbF9uYW1lIjogInJ1bl9jb21tYW5kIiwgInRvb2xfaW5wdXQiOiB7ImNvbW1hbmQiOiBmInN0ZXB7aX0ifSwKICAgICAgICAgImRlc2NyaXB0aW9uIjogZiJzdGVwIHtpfSJ9CiAgICAgICAgZm9yIGkgaW4gcmFuZ2UoMykKICAgIF0KICAgIG91dHB1dHMgPSBbInJlYWR5Il0KICAgIGlmIGZhaWx1cmUgPT0gInN0cnVjdHVyZWQiOgogICAgICAgIG91dHB1dHMuYXBwZW5kKFRvb2xSZXN1bHQob3V0cHV0PSJmYWlsZWQiLCBvaz1GYWxzZSwgdG9vbF9uYW1lPSJydW5fY29tbWFuZCIpKQogICAgZWxpZiBmYWlsdXJlID09ICJzdHJpbmciOgogICAgICAgIG91dHB1dHMuYXBwZW5kKCJFcnJvciBleGVjdXRpbmcgcnVuX2NvbW1hbmQ6IGZhaWxlZCIpCiAgICBlbGlmIGZhaWx1cmUgPT0gImV4Y2VwdGlvbiI6CiAgICAgICAgb3V0cHV0cy5hcHBlbmQoUnVudGltZUVycm9yKCJmYWlsZWQiKSkKICAgIGVsaWYgZmFpbHVyZSA9PSAiYmxvY2tlZCI6CiAgICAgICAgc3RlcHNbMV1bInRvb2xfbmFtZSJdID0gImRlbGVnYXRlX3Rhc2siCiAgICBlbGlmIGZhaWx1cmUgPT0gImludmFsaWQiOgogICAgICAgIHN0ZXBzWzFdWyJ0b29sX2lucHV0Il0gPSB7fQoKICAgIHRhc2ssIHB1Ymxpc2hlZCA9IG1ha2VfdGFzayhzdGVwcykKICAgIGV4ZWN1dG9yID0gTWFnaWNNb2NrKCkKICAgIGV4ZWN1dG9yLmNoZWNrX3Blcm1pc3Npb24ucmV0dXJuX3ZhbHVlID0gTm9uZQogICAgaWYgZmFpbHVyZSA9PSAiaW52YWxpZCI6CiAgICAgICAgdGFzay5jdXJyZW50X3Rvb2xzID0gbGFtYmRhOiBbCiAgICAgICAgICAgIHsibmFtZSI6ICJydW5fY29tbWFuZCIsICJpbnB1dF9zY2hlbWEiOiB7CiAgICAgICAgICAgICAgICAidHlwZSI6ICJvYmplY3QiLCAicmVxdWlyZWQiOiBbImNvbW1hbmQiXSwKICAgICAgICAgICAgICAgICJwcm9wZXJ0aWVzIjogeyJjb21tYW5kIjogeyJ0eXBlIjogInN0cmluZyJ9fSwKICAgICAgICAgICAgfX0KICAgICAgICBdCgogICAgZXhlY3V0ZSA9IEFzeW5jTW9jayhzaWRlX2VmZmVjdD1vdXRwdXRzKQogICAgd2l0aCBwYXRjaCgic3JjLmRpc2NvcmQuYmFja2dyb3VuZF90YXNrLl9leGVjdXRlX3Rvb2wiLCBleGVjdXRlKToKICAgICAgICBhd2FpdCBydW5fYmFja2dyb3VuZF90YXNrKHRhc2ssIGV4ZWN1dG9yLCBNYWdpY01vY2soKSkKCiAgICBhc3NlcnQgdGFzay5zdGF0dXMgPT0gImZhaWxlZCIKICAgIGFzc2VydCBbci5zdGF0dXMgZm9yIHIgaW4gdGFzay5yZXN1bHRzXSA9PSBbIm9rIiwgImVycm9yIiwgInNraXBwZWQiXQogICAgYXNzZXJ0IFtyLmluZGV4IGZvciByIGluIHRhc2sucmVzdWx0c10gPT0gWzAsIDEsIDJdCiAgICB0cmFpbGluZyA9IHRhc2sucmVzdWx0c1syXQogICAgYXNzZXJ0ICh0cmFpbGluZy50b29sX25hbWUsIHRyYWlsaW5nLmRlc2NyaXB0aW9uKSA9PSAoInJ1bl9jb21tYW5kIiwgInN0ZXAgMiIpCiAgICBhc3NlcnQgImFib3J0ZWQiIGluIHRyYWlsaW5nLm91dHB1dC5sb3dlcigpCiAgICBhc3NlcnQgdHJhaWxpbmcuZWxhcHNlZF9tcyA9PSAwCiAgICBhc3NlcnQgZXhlY3V0ZS5hd2FpdF9jb3VudCA9PSAoMSBpZiBmYWlsdXJlIGluICgiYmxvY2tlZCIsICJpbnZhbGlkIikgZWxzZSAyKQogICAgc3VtbWFyeSA9ICIgIi5qb2luKHRleHQgZm9yIGtpbmQsIHRleHQgaW4gcHVibGlzaGVkIGlmIGtpbmQgPT0gInN1bW1hcnkiKQogICAgYXNzZXJ0ICJUYXNrIGFib3J0ZWQgYWZ0ZXIgMiBvZiAzIHN0ZXBzIiBpbiBzdW1tYXJ5IGFuZCAiMSBzdGVwKHMpIHNraXBwZWQuIiBpbiBzdW1tYXJ5CiAgICBhd2FpdCBfc2VuZF9wcm9ncmVzcyh0YXNrLCBOb25lKQogICAgYXNzZXJ0ICJPSzogMSB8IEVycm9yczogMSB8IFNraXBwZWQ6IDEiIGluIHRhc2sucHJvZ3Jlc3NfdGV4dAogICAgYXNzZXJ0ICJTdGVwIDMgKHN0ZXAgMikiIGluIHRhc2sucHJvZ3Jlc3NfdGV4dAoKCmFzeW5jIGRlZiB0ZXN0X2Fib3J0X3JldGFpbnNfY29uZGl0aW9uX3NraXBfYW5kX211bHRpcGxlX3RhaWxfc3RlcHMoKToKICAgIHRhc2ssIF8gPSBtYWtlX3Rhc2soWwogICAgICAgIHsidG9vbF9uYW1lIjogInJ1bl9jb21tYW5kIiwgImNvbmRpdGlvbiI6ICJhYnNlbnQifSwKICAgICAgICB7InRvb2xfbmFtZSI6ICJydW5fY29tbWFuZCJ9LAogICAgICAgIHsidG9vbF9uYW1lIjogInJ1bl9jb21tYW5kIn0sCiAgICAgICAgeyJ0b29sX25hbWUiOiAicnVuX2NvbW1hbmQifSwKICAgIF0pCiAgICBleGVjdXRlID0gQXN5bmNNb2NrKHJldHVybl92YWx1ZT0iRXJyb3I6IGZhaWxlZCIpCiAgICB3aXRoIHBhdGNoKCJzcmMuZGlzY29yZC5iYWNrZ3JvdW5kX3Rhc2suX2V4ZWN1dGVfdG9vbCIsIGV4ZWN1dGUpOgogICAgICAgIGF3YWl0IHJ1bl9iYWNrZ3JvdW5kX3Rhc2sodGFzaywgTWFnaWNNb2NrKCksIE1hZ2ljTW9jaygpKQogICAgYXNzZXJ0IFtyLnN0YXR1cyBmb3IgciBpbiB0YXNrLnJlc3VsdHNdID09IFsic2tpcHBlZCIsICJlcnJvciIsICJza2lwcGVkIiwgInNraXBwZWQiXQogICAgYXNzZXJ0IFtyLmluZGV4IGZvciByIGluIHRhc2sucmVzdWx0c10gPT0gWzAsIDEsIDIsIDNdCiAgICBhc3NlcnQgdGFzay5yZXN1bHRzWzBdLm91dHB1dCA9PSAiQ29uZGl0aW9uIG5vdCBtZXQ6IGFic2VudCIKCgphc3luYyBkZWYgdGVzdF9jb250aW51ZV9lcnJvcl9kb2VzX25vdF9za2lwX3RhaWwoKToKICAgIHRhc2ssIF8gPSBtYWtlX3Rhc2soWwogICAgICAgIHsidG9vbF9uYW1lIjogInJ1bl9jb21tYW5kIiwgIm9uX2ZhaWx1cmUiOiAiY29udGludWUifSwKICAgICAgICB7InRvb2xfbmFtZSI6ICJydW5fY29tbWFuZCJ9LAogICAgXSkKICAgIGV4ZWN1dGUgPSBBc3luY01vY2soc2lkZV9lZmZlY3Q9WyJFcnJvcjogZmFpbGVkIiwgInJlYWR5Il0pCiAgICB3aXRoIHBhdGNoKCJzcmMuZGlzY29yZC5iYWNrZ3JvdW5kX3Rhc2suX2V4ZWN1dGVfdG9vbCIsIGV4ZWN1dGUpOgogICAgICAgIGF3YWl0IHJ1bl9iYWNrZ3JvdW5kX3Rhc2sodGFzaywgTWFnaWNNb2NrKCksIE1hZ2ljTW9jaygpKQogICAgYXNzZXJ0IHRhc2suc3RhdHVzID09ICJjb21wbGV0ZWQiCiAgICBhc3NlcnQgW3Iuc3RhdHVzIGZvciByIGluIHRhc2sucmVzdWx0c10gPT0gWyJlcnJvciIsICJvayJdCiAgICBhc3NlcnQgZXhlY3V0ZS5hd2FpdF9jb3VudCA9PSAyCg==",
           "old_base64": "",
           "start": 0
         }
       ],
       "path": "tests/test_desktop_background_task_abort_skips.py",
-      "reason": "Odin 4.14's #642 tests on Desktop's task (conversation and publisher instead of a Discord channel).",
+      "reason": "Odin 4.14's #642 tests on Desktop's task (conversation and publisher instead of a Discord channel). | 1.13.1: Odin 4.41.1 (#187): the invalid step's tools come with the task.",
       "release_status": "unreleased Phase 1",
       "review_deadline": "before Phase 1 merge",
       "reviewer": "pending Claude",
@@ -57421,10 +57518,47 @@
       "source_commit": "cd7530906e9cfa10a0fa900247d7ce2a8bb33e25",
       "state": "pending",
       "test_sha256": {
-        "tests/test_desktop_background_task_abort_skips.py": "5a72929920c1ce2dfc8b5ec5c0de909ae5bafdbcd903b58e5050df04b59f8382"
+        "tests/test_desktop_background_task_abort_skips.py": "92c67b98aa361a19bb02d0badfa35088252e1202785498371a36ca149684778a"
       },
       "tests": [
         "tests/test_desktop_background_task_abort_skips.py"
+      ]
+    },
+    {
+      "after_sha256": "190cfff72faf23c426f9a35acbafdfa18b0a15f01d401fcabc2b52815b3abe65",
+      "approval": "pending independent review",
+      "backport": "Desktop boundary; applicability review pending",
+      "before_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "contract": "The delegate_task call has the form in which a Codex request hands it over: checked against that request's tools, and marked so.",
+      "date": "2026-10-04",
+      "dependency_assets": "see manifest closure",
+      "destination_commit": "pending parent commit/PR",
+      "evidence": "Exact bytes only; not test execution, qualification or approval",
+      "invariant": "Test evidence only; no live profile, account, host or service is used.",
+      "next_revisit": "next upstream release or weekly review",
+      "origin": "Desktop foundation",
+      "owner": "Claude",
+      "patch": [
+        {
+          "end": 0,
+          "new_base64": "IiIiQSBkZWxlZ2F0ZWQgdGFzayBydW5zIHRoZSB0b29scyBpdHMgY29udmVyc2F0aW9uIGhhczogc2tpbGxzIGFuZCBNQ1AgdG9vbHMgdG9vIChPZGluIDQuNDEuMSkuCgpXaXRoIGEgQ29kZXggbW9kZWwgZXZlcnkgc3RlcCB0aGF0IG5hbWVkIG9uZSBmYWlsZWQgd2l0aCAic2VsZWN0cyB1bmtub3duIHRvb2wiOiB0aGUgdGFzayBsb29rZWQKZm9yIHRoZSBjb252ZXJzYXRpb24ncyB0b29scyB3aGVyZSBub3RoaW5nIGhhZCBldmVyIHB1dCB0aGVtLiBUaGVzZSB0ZXN0cyBnbyB0aHJvdWdoIHRoZSByZWFsCmNvcmUsIGEgcmVhbCBza2lsbCBhbmQgYSByZWFsIE1DUCBzZXJ2ZXIuCiIiIgoKZnJvbSBfX2Z1dHVyZV9fIGltcG9ydCBhbm5vdGF0aW9ucwoKaW1wb3J0IGFzeW5jaW8KaW1wb3J0IGpzb24KaW1wb3J0IHN5cwpmcm9tIHBhdGhsaWIgaW1wb3J0IFBhdGgKZnJvbSB1bml0dGVzdC5tb2NrIGltcG9ydCBBc3luY01vY2ssIE1hZ2ljTW9jawoKaW1wb3J0IHB5dGVzdAoKZnJvbSBzcmMuZGlzY29yZC5iYWNrZ3JvdW5kX3Rhc2sgaW1wb3J0IHJ1bl9iYWNrZ3JvdW5kX3Rhc2sKZnJvbSBzcmMubGxtLnN0cmljdF90b29sX2FkYXB0ZXIgaW1wb3J0IGNvbXBpbGVfY2F0YWxvZwpmcm9tIHNyYy50b29scy5vdXRwdXRfYXV0aG9yaXphdGlvbiBpbXBvcnQgcmVxdWVzdF90b29sX3Njb3BlCmZyb20gc3JjLnRvb2xzLnJlZ2lzdHJ5IGltcG9ydCBUT09MUwpmcm9tIHRlc3RzLmRlc2t0b3BfYWRhcHRlcnMuY2FycnlfNDQxMCBpbXBvcnQgYmFja2dyb3VuZF90YXNrCmZyb20gdGVzdHMudGVzdF9kZXNrdG9wX2JhY2tncm91bmRfY29yZSBpbXBvcnQgVG9vbFByb3ZpZGVyLCBjbGVhbnVwLCBzZXNzaW9uCmZyb20gdGVzdHMudGVzdF9kZXNrdG9wX2NvcmVfbGlmZWN5Y2xlIGltcG9ydCByZXF1ZXN0CmZyb20gdGVzdHMudGVzdF9kZXNrdG9wX3JlcXVlc3RfY29yZSBpbXBvcnQgc2V0dGxlZAoKQ09VTlRfU0tJTEwgPSAnJycKU0tJTExfREVGSU5JVElPTiA9IHsibmFtZSI6ICJjb3VudF90byIsICJkZXNjcmlwdGlvbiI6ICJDb3VudCB0byBhIG51bWJlci4iLCAiaW5wdXRfc2NoZW1hIjogewogICAgInR5cGUiOiAib2JqZWN0IiwgInByb3BlcnRpZXMiOiB7ImNvdW50IjogeyJ0eXBlIjogImludGVnZXIifX0sICJyZXF1aXJlZCI6IFsiY291bnQiXX19CmFzeW5jIGRlZiBleGVjdXRlKGlucCwgY29udGV4dCk6CiAgICBhd2FpdCBjb250ZXh0LnBvc3RfbWVzc2FnZShmImNvdW50ZWQgdG8ge2lucFsnY291bnQnXX0iKQogICAgcmV0dXJuICJkb25lIgonJycKCldBSVRfU0tJTEwgPSAnJycKaW1wb3J0IGFzeW5jaW8KZnJvbSBwYXRobGliIGltcG9ydCBQYXRoClNLSUxMX0RFRklOSVRJT04gPSB7Im5hbWUiOiAid2FpdF9mb3JfZmlsZSIsICJkZXNjcmlwdGlvbiI6ICJXYWl0IGZvciBhIGZpbGUuIiwgImlucHV0X3NjaGVtYSI6IHsKICAgICJ0eXBlIjogIm9iamVjdCIsICJwcm9wZXJ0aWVzIjogeyJwYXRoIjogeyJ0eXBlIjogInN0cmluZyJ9fSwgInJlcXVpcmVkIjogWyJwYXRoIl19fQphc3luYyBkZWYgZXhlY3V0ZShpbnAsIGNvbnRleHQpOgogICAgd2hpbGUgbm90IFBhdGgoaW5wWyJwYXRoIl0pLmV4aXN0cygpOgogICAgICAgIGF3YWl0IGFzeW5jaW8uc2xlZXAoMC4wMikKICAgIHJldHVybiAiaXQgaXMgdGhlcmUiCicnJwoKCmRlZiBhc19jb2RleF9zZW5kcyh0b29scywgc3RlcHMpOgogICAgIiIiVGhlIGFyZ3VtZW50cyBhcyB0aGV5IGxlYXZlIGEgQ29kZXggcmVxdWVzdDogY2hlY2tlZCBhZ2FpbnN0IGl0cyB0b29scywgYW5kIG1hcmtlZCBzby4KICAgIENvZGV4IHNlbmRzIGV2ZXJ5IGZpZWxkLCBudWxsIGZvciBvbmUgaXQgbGVhdmVzIG91dC4iIiIKICAgIGFkYXB0ZXIgPSBjb21waWxlX2NhdGFsb2codG9vbHMpCiAgICBzY2hlbWEgPSBuZXh0KHRbInBhcmFtZXRlcnMiXSBmb3IgdCBpbiBhZGFwdGVyLndpcmVfdG9vbHMgaWYgdFsibmFtZSJdID09ICJkZWxlZ2F0ZV90YXNrIikKICAgIHVuc2V0ID0gZGljdC5mcm9ta2V5cyhzY2hlbWFbInByb3BlcnRpZXMiXVsic3RlcHMiXVsiaXRlbXMiXVsicHJvcGVydGllcyJdKQogICAgcmV0dXJuIGFkYXB0ZXIuYWNjZXB0KCJkZWxlZ2F0ZV90YXNrIiwgewogICAgICAgICoqZGljdC5mcm9ta2V5cyhzY2hlbWFbInByb3BlcnRpZXMiXSksCiAgICAgICAgImRlc2NyaXB0aW9uIjogImNvdW50IiwKICAgICAgICAic3RlcHMiOiBbeyoqdW5zZXQsICJ0b29sX25hbWUiOiBuYW1lLAogICAgICAgICAgICAgICAgICAgInRvb2xfaW5wdXQiOiBOb25lIGlmIHRvb2xfaW5wdXQgaXMgTm9uZSBlbHNlIGpzb24uZHVtcHModG9vbF9pbnB1dCl9CiAgICAgICAgICAgICAgICAgIGZvciBuYW1lLCB0b29sX2lucHV0IGluIHN0ZXBzXSwKICAgIH0pCgoKY2xhc3MgQ29kZXhTaGFwZWQoVG9vbFByb3ZpZGVyKToKICAgICIiIkFuc3dlcnMgd2l0aCBvbmUgZGVsZWdhdGVfdGFzayBjYWxsLCBtYWRlIGZyb20gdGhlIHRvb2xzIG9mIHRoZSByZXF1ZXN0IGl0IGlzIGdpdmVuLiIiIgoKICAgIGRlZiBfX2luaXRfXyhzZWxmLCAqc3RlcHMpOgogICAgICAgIHN1cGVyKCkuX19pbml0X18oImRlbGVnYXRlX3Rhc2siLCBOb25lKQogICAgICAgIHNlbGYuc3RlcHMgPSBzdGVwcwoKICAgIGFzeW5jIGRlZiBjaGF0X3dpdGhfdG9vbHMoc2VsZiwgKiprd2FyZ3MpOgogICAgICAgIGlmIHNlbGYuY2FsbHMgPT0gMDoKICAgICAgICAgICAgc2VsZi52YWx1ZXMgPSBhc19jb2RleF9zZW5kcyhrd2FyZ3NbInRvb2xzIl0sIHNlbGYuc3RlcHMpCiAgICAgICAgcmV0dXJuIGF3YWl0IHN1cGVyKCkuY2hhdF93aXRoX3Rvb2xzKCoqa3dhcmdzKQoKCmFzeW5jIGRlZiBkZWxlZ2F0ZWQodG1wX3BhdGgsICpzdGVwcywgYmVmb3JlLCBhZnRlcl9maXJzdF9zdGVwPU5vbmUpOgogICAgIiIiVGhlIGZpbmlzaGVkIHRhc2sgb2Ygb25lIGNoYXQgcmVxdWVzdCwgYW5kIHRoZSB0ZXh0cyBpdHMgY29udmVyc2F0aW9uIGdvdC4iIiIKICAgIGNvcmUsIHJlYWRlciwgd3JpdGVyLCBjaWQsIHJmZCwgd2ZkID0gYXdhaXQgc2Vzc2lvbigKICAgICAgICB0bXBfcGF0aCwgQ29kZXhTaGFwZWQoKnN0ZXBzKSwgc2V0dXBfdGltZW91dD0zMCkKICAgIHRyeToKICAgICAgICBhc3luYyBkZWYgY2FsbChtZXRob2QsIHBhcmFtcyk6CiAgICAgICAgICAgIGFuc3dlciA9IGF3YWl0IHJlcXVlc3QocmVhZGVyLCB3cml0ZXIsIG1ldGhvZCwgcGFyYW1zLCB0aW1lb3V0PTMwKQogICAgICAgICAgICBhc3NlcnQgYW5zd2VyWyJvayJdLCBhbnN3ZXIKICAgICAgICAgICAgcmV0dXJuIGFuc3dlclsicmVzdWx0Il0KCiAgICAgICAgYXdhaXQgYmVmb3JlKGNvcmUsIGNhbGwpCiAgICAgICAgYXdhaXQgY2FsbCgic3VibWlzc2lvbi5zZW5kIiwgewogICAgICAgICAgICAiY2xpZW50X3N1Ym1pc3Npb25faWQiOiAiY291bnQiLCAiY29udmVyc2F0aW9uX2lkIjogY2lkLCAidGV4dCI6ICJDb3VudCBmb3IgbWUifSkKICAgICAgICB0YXNrcyA9IGNvcmUuZW5naW5lLmRlcHMuY2hhbm5lbF9zdGF0ZS5iYWNrZ3JvdW5kX3Rhc2tzCiAgICAgICAgYXN5bmMgd2l0aCBhc3luY2lvLnRpbWVvdXQoMTApOgogICAgICAgICAgICB3aGlsZSBub3QgdGFza3MgYW5kIGNvcmUucmVxdWVzdHMuX3Rhc2tzOgogICAgICAgICAgICAgICAgYXdhaXQgYXN5bmNpby5zbGVlcCgwLjAxKQogICAgICAgICAgICBhc3NlcnQgdGFza3MsIFtyb3dbInRleHQiXSBmb3Igcm93IGluIGNvcmUudHJhbnNjcmlwdC5saXN0KGNpZClbIml0ZW1zIl1dCiAgICAgICAgICAgIFt0YXNrXSA9IHRhc2tzLnZhbHVlcygpCiAgICAgICAgICAgIGlmIGFmdGVyX2ZpcnN0X3N0ZXAgaXMgbm90IE5vbmU6CiAgICAgICAgICAgICAgICB3aGlsZSBub3QgdGFzay5yZXN1bHRzOgogICAgICAgICAgICAgICAgICAgIGF3YWl0IGFzeW5jaW8uc2xlZXAoMC4wMSkKICAgICAgICAgICAgICAgIGF3YWl0IGFmdGVyX2ZpcnN0X3N0ZXAoY2FsbCkKICAgICAgICBhd2FpdCBzZXR0bGVkKGNvcmUpICAjIHRoZSByZXF1ZXN0IGlzIGRvbmUgd2hlbiBpdHMgdGFzayBpcwogICAgICAgIGFzc2VydCB0YXNrLnN0YXR1cyAhPSAicnVubmluZyIKICAgICAgICByZXR1cm4gdGFzaywgW3Jvd1sidGV4dCJdIGZvciByb3cgaW4gY29yZS50cmFuc2NyaXB0Lmxpc3QoY2lkKVsiaXRlbXMiXV0KICAgIGZpbmFsbHk6CiAgICAgICAgYXdhaXQgY2xlYW51cChjb3JlLCB3cml0ZXIsIHJmZCwgd2ZkKQoKCmFzeW5jIGRlZiBhZGRfc2tpbGwoX2NvcmUsIGNhbGwpOgogICAgYXdhaXQgY2FsbCgic2tpbGxzLnNhdmUiLCB7Im5hbWUiOiAiY291bnRfdG8iLCAiY29kZSI6IENPVU5UX1NLSUxMfSkKCgphc3luYyBkZWYgYWRkX21jcF9zZXJ2ZXIoX2NvcmUsIGNhbGwpOgogICAgc2VydmVyID0gc3RyKFBhdGgoX19maWxlX18pLnBhcmVudCAvICJmYWtlcyIgLyAibWNwX3N0ZGlvX3NlcnZlci5weSIpCiAgICBhd2FpdCBjYWxsKCJtY3Auc2V0X2dsb2JhbF9lbmFibGVkIiwgeyJlbmFibGVkIjogVHJ1ZX0pCiAgICBhd2FpdCBjYWxsKCJtY3Auc2F2ZSIsIHsibmFtZSI6ICJmYWtlIiwgInRyYW5zcG9ydCI6ICJzdGRpbyIsICJjb21tYW5kIjogc3lzLmV4ZWN1dGFibGUsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAiYXJncyI6IFtzZXJ2ZXIsICJsZWdhY3kiXSwgImVuYWJsZWQiOiBUcnVlfSkKICAgIGFzeW5jIHdpdGggYXN5bmNpby50aW1lb3V0KDE1KToKICAgICAgICB3aGlsZSAoYXdhaXQgY2FsbCgibWNwLnN0YXR1cyIsIHt9KSlbInB1Ymxpc2hlZF90b29sX2NvdW50Il0gPT0gMDoKICAgICAgICAgICAgYXdhaXQgYXN5bmNpby5zbGVlcCgwLjAyKQoKCkBweXRlc3QubWFyay5wYXJhbWV0cml6ZSgic3RlcCIsIFsKICAgICgiY291bnRfdG8iLCB7ImNvdW50IjogM30pLAogICAgKCJpbnZva2Vfc2tpbGwiLCB7Im5hbWUiOiAiY291bnRfdG8iLCAiaW5wdXQiOiB7ImNvdW50IjogM319KSwKXSwgaWRzPVsiYnkgbmFtZSIsICJpbnZva2Vfc2tpbGwiXSkKYXN5bmMgZGVmIHRlc3RfYV9kZWxlZ2F0ZWRfdGFza19ydW5zX2Ffc2tpbGwodG1wX3BhdGgsIHN0ZXApOgogICAgdGFzaywgdGV4dHMgPSBhd2FpdCBkZWxlZ2F0ZWQodG1wX3BhdGgsIHN0ZXAsIGJlZm9yZT1hZGRfc2tpbGwpCiAgICBhc3NlcnQgWyhyLnN0YXR1cywgci5vdXRwdXQpIGZvciByIGluIHRhc2sucmVzdWx0c10gPT0gWygib2siLCAiZG9uZSIpXQogICAgYXNzZXJ0IHRhc2suc3RhdHVzID09ICJjb21wbGV0ZWQiCiAgICBhc3NlcnQgImNvdW50ZWQgdG8gMyIgaW4gdGV4dHMKCgphc3luYyBkZWYgdGVzdF9hX2RlbGVnYXRlZF90YXNrX3J1bnNfYW5fbWNwX3Rvb2wodG1wX3BhdGgpOgogICAgdGFzaywgXyA9IGF3YWl0IGRlbGVnYXRlZCgKICAgICAgICB0bXBfcGF0aCwgKCJtY3BfZmFrZV9lY2hvIiwgeyJ0ZXh0IjogImhpIn0pLCAoIm1jcF9mYWtlX2VjaG8iLCBOb25lKSwKICAgICAgICBiZWZvcmU9YWRkX21jcF9zZXJ2ZXIpCiAgICBhc3NlcnQgWyhyLnN0YXR1cywgci5vdXRwdXQpIGZvciByIGluIHRhc2sucmVzdWx0c10gPT0gWygib2siLCAiZWNobzogaGkiKSwgKCJvayIsICJlY2hvOiAiKV0KCgphc3luYyBkZWYgdGVzdF9hX3NraWxsX2RlbGV0ZWRfd2hpbGVfdGhlX3Rhc2tfcnVuc19pc19ub3RfcnVuX2FnYWluKHRtcF9wYXRoKToKICAgIGRlbGV0ZWQgPSB0bXBfcGF0aCAvICJkZWxldGVkIgoKICAgIGFzeW5jIGRlZiBhZGRfYm90aF9za2lsbHMoY29yZSwgY2FsbCk6CiAgICAgICAgYXdhaXQgYWRkX3NraWxsKGNvcmUsIGNhbGwpCiAgICAgICAgYXdhaXQgY2FsbCgic2tpbGxzLnNhdmUiLCB7Im5hbWUiOiAid2FpdF9mb3JfZmlsZSIsICJjb2RlIjogV0FJVF9TS0lMTH0pCgogICAgYXN5bmMgZGVmIGRlbGV0ZV90aGVfc2tpbGwoY2FsbCk6CiAgICAgICAgYXdhaXQgY2FsbCgic2tpbGxzLmRlbGV0ZSIsIHsibmFtZSI6ICJjb3VudF90byJ9KQogICAgICAgIGRlbGV0ZWQudG91Y2goKQoKICAgIHRhc2ssIHRleHRzID0gYXdhaXQgZGVsZWdhdGVkKAogICAgICAgIHRtcF9wYXRoLCAoImNvdW50X3RvIiwgeyJjb3VudCI6IDF9KSwgKCJ3YWl0X2Zvcl9maWxlIiwgeyJwYXRoIjogc3RyKGRlbGV0ZWQpfSksCiAgICAgICAgKCJjb3VudF90byIsIHsiY291bnQiOiAyfSksIGJlZm9yZT1hZGRfYm90aF9za2lsbHMsIGFmdGVyX2ZpcnN0X3N0ZXA9ZGVsZXRlX3RoZV9za2lsbCkKICAgIGFzc2VydCBbci5zdGF0dXMgZm9yIHIgaW4gdGFzay5yZXN1bHRzXSA9PSBbIm9rIiwgIm9rIiwgImVycm9yIl0KICAgIGFzc2VydCAidW5rbm93biB0b29sICdjb3VudF90byciIGluIHRhc2sucmVzdWx0c1syXS5vdXRwdXQKICAgIGFzc2VydCAiY291bnRlZCB0byAxIiBpbiB0ZXh0cyBhbmQgImNvdW50ZWQgdG8gMiIgbm90IGluIHRleHRzCgoKYXN5bmMgZGVmIHRlc3RfdGhlX2ZpbmFsX2lucHV0X2lzX2NoZWNrZWRfYWdhaW5zdF90aGVfc2tpbGxzX293bl9zY2hlbWEodG1wX3BhdGgpOgogICAgIyBXaGF0IHtwcmV2X291dHB1dH0gYmVjb21lcyBpcyBrbm93biBvbmx5IHdoZW4gdGhlIHN0ZXAgcnVucy4KICAgIHRhc2ssIHRleHRzID0gYXdhaXQgZGVsZWdhdGVkKAogICAgICAgIHRtcF9wYXRoLCAoImNvdW50X3RvIiwgeyJjb3VudCI6IDF9KSwgKCJjb3VudF90byIsIHsiY291bnQiOiAie3ByZXZfb3V0cHV0fSJ9KSwKICAgICAgICBiZWZvcmU9YWRkX3NraWxsKQogICAgYXNzZXJ0IFtyLnN0YXR1cyBmb3IgciBpbiB0YXNrLnJlc3VsdHNdID09IFsib2siLCAiZXJyb3IiXQogICAgYXNzZXJ0ICJpbnZhbGlkIGlucHV0IGZvciBzZWxlY3RlZCB0b29sIGF0IGNvdW50IiBpbiB0YXNrLnJlc3VsdHNbMV0ub3V0cHV0CiAgICBhc3NlcnQgW3RleHQgZm9yIHRleHQgaW4gdGV4dHMgaWYgdGV4dC5zdGFydHN3aXRoKCJjb3VudGVkIildID09IFsiY291bnRlZCB0byAxIl0KCgpkZWYgdGVzdF9hX3N0ZXBfd2l0aG91dF9pbnB1dF9uYW1lc19hX3Rvb2xfb2ZfdGhlX3JlcXVlc3QoKToKICAgIHdpdGggcHl0ZXN0LnJhaXNlcyhWYWx1ZUVycm9yLCBtYXRjaD0ic3RlcCAxIHRvb2xfaW5wdXQgc2VsZWN0cyB1bmtub3duIHRvb2wgJ2NvdW50X3RvJyIpOgogICAgICAgIGFzX2NvZGV4X3NlbmRzKFRPT0xTLCBbKCJjb3VudF90byIsIE5vbmUpXSkKICAgICMgV2hhdCBlbHNlIGEgc3RlcCBsYWNrcywgZGVsZWdhdGVfdGFzayBzYXlzIGluIGl0cyBvd24gd29yZHM6ICJtaXNzaW5nICdjb21tYW5kJyBpbiAuLi4iLgogICAgYXNzZXJ0IGFzX2NvZGV4X3NlbmRzKFRPT0xTLCBbKCJydW5fY29tbWFuZCIsIE5vbmUpXSlbInN0ZXBzIl0gPT0gWwogICAgICAgIHsidG9vbF9uYW1lIjogInJ1bl9jb21tYW5kIn1dCgoKQHB5dGVzdC5tYXJrLnBhcmFtZXRyaXplKCJzdGVwIiwgWwogICAgeyJ0b29sX25hbWUiOiAibWNwX2Zha2VfZWNobyIsICJ0b29sX2lucHV0IjogeyJ0ZXh0IjogImhpIn19LAogICAgeyJ0b29sX25hbWUiOiAibGlzdF9rbm93bGVkZ2UifSwKICAgIHsidG9vbF9uYW1lIjogInNlYXJjaF9rbm93bGVkZ2UiLCAidG9vbF9pbnB1dCI6IHsicXVlcnkiOiAicSJ9fSwKICAgIHsidG9vbF9uYW1lIjogImluZ2VzdF9kb2N1bWVudCIsICJ0b29sX2lucHV0IjogeyJzb3VyY2UiOiAicyIsICJjb250ZW50IjogImMifX0sCiAgICB7InRvb2xfbmFtZSI6ICJidWxrX2luZ2VzdF9rbm93bGVkZ2UiLAogICAgICJ0b29sX2lucHV0IjogeyJpdGVtcyI6IFt7InR5cGUiOiAiZmlsZSIsICJwYXRoIjogIm5vdGVzLm1kIn1dfX0sCl0sIGlkcz1sYW1iZGEgc3RlcDogc3RlcFsidG9vbF9uYW1lIl0pCmFzeW5jIGRlZiB0ZXN0X2FfdG9vbF9vdXRzaWRlX3RoZV9yZXF1ZXN0c19saW1pdF9pc19ub3RfcnVuKHRtcF9wYXRoLCBtb25rZXlwYXRjaCwgc3RlcCk6CiAgICAjIFRoZSB0YXNrIHJ1bnMgdGhlc2UgaXRzZWxmOiB0aGUgZXhlY3V0b3IncyBvd24gY2hlY2sgbmV2ZXIgc2VlcyB0aGVtLgogICAgbW9ua2V5cGF0Y2guY2hkaXIodG1wX3BhdGgpCiAgICAjIFRoaXMgZXhlY3V0b3Iga2VlcHMgbm8gb3V0cHV0IHN0b3JlOyBub3RoaW5nIGhlcmUgaXMgbG9uZyBlbm91Z2ggdG8gbmVlZCBvbmUuCiAgICBtb25rZXlwYXRjaC5zZXRhdHRyKCJzcmMudG9vbHMucnVudGltZV9kZWxpdmVyeS5kZWxpdmVyX3J1bnRpbWVfcmVzdWx0IiwKICAgICAgICAgICAgICAgICAgICAgICAgbGFtYmRhIF8sIHJlc3VsdCwgKiprd2FyZ3M6IHJlc3VsdCkKICAgIGtub3dsZWRnZSwgbWNwID0gTWFnaWNNb2NrKCksIE1hZ2ljTW9jayhleGVjdXRlPUFzeW5jTW9jaygpKQogICAgZXhlY3V0b3IgPSBNYWdpY01vY2soY2hlY2tfcGVybWlzc2lvbj1NYWdpY01vY2socmV0dXJuX3ZhbHVlPU5vbmUpLCBleGVjdXRlPUFzeW5jTW9jaygpKQogICAgdGFzaywgXyA9IGJhY2tncm91bmRfdGFzayhbc3RlcF0pCiAgICBsaW1pdCA9IHJlcXVlc3RfdG9vbF9zY29wZS5zZXQoZnJvemVuc2V0KHsiZGVsZWdhdGVfdGFzayJ9KSkKICAgIHRyeToKICAgICAgICBhd2FpdCBydW5fYmFja2dyb3VuZF90YXNrKHRhc2ssIGV4ZWN1dG9yLCBNYWdpY01vY2soKSwga25vd2xlZGdlX3N0b3JlPWtub3dsZWRnZSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGVtYmVkZGVyPU1hZ2ljTW9jaygpLCBtY3BfbWFuYWdlcj1tY3ApCiAgICBmaW5hbGx5OgogICAgICAgIHJlcXVlc3RfdG9vbF9zY29wZS5yZXNldChsaW1pdCkKICAgIFtyZXN1bHRdID0gdGFzay5yZXN1bHRzCiAgICBhc3NlcnQgKHRhc2suc3RhdHVzLCByZXN1bHQuc3RhdHVzKSA9PSAoImZhaWxlZCIsICJlcnJvciIpCiAgICBhc3NlcnQgIlBlcm1pc3Npb24gZGVuaWVkIiBpbiByZXN1bHQub3V0cHV0CiAgICBhc3NlcnQga25vd2xlZGdlLm1vY2tfY2FsbHMgPT0gbWNwLm1vY2tfY2FsbHMgPT0gZXhlY3V0b3IuZXhlY3V0ZS5tb2NrX2NhbGxzID09IFtdCg==",
+          "old_base64": "",
+          "start": 0
+        }
+      ],
+      "path": "tests/test_desktop_background_task_tools.py",
+      "reason": "Desktop 1.13.1: Odin 4.41.1's tests of skills and MCP tools in delegated tasks (#187), through the real core, a real skill and a real MCP server over stdio.",
+      "release_status": "unreleased Phase 1",
+      "review_deadline": "before Phase 1 merge",
+      "reviewer": "pending Claude",
+      "severity": "safety review required",
+      "source_commit": "cd7530906e9cfa10a0fa900247d7ce2a8bb33e25",
+      "state": "pending",
+      "test_sha256": {
+        "tests/test_desktop_background_task_tools.py": "190cfff72faf23c426f9a35acbafdfa18b0a15f01d401fcabc2b52815b3abe65"
+      },
+      "tests": [
+        "tests/test_desktop_background_task_tools.py"
       ]
     },
     {
