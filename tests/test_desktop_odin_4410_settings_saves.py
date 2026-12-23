@@ -575,6 +575,29 @@ async def test_a_webhook_without_a_name_shows_its_address_never_the_sign_in(serv
     assert len(await deliveries(service)) == 2
 
 
+@pytest.mark.parametrize("private", ["?token=fixture", "#fixture", "?a=1#fixture"])
+@pytest.mark.parametrize("how", ["created", "name cleared", "address replaced"])
+async def test_a_webhook_without_a_name_does_not_show_what_follows_its_path(
+    service, private, how
+):
+    """That can hold a token: the page keeps it to itself too."""
+    address = "https://example.invalid/office"
+    hooks = IntegrationsService(service)
+    row = await hooks.handle("webhooks.outbound.save", {
+        "name": "one" if how == "name cleared" else "",
+        "url": address if how == "address replaced" else address + private})
+    if how != "created":
+        change = {"name": ""} if how == "name cleared" else {"url": address + private}
+        row = await hooks.handle("webhooks.outbound.save", sent_back(row, **change))
+    assert row["name"] == address
+    for config in (service.config, restarted(service)):
+        other = IntegrationsService(SettingsService(service.paths, service.secrets, config=config))
+        shown, = (await other.handle("webhooks.outbound.list", {}))["webhooks"]
+        assert (shown["name"], shown["url"]) == (address, address + private)
+    assert targets(service)[0]["name"] == ""
+    assert await deliveries(service) == [address + private]
+
+
 @pytest.mark.parametrize("address, typed", [
     ("https://example.invalid/${ODIN_828_PATH}", "https://user:new@example.invalid/north"),
     ("${ODIN_828_BASE}/x", "https://user:new@example.invalid/north/x"),

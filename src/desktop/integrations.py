@@ -81,6 +81,11 @@ def _public_url(url: str) -> str:
     return parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1]).geturl()
 
 
+def _name_for(url: str) -> str:
+    """What a webhook without a name shows: its address, without the parts that can be secret."""
+    return urlparse(_public_url(url))._replace(query="", fragment="").geturl()
+
+
 class _RowText(WebhookTextPatch):
     """Odin's text editor, for two layouts more."""
 
@@ -222,8 +227,7 @@ class ProfileOutboundWebhookDispatcher(OutboundWebhookDispatcher):
                         "created_at"}),
                         url=private_url or row.url, webhook_id=ident, secret=secret,
                         created_at=row.created_at or (adopted.created_at if adopted else ""))
-                    # Without a name its address stands in: the public one, never the sign-in.
-                    target.name = row.name or row.url
+                    target.name = row.name or _name_for(row.url)
                 except ValueError:
                     continue
             # Config replacement/in-place edits can occur while the vault is
@@ -416,7 +420,7 @@ class IntegrationsService:
         """A target as a row: its signing key and its sign-in are in the keyring alone."""
         url = _public_url(target.url)
         return {field: getattr(target, field) for field in ("id", "created_at", *_FIELDS)} | {
-            "url": url, "secret": "", "name": "" if target.name == url else target.name,
+            "url": url, "secret": "", "name": "" if target.name == _name_for(url) else target.name,
             "signing_key_stored": bool(target.secret),
             "private_url_stored": urlparse(target.url).username is not None,
         }
@@ -464,7 +468,7 @@ class IntegrationsService:
         for key, row, target in zip(_runtime_ids(rows), rows, live):
             if target is not None:
                 # Adopted as the next start reads the row.
-                target.id, target.name = key, row.name or row.url
+                target.id, target.name = key, row.name or _name_for(row.url)
                 targets[key] = target
         return rows, targets, edits, added
 
@@ -524,7 +528,7 @@ class IntegrationsService:
                     scrub_secrets=params.get("scrub_secrets", True),
                     verify_ssl=params.get("verify_ssl", True),
                 )
-                result.name = name or _public_url(url)
+                result.name = name or _name_for(url)
                 ident = result.id
         except ValueError as error:
             # The dispatcher's reason (an unknown event, a blocked address) says what
@@ -628,4 +632,4 @@ class IntegrationsService:
         written = added or as_saved(
             spelled[place], rows[place].model_dump(), text_only=True) | edits.get(place, {})
         return result.to_dict() | {field: written[field] for field in _REFERENCES} | {
-            "name": written["name"] or written["url"]}
+            "name": written["name"] or _name_for(written["url"])}

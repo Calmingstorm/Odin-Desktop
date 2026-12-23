@@ -26,8 +26,9 @@
     save does not show a variable's value.
   - Saving or deleting a webhook changes only that webhook in the file, and your comments around it stay. Before, one
     of two webhooks written there by hand with the same address could overwrite the other.
-  - A webhook whose name you clear shows its address without the sign-in. Before, the password showed there and could
-    end up in the configuration file. Give such a webhook a new name.
+  - A webhook without a name shows its address without the sign-in and without what follows a `?` or `#`, where a token
+    can be. Before, both could show there, and the password could end up in the configuration file. Give such a webhook
+    a new name.
   - Changing the agent model no longer applies another model's thinking mode. Switching a custom endpoint's preset or
     address is checked together with the rest of the settings.
 - **Skills.**
