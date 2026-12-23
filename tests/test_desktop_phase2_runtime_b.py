@@ -197,7 +197,7 @@ async def test_webhook_persistence_refusal_is_real_method_error_not_http_503(tmp
     def failed_persistence(*args, **kwargs):
         raise OSError("disposable persistence refusal")
 
-    monkeypatch.setattr("src.desktop.integrations.patch_webhook_targets", failed_persistence)
+    monkeypatch.setattr("src.desktop.integrations._dump_atomic", failed_persistence)
     try:
         with pytest.raises(MethodError) as refused:
             await service.handle("webhooks.outbound.save", {

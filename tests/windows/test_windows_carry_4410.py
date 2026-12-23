@@ -6,7 +6,7 @@
 - A command that never ran, or whose connection failed, says so, so that validate_action does
   not take its text for the command's own output.
 - A settings save is checked with the values its ``${VAR}`` references will have (#811).
-- A webhook save goes through Odin's row writer, over Windows' own lock and write.
+- A webhook save edits its own row in the file's text, over Windows' own lock and write.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ import pytest
 
 from src.config import persistence
 from src.config.schema import load_config
+from src.desktop.integrations import write_rows
 from src.desktop.platform import windows_exec as wx
 from src.desktop.platform import windows_tools as tools
 from src.tools.command_shell import CommandUnavailable
@@ -162,11 +163,9 @@ def test_a_webhook_save_changes_its_own_row_only(tmp_path, newline):
         "\n", newline)
     config.write_bytes((first + second).encode())
     for name in ("deux", "zwei"):  # the lock and the file are free again after each
-        persistence.patch_webhook_targets(
-            [{"id": "second", "name": name}], changed_fields={"second": ({"name"}, {"name"})},
-            path=config)
+        with persistence._config_file_lock(config):
+            write_rows(config, {1: {"name": name}})
         assert config.read_bytes() == (first + second.replace("two", name, 1)).encode()
     assert [row.name for row in load_config(config).outbound_webhooks.targets] == ["one", "zwei"]
-    persistence.patch_webhook_targets(
-        [], changed_fields={}, delete_ids=["second"], path=config)
+    write_rows(config, {}, removed=1)
     assert config.read_bytes() == first.encode()

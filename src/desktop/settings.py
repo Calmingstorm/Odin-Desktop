@@ -661,7 +661,8 @@ class SettingsService:
         return copy.deepcopy(document), mode, self.paths.config_file.read_text()
 
     def _restore(self, snapshot):
-        _dump_atomic(snapshot[0], self.paths.config_file, snapshot[1], raw_text=snapshot[2])
+        _dump_atomic(
+            snapshot[0], self.paths.config_file.resolve(), snapshot[1], raw_text=snapshot[2])
 
     def _publish(self, desired, changes, applied):
         self.config = desired
@@ -735,30 +736,25 @@ class SettingsService:
         document, _ = _load_document(self.paths.config_file)
         return _in_file(document, path)
 
-    @staticmethod
-    def _commit(write, *args, **options):
-        try:
-            write(*args, **options)
-        except Exception:
-            raise _error("Configuration not saved", "internal_error") from None
-
     def save_changes(self, changes, *, method="settings.set", expected_revision=None, write=None):
         """Synchronous persistence helper; section caller owns runtime apply.
 
-        *write* is the section's own writer for these changes, which takes the file lock itself.
+        *write* is the section's own writer for these changes, called with the file locked.
         """
         if self._transaction_active:
             raise _error(
                 "Settings owner transaction is in progress", "stale_binding", "stale_binding"
             )
-        with self._lock:
-            with _config_file_lock(self.paths.config_file):
-                self._check_revision(expected_revision)
-                desired, normalized, stored = self._prepare(changes, method)
+        with self._lock, _config_file_lock(self.paths.config_file):
+            self._check_revision(expected_revision)
+            desired, normalized, stored = self._prepare(changes, method)
+            try:
                 if write is None:
-                    self._commit(_patch_config_paths, stored, path=self.paths.config_file)
-            if write is not None:
-                self._commit(write)
+                    _patch_config_paths(stored, path=self.paths.config_file)
+                else:
+                    write()
+            except Exception:
+                raise _error("Configuration not saved", "internal_error") from None
             self._publish(desired, normalized, False)
             return self._result(normalized)
 

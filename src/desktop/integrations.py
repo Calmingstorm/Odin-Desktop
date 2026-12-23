@@ -16,14 +16,19 @@ from functools import partial
 from typing import Any
 from urllib.parse import urlparse
 
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
+
 from ..config.persistence import (
     _config_file_lock,
+    _dump_atomic,
+    _flatten,
     _load_document,
+    _yaml11_safe,
     keep_placeholders,
-    patch_webhook_targets,
     resolve_submitted,
 )
 from ..config.schema import OutboundWebhookTarget
+from ..config.webhook_text import WebhookTextPatch
 from ..notifications.outbound_webhooks import OutboundWebhookDispatcher
 from .errors import refusal_reason
 from .management import MethodError
@@ -49,6 +54,18 @@ def _runtime_id(row: Any, index: int) -> str:
     ).hex[:12]
 
 
+def _runtime_ids(rows: Any) -> list[str]:
+    """Every row's ID: its own, or one made from its place and address. No two rows share one."""
+    ids: list[str] = []
+    for index, row in enumerate(rows):
+        ident, seed = _runtime_id(row, index), f"outbound-webhook:{index}:{row.url}"
+        while ident in ids or ident != row.id and any(ident == other.id for other in rows):
+            seed += "+"
+            ident = uuid.uuid5(uuid.NAMESPACE_URL, seed).hex[:12]
+        ids.append(ident)
+    return ids
+
+
 def _secret_name(ident: str) -> str:
     # Configured IDs need not fit the vault's bounded identifier grammar.
     return "outbound_webhook_" + uuid.uuid5(uuid.NAMESPACE_URL, ident).hex
@@ -61,6 +78,54 @@ def _url_secret_name(ident: str) -> str:
 def _public_url(url: str) -> str:
     parsed = urlparse(url)
     return parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1]).geturl()
+
+
+def write_rows(path, edits, added=None, removed=None):
+    """Change webhooks in the file by their place there, and nothing else. The caller has its lock.
+
+    Odin's text editor makes the change, which leaves the rest of the file as it is. It cannot
+    edit every layout (an events list as an ordinary settings save writes one, for example);
+    such a file is written as for any other setting. His patch_webhook_targets has only the
+    first way, and looks for a row by its ID, which a second row can have too.
+    """
+    path = path.resolve()  # a linked settings file stays a link
+    document, mode = _load_document(path)
+    with path.open(newline="") as stream:
+        text = stream.read()
+    source = WebhookTextPatch(text)
+    source._nodes()  # refuses YAML anchors: through one, a change would reach another row
+    edits = {place: _yaml11_safe(edit) for place, edit in edits.items()}
+    if document.get("outbound_webhooks") is None:
+        document["outbound_webhooks"] = CommentedMap()
+    if document["outbound_webhooks"].get("targets") is None:
+        document["outbound_webhooks"]["targets"] = CommentedSeq()
+    rows = document["outbound_webhooks"]["targets"]
+    for place, edit in edits.items():
+        for field, value in edit.items():
+            rows[place][field] = value
+    written = {place - (removed is not None and place > removed): edit
+               for place, edit in edits.items()}
+    if removed is not None:
+        del rows[removed]
+    if added is not None:
+        added = written[len(rows)] = _yaml11_safe(added)
+        rows.append(CommentedMap(added))
+    try:
+        for place, edit in edits.items():
+            source.update(place, edit)
+        if removed is not None:
+            source.delete(removed)
+        if added is not None:
+            source.append(added)
+        source.validate(document)
+        edited = source.text
+    except Exception:
+        edited = None
+    _dump_atomic(
+        document, path, mode, raw_text=edited, offline=True,
+        guard=(text, [_TARGET_PATH],
+               [(((*_TARGET_PATH, *field),), value) for field, value in _flatten(written)]),
+    )
 
 
 class ProfileOutboundWebhookDispatcher(OutboundWebhookDispatcher):
@@ -102,11 +167,10 @@ class ProfileOutboundWebhookDispatcher(OutboundWebhookDispatcher):
         ):
             candidate = OutboundWebhookDispatcher()
             skipped = []
-            for index, row in enumerate(config.targets):
+            for ident, row in zip(_runtime_ids(config.targets), config.targets):
                 if row.secret or urlparse(row.url).username is not None:
                     raise MethodError(
                         "unavailable", "outbound webhook secrets require keyring storage")
-                ident = _runtime_id(row, index)
                 secret = ""
                 private_url = None
                 try:
@@ -310,9 +374,8 @@ class IntegrationsService:
     def _saved_rows(self):
         """Read desired state, not rejected/stale boot state, before editing a row.
 
-        Each row as the next start reads it, and as the file spells it. The commit finds the
-        rows it changes by ID again. Never adopt a saved rejected row here; it remains
-        desired state only.
+        Each row as the next start reads it, and as the file spells it. Never adopt a saved
+        rejected row here; it remains desired state only.
         """
         if not hasattr(self.settings, "paths"):
             # In-memory settings owners have no separate durable document.
@@ -344,63 +407,49 @@ class IntegrationsService:
             "private_url_stored": urlparse(target.url).username is not None,
         }
 
-    def _edited_rows(self, original, candidate, ident, place, *, deleting, given, private):
-        """Every row and target after the edit at *place*, and by ID what the file has to change.
+    def _edited_rows(self, original, spelled, candidate, ident, place, *,
+                     deleting, given, private):
+        """Every row and target after the edit, by place what the file has to change, a new row.
 
         As in Odin, a save writes what it changes, as typed, and nothing else: not what the form
-        only sends back, and no other row. A row without an ID has one made from its place and
-        address. The keyring knows a webhook by its ID, so one with an entry there has its ID
-        written before either can change it, and so has one that would get another row's.
+        only sends back, and no other row. With one exception: the keyring knows a webhook by its
+        ID. One that has an entry there gets its ID written, if that was made from its place and
+        address so far, because either can change.
         """
-        rows, targets, edits = [], {}, {}
-        taken = {row.id for index, row in enumerate(original)
-                 if row.id and not (deleting and index == place)}
-        for index, row in enumerate(original):
+        rows, live, edits, added = [], [], {}, None
+        for index, (row, key) in enumerate(zip(original, _runtime_ids(original))):
             if deleting and index == place:
                 continue
-            key, edit = _runtime_id(row, index), {}
-            target = candidate.get(key)
-            now = row.model_dump() if target is None else self._row(target)
+            target, edit = candidate.get(key), {}
+            now = (row.model_dump() if target is None else self._row(target)) | {"id": key}
             if index == place:
-                said = given | {field: now[field] for field in _MARKERS}
-                edit = {field: keep_placeholders(item, now[field]) for field, item in said.items()}
-                edit = {field: item for field, item in edit.items()
-                        if item != getattr(row, field) or (field == "url" and private)}
-            after = row.model_copy(update={field: now[field] for field in edit})
-            new = _runtime_id(after, len(rows))
-            if not row.id:
-                keyed = any(now[field] is not False for field in _MARKERS)
-                if new in taken or "url" in edit or keyed and (new != key or index == place):
-                    edit["id"] = after.id = new = key
-                taken.add(new)
-            rows.append(after)
+                for field, item in (given | {field: now[field] for field in _MARKERS}).items():
+                    item = keep_placeholders(item, now[field])
+                    if item != getattr(row, field) or (field == "url" and private):
+                        # The events that stay keep their references.
+                        edit[field] = item if field != "events" else as_saved(
+                            spelled[index].get(field), item)
+            if row.id != key and (
+                "url" in edit or any(now[field] is not False for field in _MARKERS)
+            ):
+                edit["id"] = key
+            rows.append(row.model_copy(update={field: now[field] for field in edit}))
+            live.append(target)
+            if edit:
+                edits[index] = edit
+        if place is None and not deleting:
+            live.append(candidate.get(ident))
+            row = self._row(live[-1])
+            rows.append(OutboundWebhookTarget(**row))
+            added = row | {field: keep_placeholders(item, row[field])
+                           for field, item in given.items()}
+        targets = {}
+        for key, row, target in zip(_runtime_ids(rows), rows, live):
             if target is not None:
                 # Adopted as the next start reads the row.
-                target.id, target.name = new, after.name or after.url
-                targets[new] = target
-            if edit:
-                edits[key] = edit
-        if place is None and not deleting:
-            targets[ident] = candidate.get(ident)
-            row = self._row(targets[ident])
-            rows.append(OutboundWebhookTarget(**row))
-            edits[ident] = row | {field: keep_placeholders(item, row[field])
-                                  for field, item in given.items()}
-        return rows, targets, edits
-
-    def _write(self, edits, *, created, deleted):
-        """Odin's own row writer: it finds each row by ID and leaves the rest of the file alone."""
-        patch_webhook_targets(
-            [{**edit, "id": key} for key, edit in edits.items()],
-            # Forced, because an address with a sign-in is written even where it reads the same.
-            changed_fields={key: (set(edit), set() if key in created else set(edit))
-                            for key, edit in edits.items()},
-            create_ids=created, delete_ids=deleted, path=self.settings.paths.config_file,
-        )
-
-    def _put_back(self, snapshot):
-        with _config_file_lock(self.settings.paths.config_file):
-            self.settings._restore(snapshot)
+                target.id, target.name = key, row.name or row.url
+                targets[key] = target
+        return rows, targets, edits, added
 
     def _apply_targets(self, dispatcher, targets):
         """Owner adoption seam: persistence has already succeeded."""
@@ -470,8 +519,8 @@ class IntegrationsService:
         if result is None or result is False:
             raise MethodError("not_found", "webhook not found")
         original, spelled = self._saved_rows()
-        place = next((index for index, row in enumerate(original)
-                      if _runtime_id(row, index) == ident), None)
+        ids = _runtime_ids(original)
+        place = ids.index(ident) if ident in ids else None
         address, private = given.get("url"), False
         if address:
             try:
@@ -482,8 +531,9 @@ class IntegrationsService:
                     "Enter the address itself; the sign-in goes to the keyring",
                 ) from None
             private = urlparse(result.url).username is not None
-        rows, targets, edits = self._edited_rows(
-            original, candidate, ident, place, deleting=deleting, given=given, private=private)
+        rows, targets, edits, added = self._edited_rows(
+            original, spelled, candidate, ident, place,
+            deleting=deleting, given=given, private=private)
         before = original[place] if place is not None else OutboundWebhookTarget(
             signing_key_stored=False, private_url_stored=False)
         # What this edit says about the keyring, where that has or gets an entry.
@@ -516,10 +566,11 @@ class IntegrationsService:
                     raise RuntimeError("keyring write failed")
             self.settings.save_changes(
                 [(_TARGET_PATH, [row.model_dump() for row in rows])],
-                method=method, expected_revision=expected,
+                # Also without an expectation of its own: a place is one in the file read above.
+                method=method, expected_revision=revision,
                 write=partial(
-                    self._write, edits, created=[ident] if place is None and not deleting else [],
-                    deleted=[ident] if place is not None and deleting else [],
+                    write_rows, self.settings.paths.config_file, edits, added,
+                    place if deleting else None,
                 ) if durable else None,
             )
             persisted = True
@@ -532,7 +583,7 @@ class IntegrationsService:
                     self.settings.save_changes(
                         [(_TARGET_PATH, [row.model_dump() for row in original])],
                         method=method, expected_revision=self.settings.revision,
-                        write=partial(self._put_back, snapshot) if durable else None,
+                        write=partial(self.settings._restore, snapshot) if durable else None,
                     )
                 except Exception:
                     rollback_failed = True
@@ -557,7 +608,7 @@ class IntegrationsService:
         if deleting:
             return {"status": "deleted", "webhook_id": ident}
         # This answer is kept on disk, so it has a ``${VAR}`` as the file does, not its value.
-        written = edits[ident] if place is None else as_saved(
-            spelled[place], rows[place].model_dump(), text_only=True) | edits.get(ident, {})
+        written = added or as_saved(
+            spelled[place], rows[place].model_dump(), text_only=True) | edits.get(place, {})
         return result.to_dict() | {field: written[field] for field in _REFERENCES} | {
             "name": written["name"] or written["url"]}

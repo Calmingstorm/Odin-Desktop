@@ -402,7 +402,7 @@
     "src/desktop/platform/windows_workspace.py": "25493a9f6480133c058613532b78dbee39d77dce336544184b5c8192baf2a737",
     "src/desktop/provisioning.py": "a0db1ebec803e09ca112dbf12cb284f1464edd50683e4d9b4da70437f47d5e17",
     "src/desktop/secrets.py": "d57759526f05fa7134537ca40d28bb65604364b479b3557055968ba116a9fb7d",
-    "src/desktop/settings.py": "eb2e127708b8ba62e0307a261ed7bf73f9e5d11f911fe1e58a3666b0a3ec02d2",
+    "src/desktop/settings.py": "a87045c31351ddddd0f30a4752a7d36858273a51fe84236f9d82c47568be3c08",
     "src/desktop/ssh_pool.py": "372886abaaa40248574754a3b2046f50b5d35846c56451311403c0334f10edd0",
     "src/desktop/ssh_sockets.py": "071174c6254e7b68e3659352f03a04415af425590f7b6b4954ece8214b476dca",
     "src/json_store.py": "a3bdffaa80560a58a39c5683005da37c37de3ef2edb7ef81fcb8d7bfb8b63ad0",
