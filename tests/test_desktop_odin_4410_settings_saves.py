@@ -889,6 +889,23 @@ async def test_a_webhooks_name_is_read_back_as_the_text_it_is(service, name):
         assert restarted(service).outbound_webhooks.targets[0].name == changed
 
 
+@pytest.mark.parametrize("quote", ["", "'", '"'])
+@pytest.mark.parametrize("name", ["${ODIN_828_NAME}", "${ODIN_828_NAME:-none} and more"])
+async def test_a_reference_can_be_typed_into_a_webhook_on_one_line(
+    tmp_path, monkeypatch, quote, name
+):
+    monkeypatch.setenv("ODIN_828_NAME", "Harbor")
+    service = profile(tmp_path, "outbound_webhooks:\n  targets:\n    - {name: "
+                      f"{quote}one{quote}, url: https://example.invalid/one}}  # kept\n")
+    hooks = IntegrationsService(service)
+    row, = (await hooks.handle("webhooks.outbound.list", {}))["webhooks"]
+    await hooks.handle("webhooks.outbound.save", sent_back(row, name=name))
+    assert targets(service)[0]["name"] == name and text(service).endswith("}  # kept\n")
+    monkeypatch.setenv("ODIN_828_NAME", "0123")
+    assert restarted(service).outbound_webhooks.targets[0].name == (
+        persistence.resolve_submitted(name))
+
+
 @pytest.mark.parametrize("expected", [{}, {"expected_revision": None}])
 async def test_a_file_changed_under_a_webhook_edit_is_left_as_it_is(
     service, monkeypatch, expected

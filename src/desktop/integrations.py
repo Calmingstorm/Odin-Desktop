@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.nodes import SequenceNode
+from ruamel.yaml.scalarstring import SingleQuotedScalarString
 
 from ..config.persistence import (
     _config_file_lock,
@@ -82,16 +83,19 @@ def _public_url(url: str) -> str:
 
 
 class _RowText(WebhookTextPatch):
-    """Odin's text editor, for two layouts more."""
+    """Odin's text editor, for a few layouts more."""
 
     def _replace_value(self, key, value, replacement):
         """Also a list that starts in its key's own column, as every ordinary settings save
-        writes one: a flow list cannot start there."""
+        writes one: a flow list cannot start there. And a reference in a one-line row, where
+        its brace would start a map."""
         start = value.start_mark
         if (isinstance(value, SequenceNode) and not value.flow_style
                 and start.column == key.start_mark.column):
             self._splice(start.index, _content_end(value), "  " + _render(replacement, flow=True))
         else:
+            if isinstance(replacement, str) and "${" in replacement:
+                replacement = SingleQuotedScalarString(replacement)
             super()._replace_value(key, value, replacement)
 
     def _indented(self, value, indent):
