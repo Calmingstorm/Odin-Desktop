@@ -136,7 +136,7 @@ const UNTRUSTED: Result<never> = {
 }
 
 function fromSettled<T>(settled: Settled): Result<T> {
-  return settled.ok ? { ok: true, result: settled.result as T } : settled
+  return settled as Result<T>
 }
 
 export function registerIpc(deps: IpcDeps): void {

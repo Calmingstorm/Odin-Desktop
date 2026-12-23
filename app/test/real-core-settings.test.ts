@@ -229,8 +229,12 @@ describe('served settings/management through actual Broker and isolated reposito
     result(await broker.request('tools.set_enabled', { name: 'run_command', enabled: false }))
     expect(result<{ tools: unknown[] }>(await broker.request('tools.list')).tools).toContainEqual(expect.objectContaining({ name: 'run_command', enabled: false, state: 'disabled' }))
     const rev = (await schema(broker)).revision
-    result(await broker.request('tools.timeouts.set', { expected_revision: rev, default_timeout: 45, overrides: { run_command: 20 } }))
-    expect(result(await broker.request('tools.timeouts.get'))).toEqual({ default_timeout: 45, overrides: { run_command: 20 } })
+    const timeouts = { default_timeout: 45, overrides: { run_command: 20 } }
+    const changed = await broker.request('tools.timeouts.set', { expected_revision: rev, ...timeouts })
+    expect(changed).toMatchObject({ ok: true, settings_change: { previous_rev: rev, rev: (await schema(broker)).revision } })
+    expect(result(await broker.request('tools.timeouts.get'))).toEqual(timeouts)
+    // Saved again as they are: this command changed nothing.
+    expect(await broker.request('tools.timeouts.set', timeouts)).toEqual({ ok: true, result: timeouts })
     refused(await broker.request('tools.timeouts.set', { expected_revision: rev, default_timeout: 50 }), 'stale_binding', 'stale_binding')
   })
 

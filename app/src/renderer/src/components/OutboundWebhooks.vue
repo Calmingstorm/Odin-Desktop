@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { odin } from '../bridge'
-import type { OutboundWebhookDelivery, OutboundWebhookSave, OutboundWebhookStatus, OutboundWebhookTarget, Result } from '../../../shared/api'
+import type { OutboundWebhookDelivery, OutboundWebhookSave, OutboundWebhookStatus, OutboundWebhookTarget, Result, RevisionChange } from '../../../shared/api'
 import { ask } from '../dialog'
 import { state } from '../store'
 import { act, management } from '../stores/management'
-import { loadSettings, settings, settingsCommand } from '../stores/settings'
+import { followOwn, loadSettings, settings, settingsCommand } from '../stores/settings'
 import SettingsSection from './settings/SettingsSection.vue'
 import SettingsRow from './settings/SettingsRow.vue'
 import SettingsSwitch from './settings/SettingsSwitch.vue'
@@ -64,12 +64,20 @@ async function refresh(): Promise<void> {
   cancel()
   await readProjection(true)
 }
+/** What this page's last save or delete changed: it moved the revision that the next action here is checked against. */
+let own: RevisionChange | undefined
+async function noting<T>(command: Promise<Result<T>>): Promise<Result<T>> {
+  const result = await command
+  own = result.ok ? result.settings_change : undefined
+  return result
+}
 async function readProjection(explicit = false): Promise<void> {
   const mine = ++generation
   loading.value = true; stale.value = true; snapshot.value = null
   try {
     if (typeof odin.outboundWebhooksList !== 'function') { unavailable.value = true; error.value = ''; return }
     if (explicit || (!settings.meta && !settings.unavailable)) await loadSettings(explicit)
+    else await followOwn(own)
     const result = await odin.outboundWebhooksList({})
     if (!alive || mine !== generation) return
     unavailable.value = !result.ok && result.error.code === 'capability_unavailable'
@@ -82,6 +90,12 @@ async function readProjection(explicit = false): Promise<void> {
   } catch { if (alive && mine === generation) error.value = 'Outbound webhooks unavailable. Refresh before changing targets.' }
   finally { if (alive && mine === generation) loading.value = false }
 }
+// Another setting saved on this page moves the revision too: keep the list current, or its next action is refused.
+watch(() => settings.meta?.revision, async (now) => {
+  if (!now || now === revision.value || locked.value || draft.value) return
+  const result = await odin.outboundWebhooksList({}).catch(() => null)
+  if (alive && result?.ok && now === settings.meta?.revision && !locked.value && !draft.value) { snapshot.value = result.result; revision.value = now }
+})
 const staleResult = <T,>(): Result<T> => ({ ok: false, error: { code: 'stale_binding', message: 'Settings changed. Refresh, inspect, then submit again.' } })
 async function save(): Promise<void> {
   const current = draft.value
@@ -105,7 +119,7 @@ async function save(): Promise<void> {
   // Erase submitted credentials immediately. No masked value ever becomes a replacement.
   current.secret = ''; current.url = ''; error.value = ''
   const mine = generation
-  await act(KEY, () => settingsCommand((latest) => latest === current.revision ? odin.outboundWebhooksSave(body) : Promise.resolve(staleResult())), () => {
+  await act(KEY, () => noting(settingsCommand((latest) => latest === current.revision ? odin.outboundWebhooksSave(body) : Promise.resolve(staleResult()))), () => {
     if (alive && mine === generation && draft.value === current) draft.value = null
     return 'Target saved. Delivery readiness is not implied.'
   }, async () => { if (alive && mine === generation && draft.value !== current) await readProjection() })
@@ -120,7 +134,7 @@ async function remove(row: OutboundWebhookTarget): Promise<void> {
   finally { confirming.value = false }
   if (locked.value || mine !== generation) return
   let deleted = false
-  const saved = await act(KEY, () => settingsCommand((latest) => latest === baseline ? odin.outboundWebhooksDelete({ id: row.id, expected_revision: baseline }) : Promise.resolve(staleResult())), () => { deleted = true; return 'Target and owned credentials deleted.' }, async () => { if (deleted && alive && mine === generation) { cancel(); await readProjection() } })
+  const saved = await act(KEY, () => noting(settingsCommand((latest) => latest === baseline ? odin.outboundWebhooksDelete({ id: row.id, expected_revision: baseline }) : Promise.resolve(staleResult()))), () => { deleted = true; return 'Target and owned credentials deleted.' }, async () => { if (deleted && alive && mine === generation) { cancel(); await readProjection() } })
   if (!alive || mine !== generation) return
   if (!saved) stale.value = true
 }

@@ -10,6 +10,7 @@ import {
   type ConfigMeta,
   type ImageLeaf,
   type Result,
+  type RevisionChange,
   type SettingsSetParams,
   type SettingsSetResult
 } from '../../../shared/api'
@@ -21,6 +22,8 @@ import { state as appState } from '../store'
 export interface FieldState {
   status: 'saving' | 'saved' | 'error'
   message?: string
+  /** Its save may have been made all the same. */
+  unknown?: boolean
 }
 
 export interface LoginState {
@@ -65,7 +68,8 @@ function message(result: Result<unknown>): string {
 /** Moves on with every read and every adopted answer, so an older read never replaces something newer. */
 let settingsGeneration = 0
 
-export async function loadSettings(explicit = false): Promise<void> {
+/** `only`: the one revision to take. Anything else is left for the next save to notice. */
+export async function loadSettings(explicit = false, only?: string): Promise<void> {
   const mine = ++settingsGeneration
   const epoch = appState.recoveryEpoch
   const instance = appState.app.coreInstanceId
@@ -84,6 +88,7 @@ export async function loadSettings(explicit = false): Promise<void> {
     settings.error = result.error.message
     return
   }
+  if (only && result.result.revision !== only) return
   settings.unavailable = false
   settings.error = ''
   settings.meta = result.result
@@ -164,6 +169,33 @@ async function guardedSettlement(run: () => Promise<boolean>): Promise<boolean> 
   settings.notice = 'Odin changed while saving. Refresh saved settings and check before submitting again.'
   for (const path of Object.keys(settings.fields)) if (settings.fields[path]?.status === 'saving' || settings.fields[path]?.status === 'saved') settings.fields[path] = { status: 'error', message: settings.notice }
   return false
+}
+/** Where the commands of this app alone have led to, from the settings it shows. */
+let followed: string | null = null
+/**
+ * Reads the settings again after a command of this app changed one, so the next save is not refused for that. Only if
+ * the command started from the settings shown here, and nothing changed since: after a change from elsewhere they stay
+ * as they are, and the next save is refused once and says so.
+ */
+export async function followOwn(change: RevisionChange | undefined): Promise<void> {
+  if (!change || !settings.meta || (change.previous_rev !== settings.meta.revision && change.previous_rev !== followed)) return
+  followed = change.rev
+  await loadSettings(false, change.rev)
+}
+/**
+ * For a command that changes a setting by a method of its own and names no revision: a tool switch, a time limit, a
+ * host, a personality. It goes out at once. The saves after it wait for its answer, and for the settings to be read
+ * again: against the revision from before it they would be refused as out of date.
+ */
+export function aheadOfSaves<T>(answer: Promise<Result<T>>): Promise<Result<T>> {
+  const before = mutationTail
+  mutationTail = answer
+    .then(async (result) => {
+      await before
+      if (result.ok) await followOwn(result.settings_change)
+    })
+    .catch(() => before)
+  return answer
 }
 /** A settings-affecting management command must not race ordinary settings saves. */
 export function settingsCommand<T>(run: (revision: string) => Promise<Result<T>>): Promise<Result<T>> {
@@ -281,7 +313,7 @@ export function saveField(field: ConfigField, value: unknown): Promise<boolean> 
       mutationFence += 1
       settings.unknownSave = true
       settings.notice = 'A save outcome is unknown. Refresh saved settings and check before submitting again.'
-      settings.fields[field.path] = { status: 'error', message: 'The save outcome could not be confirmed. Refresh and check the value before submitting again.' }
+      settings.fields[field.path] = { status: 'error', message: 'The save outcome could not be confirmed. Refresh and check the value before submitting again.', unknown: true }
       return false
     }
   })
@@ -297,14 +329,14 @@ async function saveFieldNow(field: ConfigField, value: unknown): Promise<boolean
     if (epoch === appState.recoveryEpoch && instance === appState.app.coreInstanceId) return true
     settings.unknownSave = true
     settings.notice = 'A save settled after the core changed. Refresh saved settings and check before submitting again.'
-    settings.fields[field.path] = { status: 'error', message: settings.notice }
+    settings.fields[field.path] = { status: 'error', message: settings.notice, unknown: true }
     return false
   }
-  const uncertain = (result: Result<unknown>): void => {
-    if (!result.ok && (['no_receipt', 'outcome_unknown', 'unknown'].includes(result.error.code) || result.error.disposition === 'outcome_unknown')) {
-      settings.unknownSave = true
-      settings.notice = 'A save outcome is unknown. Refresh saved settings and check before submitting again.'
-    }
+  const uncertain = (result: Result<unknown>): Pick<FieldState, 'unknown'> => {
+    if (result.ok || !(['no_receipt', 'outcome_unknown', 'unknown'].includes(result.error.code) || result.error.disposition === 'outcome_unknown')) return {}
+    settings.unknownSave = true
+    settings.notice = 'A save outcome is unknown. Refresh saved settings and check before submitting again.'
+    return { unknown: true }
   }
   if (!settings.meta || isSecret(field) || !editableHere(field)) return false
   settings.fields[field.path] = { status: 'saving' }
@@ -313,10 +345,10 @@ async function saveFieldNow(field: ConfigField, value: unknown): Promise<boolean
     const key = field.path.split('.').pop() as string
     const result = await odin.editLeaf({ method, params: { [key]: value, expected_revision: settings.meta.revision } })
     if (!current()) return false
-    uncertain(result)
+    const outcome = uncertain(result)
     if (!result.ok) {
       if (result.error.code === 'stale_binding') await changedElsewhere(field.path)
-      else settings.fields[field.path] = { status: 'error', message: message(result) }
+      else settings.fields[field.path] = { status: 'error', message: message(result), ...outcome }
       return false
     }
     await loadSettings() // a dedicated method returns its own shape; the records come from the core
@@ -327,14 +359,10 @@ async function saveFieldNow(field: ConfigField, value: unknown): Promise<boolean
   }
   const result = await saverFor(field)({ expected_revision: settings.meta.revision, changes: [{ path: field.path, value }] })
   if (!current()) return false
-  uncertain(result)
+  const outcome = uncertain(result)
   if (!result.ok) {
-    if (['no_receipt', 'outcome_unknown', 'unknown'].includes(result.error.code) || result.error.disposition === 'outcome_unknown') {
-      settings.unknownSave = true
-      settings.notice = 'A save outcome is unknown. Refresh saved settings and check before submitting again.'
-    }
     if (result.error.code === 'stale_binding') await changedElsewhere(field.path)
-    else settings.fields[field.path] = { status: 'error', message: message(result) }
+    else settings.fields[field.path] = { status: 'error', message: message(result), ...outcome }
     return false
   }
   adopt(result.result.revision, result.result.fields)

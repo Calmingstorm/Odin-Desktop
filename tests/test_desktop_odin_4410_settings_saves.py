@@ -552,6 +552,56 @@ async def test_no_save_leaves_what_a_variable_holds_on_disk(tmp_path, monkeypatc
         os.close(keep_open)
 
 
+async def test_an_answer_says_what_its_command_changed_in_the_settings(tmp_path):
+    """By that the app tells its own change from one that was made elsewhere."""
+    paths, socket, token = core_profile(tmp_path)
+    core = core_service(paths, socket, token, Provider())
+    core._secret_backend = MemoryKeyring()
+    shutdown, keep_open = os.pipe()
+    writer = None
+    try:
+        await core.start(shutdown)
+        reader, writer, _ = await connect(socket)
+
+        async def switch(enabled, command=None):
+            before = core.settings.revision
+            answer = await request(reader, writer, "tools.set_enabled",
+                                   {"name": "parse_time", "enabled": enabled}, command)
+            assert answer["ok"]
+            return answer.get("settings_change"), before, core.settings.revision
+
+        def edited_by_hand(setting):
+            document = yaml.safe_load(paths.config_file.read_text()) | setting
+            paths.config_file.write_text(yaml.safe_dump(document))
+
+        command = str(uuid.uuid4())
+        change, first, second = await switch(False, command)
+        assert change == {"previous_rev": first, "rev": second} and first != second
+        assert (await switch(False, command))[0] == change  # asked again: the same answer
+        assert await switch(False) == (None, second, second)  # it was off already
+        edited_by_hand({"live_updates": True})
+        change, before, now = await switch(True)
+        assert change == {"previous_rev": before, "rev": now} and before != second
+
+        invoke = core.management.invoke
+
+        async def while_the_file_is_edited(method, params):
+            answer = await invoke(method, params)
+            edited_by_hand({"live_updates": False})
+            return answer
+
+        core.management.invoke = while_the_file_is_edited
+        change, before, now = await switch(True)
+        assert change is None and before != now
+    finally:
+        if writer is not None:
+            writer.close()
+            await writer.wait_closed()
+        await core.close()
+        os.close(shutdown)
+        os.close(keep_open)
+
+
 async def test_a_webhook_without_a_name_shows_its_address_never_the_sign_in(service, monkeypatch):
     monkeypatch.setenv("ODIN_828_PATH", "north" * 30)  # longer than a name may be
     address = "https://example.invalid/${ODIN_828_PATH}"
