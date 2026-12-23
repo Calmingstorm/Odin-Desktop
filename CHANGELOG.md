@@ -2,18 +2,18 @@
 
 ## [1.13.1]
 
-**Background tasks can use skills and MCP tools with a Codex model, and a setting you change right after another one is
-saved at once.** Linux, Windows and macOS.
+**Background tasks can use skills and MCP tools with a Codex model, and a setting you change right after switching a tool
+is saved at once.** Linux, Windows and macOS.
 
 - **Background tasks (Odin 4.41.1).** With a Codex model, every step of a background task that used a skill or a tool of
   an MCP server failed with "selects unknown tool". These steps now run, and a skill's messages and files reach the
-  conversation from there too. Built-in tools, schedules and workflows were not affected. A task that names a tool Odin
-  does not have is now refused before its first step; before, the steps ahead of it could already have run.
-- **Saving settings.** After you switched a tool on or off, or saved a time limit, a personality, a preset or a host,
-  the next setting you changed was refused once with "Settings changed elsewhere, so they were reloaded", and you had to
-  change it again. It is now saved at once. On the Work page, a webhook target you have just added can be tested, edited
-  and deleted without refreshing the list first. If something else really changed the settings in between, the save is
-  still refused, so nothing is overwritten unseen.
+  conversation from there too. Built-in tools, schedules and workflows were not affected. With a Codex model, a task that
+  names a tool Odin does not have is now refused before any step runs, also when that step has no input.
+- **Saving settings.** After you switched a tool on or off, or saved a time limit, a personality, a preset or a host, an
+  ordinary setting changed next was refused once with "Settings changed elsewhere, so they were reloaded", and you had to
+  change it again. It is now saved at once. If another window changes the settings in between, an ordinary setting is
+  still refused. On the Work page, an outgoing webhook target you have just added can be tested, edited and deleted
+  without refreshing the list first.
 - **Screen readers.** The Live updates switch at the top of a chat said "not changed" even when it was unknown whether
   the change had been saved. It now says so. The switch in Settings → General is now read out with its explanation.
 - Odin 4.41.1's other two fixes, port checks of a host that never answers and changing a webhook's events, were already
