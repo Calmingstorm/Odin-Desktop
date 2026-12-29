@@ -368,7 +368,10 @@ def _retain_flow_items(old, new, bindings, staged_env):
         # quoted names and a binding which contributes several entries.
         items = _startup_view("tools: {disabled_tools: [" + spelling + "]}", staged_env)[
             "tools"]["disabled_tools"]
+        items = list(dict.fromkeys(items))
         if not items:
+            result.insert(offset, marker)
+            offset += 1
             continue
         for i in range(offset, len(result)):
             if result[i] == spelling or result[i:i + len(items)] == items:
@@ -810,6 +813,14 @@ def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
     removed = []
     for spellings, value in expected:
         found = [(path, _lookup(new, path)) for path in spellings]
+        if len(spellings) == 1 and spellings[0][:2] == ("tools", "disabled_tools"):
+            path = spellings[0]
+            names = _lookup(new, path[:2])
+            if (len(path) == 3 and isinstance(names, list)
+                    and all(isinstance(n, str) for n in names)):
+                from .schema import ToolsConfig
+
+                found = [(path, _lookup(ToolsConfig._normalize_disabled_tools(names), path[2:]))]
         if value is DELETE_CONFIG_PATH:
             kept = [path for path, now in found if now is not _MISSING]
             # An image follow may legitimately restore a field's default.

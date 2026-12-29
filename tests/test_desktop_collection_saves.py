@@ -71,7 +71,7 @@ async def test_detach_one_tool_list_without_copying_the_anchors_notes(harness, v
 
 
 @pytest.mark.parametrize("names", ["run_command", "run_command, read_file", '"run_command"',
-                                    "run_command,"])
+                                    "run_command,", "", "run_command, run_command"])
 async def test_tool_toggle_keeps_bare_flow_splice(harness, monkeypatch, names):  # noqa: F811
     mcp, *_ = harness
     path = mcp.settings.paths.config_file
@@ -81,9 +81,21 @@ async def test_tool_toggle_keeps_bare_flow_splice(harness, monkeypatch, names): 
     await ModelSettingsService(settings).handle("tools.set_enabled", {
         "name": "parse_time", "enabled": False})
     assert "[${DISABLED}, parse_time]" in path.read_text()
-    monkeypatch.setenv("DISABLED", "fetch_url, web_search")
-    loaded = SettingsService(settings.paths, settings.secrets).config
-    assert loaded.tools.disabled_tools == ["fetch_url", "web_search", "parse_time"]
+    for later in ("fetch_url, web_search", "fetch_url, web_search,", ""):
+        monkeypatch.setenv("DISABLED", later)
+        loaded = SettingsService(settings.paths, settings.secrets).config
+        assert loaded.tools.disabled_tools == (
+            ["fetch_url", "web_search", "parse_time"] if later else ["parse_time"])
+
+
+@pytest.mark.parametrize("binding", ["run_command # legacy", "!!str run_command", "*tool"])
+async def test_legacy_tool_restriction_still_applies(harness, monkeypatch, binding):  # noqa: F811
+    mcp, *_ = harness
+    monkeypatch.setenv("D", binding)
+    mcp.settings.paths.config_file.write_text(
+        "old: &tool run_command\ntools:\n  disabled_tools:\n    - ${D}\n")
+    settings = SettingsService(mcp.settings.paths, mcp.settings.secrets)
+    assert settings.config.tools.disabled_tools == ["run_command"]
 
 
 @pytest.mark.parametrize("first", [True, False])

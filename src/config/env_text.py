@@ -69,6 +69,8 @@ def quote_text(text: str, model: Any, bindings: dict[str, str]) -> str:
 
     seen: set[tuple[Any, Any]] = set()
     replacements: dict[int, str] = {}
+    empty_items: set[int] = set()
+    policy_items: set[ScalarNode] = set()
 
     def visit(node: Any, kind: Any, flow_item: bool = False) -> None:
         if (node, kind) in seen:
@@ -96,6 +98,8 @@ def quote_text(text: str, model: Any, bindings: dict[str, str]) -> str:
                 elif isinstance(key, ScalarNode):
                     field = _field(kind, expand(key.value))
                     if field is not None:
+                        if key.value == "disabled_tools" and isinstance(child, SequenceNode):
+                            policy_items.update(child.value)
                         visit(child, field)
         elif isinstance(node, SequenceNode) and origin is list:
             for item in node.value:
@@ -106,8 +110,33 @@ def quote_text(text: str, model: Any, bindings: dict[str, str]) -> str:
             if not node.style and node.value in bindings:
                 item = _flow_text(value) if flow_item else value
                 if item is None:
+                    # A splice may become empty or supply its own trailing
+                    # comma after a sibling was added to the flow sequence.
+                    if not value.strip():
+                        empty_items.add(node.end_mark.index)
+                    else:
+                        replacements[node.end_mark.index] = value.rstrip().removesuffix(",")
                     return
                 value = bare_text(item)
+                if node in policy_items and not flow_item:
+                    # Pre-1.14 block entries could name a tool via an alias,
+                    # explicit string tag or trailing comment. Keep those
+                    # restrictions without expanding a variable into live YAML.
+                    if value.startswith("*"):
+                        tokens = iter(yaml.scan(text, Loader=yaml.SafeLoader))
+                        for token in tokens:
+                            if (isinstance(token, yaml.AnchorToken) and token.value == value[1:]
+                                    and token.start_mark.index < node.start_mark.index):
+                                target = next(tokens, None)
+                                if isinstance(target, yaml.ScalarToken):
+                                    value = expand(target.value)
+                    elif " #" in value or value.startswith("!!str "):
+                        try:
+                            legacy = yaml.safe_load(item)
+                        except yaml.YAMLError:
+                            legacy = None
+                        if isinstance(legacy, str) and legacy.isidentifier():
+                            value = legacy
             elif not node.style:
                 value = value.strip(" \t")
             replacements[node.end_mark.index] = yaml.safe_dump(
@@ -115,11 +144,20 @@ def quote_text(text: str, model: Any, bindings: dict[str, str]) -> str:
             ).rstrip("\n")
 
     visit(root, model)
-    if replacements:
+    if replacements or empty_items:
         # A node starts before its anchor/tag, a scalar token starts after it.
-        tokens = yaml.scan(text, Loader=yaml.SafeLoader)
-        edits = [(t.start_mark.index, t.end_mark.index) for t in tokens
-                 if isinstance(t, yaml.ScalarToken) and t.end_mark.index in replacements]
+        tokens = list(yaml.scan(text, Loader=yaml.SafeLoader))
+        edits = []
+        for i, t in enumerate(tokens):
+            if not isinstance(t, yaml.ScalarToken):
+                continue
+            end = t.end_mark.index
+            if end in empty_items:
+                if isinstance(tokens[i + 1], yaml.FlowEntryToken):
+                    end = tokens[i + 1].end_mark.index
+                replacements[end] = ""
+            if end in replacements:
+                edits.append((t.start_mark.index, end))
         for start, end in reversed(edits):
             newline = "\n" if text[end - 1] in "\r\n\x85\u2028\u2029" else ""
             text = text[:start] + replacements[end] + newline + text[end:]
