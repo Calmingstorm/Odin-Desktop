@@ -312,7 +312,10 @@ async def test_the_audit_stream_skips_unparseable_records_and_reports_read_error
     assert [entry["tool_name"] async for entry in audit.iter_entries_newest_first()] == [
         "second", "first"]
 
-    async def unreadable(_fd):
+    snapshot_size = path.stat().st_size
+
+    async def unreadable(path, block_size=audit_logger._REVERSE_BLOCK_SIZE, *, size=None):
+        assert isinstance(path, int) and size == snapshot_size
         raise OSError("fixture: unreadable snapshot")
         yield  # an async generator, like the real reader
 
