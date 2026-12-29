@@ -5,7 +5,6 @@ import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -77,13 +76,15 @@ async def test_browser_tools(slow_dns, tool):
     assert str(exc.value) == BLOCKED
 
 
-async def test_screenshot_without_file_delivery(slow_dns, monkeypatch):
-    monkeypatch.setattr(media, "_can_deliver_files", lambda _: False)
+async def test_screenshot_before_publication(slow_dns, monkeypatch):
     tools = media.MediaTools(
         get_config=Mock(), browser_manager=browser.BrowserManager(), tool_executor=Mock()
     )
-    result = await tools._handle_browser_screenshot(SimpleNamespace(channel=None), {"url": URL})
+    publish = AsyncMock()
+    monkeypatch.setattr(tools, "_publish_attachment", publish)
+    result = await tools._handle_browser_screenshot(None, {"url": URL})
     assert result == f"Browser screenshot failed: {BLOCKED}"
+    publish.assert_not_awaited()
 
 
 async def test_probe_before_transport(slow_dns):
@@ -100,7 +101,7 @@ async def test_pdf_before_library_import(slow_dns):
 
 @pytest.mark.parametrize("method", ["import_web_url", "import_pdf_url"])
 async def test_knowledge(slow_dns, monkeypatch, method):
-    monkeypatch.setattr("src.tools.pdf_library.load_pdf_library", Mock())
+    monkeypatch.setattr("src.runtime.pdf_resources.ensure_pdf", AsyncMock())
     result = await getattr(BulkImporter(Mock()), method)(URL)
     assert result.error == (
         "URL targets a blocked address (private IP, localhost, or metadata endpoint)"
