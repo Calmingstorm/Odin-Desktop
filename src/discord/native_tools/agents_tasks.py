@@ -1276,6 +1276,7 @@ class AgentTaskTools:
         throttle_options: dict[str, Any] = {}
         if provider == "codex":
             throttle_options = {"wait_on_throttle": True, "step_deadline": step_deadline}
+            throttle_options["throttle_observer"] = progress_observer
         resp = await generate_with_recovery(
             _attempt, policy=policy, breaker=breaker, generation_client=client,
             **throttle_options,

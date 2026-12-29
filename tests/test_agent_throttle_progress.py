@@ -90,6 +90,7 @@ async def test_spawned_wait_visible_until_cancelled(monkeypatch, stop):
     try:
         await asyncio.wait_for(entered.wait(), timeout=3)
         assert recovery.await_args.kwargs["wait_on_throttle"] is True
+        assert recovery.await_args.kwargs["throttle_observer"] == worker.observe_generation_progress
         assert recovery.await_args.kwargs["step_deadline"] == tick + 73
         tick += 5
         listed = tools._handle_list_agents(message)
