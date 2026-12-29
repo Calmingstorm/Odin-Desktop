@@ -1,4 +1,4 @@
-"""Windows: SSH from this computer to Linux hosts (phase 3 plan C6).
+"""Windows: SSH from this computer to managed hosts.
 
 * Bundled OpenSSH clients when packaged, Windows' own clients from source, by
   absolute path: a bare ``ssh`` would let
@@ -25,6 +25,7 @@ import os
 import subprocess
 import tempfile
 
+from ...tools.ssh_options import KEEPALIVE_OPTIONS
 from . import win32
 from .windows_files import user_sid
 from .windows_payloads import packaged_file
@@ -125,9 +126,35 @@ def command_line_units(argv) -> int:
     """The UTF-16 units of the command line CreateProcess receives for *argv*."""
     return len(subprocess.list2cmdline(list(argv)).encode("utf-16-le")) // 2 + 1
 
+
+def command_line_problem(argv: list[str]) -> str | None:
+    """Check the final command line without echoing the command or key paths."""
+    units = command_line_units(argv)
+    if units <= COMMAND_LINE_LIMIT:
+        return None
+    return (
+        f"Error: this command is too long to start from Windows: {units:,} characters "
+        f"with ssh's options and Odin's wrapper, over Windows' limit of "
+        f"{COMMAND_LINE_LIMIT:,}. Nothing was sent. Shorten it, or put it in a file on "
+        "the host and run that."
+    )
+
+
 def known_hosts_option(path) -> str:
     """``UserKnownHostsFile`` naming exactly one file, whatever spaces its path holds."""
     return 'UserKnownHostsFile="' + str(path).replace("\\", "/") + '"'
+
+
+def direct_argv(host: str, command: str, key_path: str, known_hosts_path: str,
+                ssh_user: str, port: int, host_key_alias: str) -> list[str]:
+    """One Windows OpenSSH connection, regardless of the server's operating system."""
+    return [
+        openssh("ssh"), "-i", key_path, "-o", known_hosts_option(known_hosts_path),
+        "-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes",
+        "-o", "ConnectTimeout=10", *KEEPALIVE_OPTIONS, "-o", "BatchMode=yes",
+        "-p", str(port), *(["-o", f"HostKeyAlias={host_key_alias}"] if host_key_alias else []),
+        f"{ssh_user}@{host}", command,
+    ]
 
 
 def restrict_key(path) -> None:

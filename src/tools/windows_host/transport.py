@@ -21,6 +21,7 @@ import base64
 import json
 import re
 import secrets
+import sys
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -62,6 +63,7 @@ INSTALL_PYTHON = "winget install -e --id Python.Python.3.14"
 _LOOK_SECONDS = 20
 _LOOK_AGAIN_SECONDS = 30  # how long "no Python there" is believed
 _LINE_LIMIT = 8000  # cmd refuses a longer line (8,191 characters with its own part)
+_WINDOWS_CLIENT = sys.platform == "win32"  # independent of the PC at the other end
 
 # Reads "00001234" and that many bytes, and runs them. Not one quote, $, % or ` in it, so cmd
 # and PowerShell both hand it on as it is.
@@ -232,6 +234,10 @@ def _line(facts: PcFacts, call: str, marker: str) -> tuple[str, bytes] | str:
     return line, b""
 
 
+class _ClientUnavailableError(Exception):
+    """The local ssh client could not even be started."""
+
+
 @asynccontextmanager
 async def _connection(
     target: HostTarget,
@@ -249,8 +255,23 @@ async def _connection(
     alias = target.host_key_alias
     proc = master = None
     shared = False
+    options: dict[str, Any] = {}
     try:
-        if pool is not None:
+        if _WINDOWS_CLIENT:
+            # No ControlMaster on Windows, even with pooling enabled in the profile.
+            from ...desktop.platform import windows_ssh
+
+            try:
+                argv = windows_ssh.direct_argv(
+                    target.address, line, target.key_path, target.known_hosts_path,
+                    target.ssh_user, target.port, alias,
+                )
+            except OSError as exc:
+                raise _ClientUnavailableError(exc.strerror) from exc
+            if problem := windows_ssh.command_line_problem(argv):
+                raise _ClientUnavailableError(problem)
+            options["creationflags"] = windows_ssh.CREATE_NO_WINDOW
+        elif pool is not None:
             place: dict[str, Any] = {
                 "port": target.port, "host_key_alias": alias, "target_id": target.runtime_key,
             }
@@ -280,6 +301,7 @@ async def _connection(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
+            **options,
         )
         assert proc.stdin is not None
         # Buffered and sent while the output is read; close() waits for the buffer.
@@ -290,10 +312,15 @@ async def _connection(
     finally:
         try:
             if proc is not None:
-                if proc.returncode is None:
-                    await _cleanup_settled(proc)
-                if proc.stdin is not None:
-                    proc.stdin.close()
+                try:
+                    if proc.returncode is None:
+                        if _WINDOWS_CLIENT:
+                            await windows_ssh.end_client_settled(proc)
+                        else:
+                            await _cleanup_settled(proc)
+                finally:
+                    if proc.stdin is not None:
+                        proc.stdin.close()
         finally:
             if pool is not None and shared:
                 pool.release(target.address, target.ssh_user, target.runtime_key)
@@ -402,6 +429,8 @@ async def run_windows_command(
             )
             await asyncio.sleep(wait)
             attempt += 1
+    except _ClientUnavailableError as error:
+        return 1, NothingStarted(str(error))
     except Exception as error:
         log.error("Windows host command failed: %s", safe_error(error))
         return 1, CommandUnavailable(f"SSH error: {safe_error(error)}")
@@ -448,8 +477,13 @@ async def _run(
             code, output = await _receive(proc, read, timeout, marker)
         else:
             # Whole: the middle of a long output is cut out, and the marker could be there.
+            if _WINDOWS_CLIENT:
+                # The reader also owns cleanup on timeout and callback failure.
+                from ...desktop.platform.windows_remote import read_lines_with_callback
+            else:
+                read_lines_with_callback = _read_lines_with_callback
             with result_capture():
-                code, output = await _read_lines_with_callback(
+                code, output = await read_lines_with_callback(
                     proc, timeout, _AfterMarker(marker, on_output or ignore),
                     single_deadline=True, settled_cleanup=True,
                 )

@@ -62,7 +62,8 @@ def test_the_hosts_panel_takes_windows_for_this_computer_and_other_pcs():
     details = validate_host_details("localhost", {"address": "127.0.0.1", "os": "Windows"})
     assert details["os"] == "windows"
     assert validate_host_details("box", {"address": "192.0.2.7", "os": "linux"})["os"] == "linux"
-    assert validate_host_details("box", {"address": "192.0.2.7", "os": "Windows"})["os"] == "windows"
+    remote = validate_host_details("box", {"address": "192.0.2.7", "os": "Windows"})
+    assert remote["os"] == "windows"
     with pytest.raises(HostTrustError, match="os must be"):
         validate_host_details("box", {"address": "192.0.2.7", "os": "unknown"})
 

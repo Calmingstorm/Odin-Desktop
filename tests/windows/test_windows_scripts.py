@@ -22,10 +22,11 @@ from tests.windows.test_windows_adversarial import security_of
 
 
 def tool(tmp_path, *, address="127.0.0.1", allowed=True, exec_override=None):
+    system = "windows" if address == "127.0.0.1" else "linux"
     fake = SimpleNamespace(
         _current_user_id="owner", output_streamer=None, _branch_freshness_enabled=False,
         _resolve_default_host=lambda user: "localhost",
-        _resolve_host=lambda alias: (address, "root", "windows" if address == "127.0.0.1" else "linux"),
+        _resolve_host=lambda alias: (address, "root", system),
         _govern_command=lambda script, host, **kw: (allowed, "Error: refused by the governor", ""),
         bulkheads={}, config=SimpleNamespace(command_timeout_seconds=60),
         _ensure_local_workspace=lambda: str(tmp_path), _command_shell_mode=lambda: "auto")

@@ -13,18 +13,15 @@ import secrets
 from typing import TYPE_CHECKING
 
 from ...tools.command_shell import CommandUnavailable
-from ...tools.ssh_options import KEEPALIVE_OPTIONS
 from .windows_engine import _publish_path
 from .windows_ssh import (
-    COMMAND_LINE_LIMIT,
     CREATE_NO_WINDOW,
     UNCONFIRMED_EXIT_NOTE,
-    command_line_units,
+    command_line_problem,
+    direct_argv,
     end_client,
     end_client_settled,
     keyscan_hint,
-    known_hosts_option,
-    openssh,
     openssh_argv,
     scan_host_keys,
 )
@@ -191,27 +188,9 @@ async def run_ssh_command(
     if pool is not None:
         ssh_args: list[str] = []
     else:
-        ssh_args = [
-            openssh("ssh"),
-            "-i",
-            ssh_key_path,
-            "-o",
-            known_hosts_option(known_hosts_path),
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "IdentitiesOnly=yes",
-            "-o",
-            "ConnectTimeout=10",
-            *KEEPALIVE_OPTIONS,
-            "-o",
-            "BatchMode=yes",
-            "-p",
-            str(port),
-            *(["-o", f"HostKeyAlias={host_key_alias}"] if host_key_alias else []),
-            f"{ssh_user}@{host}",
-            remote_command,
-        ]
+        ssh_args = direct_argv(
+            host, remote_command, ssh_key_path, known_hosts_path, ssh_user, port, host_key_alias,
+        )
 
     from src.observability.diagnostics import command_display, safe_error
 
@@ -270,13 +249,8 @@ async def run_ssh_command(
             # Windows: CreateProcess refuses a command line over its limit. Say so before
             # anything is started, so nothing is sent (never a shortened or unwrapped
             # command instead), without echoing the command or its key paths.
-            units = command_line_units(ssh_args)
-            if units > COMMAND_LINE_LIMIT:
-                return 1, CommandUnavailable(
-                    f"Error: this command is too long to start from Windows: {units:,} characters "
-                    f"with ssh's options and Odin's wrapper, over Windows' limit of "
-                    f"{COMMAND_LINE_LIMIT:,}. Nothing was sent. Shorten it, or put it in a file on "
-                    "the host and run that.")
+            if problem := command_line_problem(ssh_args):
+                return 1, CommandUnavailable(problem)
             # The ssh client is a direct child (no new session: killing the
             # client is sufficient, and ControlMaster mux masters must stay
             # untouched). With end_with_channel, the closing channel is what
@@ -501,27 +475,9 @@ async def read_binary_file(
     # signal. `--` stops option parsing for option-like paths.
     quoted = shlex.quote(path)
     remote_command = f"head -c {max_bytes + 1} -- {quoted}"
-    ssh_args = [
-        openssh("ssh"),
-        "-i",
-        ssh_key_path,
-        "-o",
-        known_hosts_option(known_hosts_path),
-        "-o",
-        "StrictHostKeyChecking=yes",
-        "-o",
-        "IdentitiesOnly=yes",
-        "-o",
-        "ConnectTimeout=10",
-        *KEEPALIVE_OPTIONS,
-        "-o",
-        "BatchMode=yes",
-        "-p",
-        str(port),
-        *(["-o", f"HostKeyAlias={host_key_alias}"] if host_key_alias else []),
-        f"{ssh_user}@{address}",
-        remote_command,
-    ]
+    ssh_args = direct_argv(
+        address, remote_command, ssh_key_path, known_hosts_path, ssh_user, port, host_key_alias,
+    )
     log.info("SSH binary read from %s@%s: %s", ssh_user, address, path)
     proc: asyncio.subprocess.Process | None = None
     try:

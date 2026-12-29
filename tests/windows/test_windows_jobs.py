@@ -11,6 +11,7 @@ from src.desktop.platform import win32
 from src.desktop.platform.windows_jobs import JobShell, WindowsProcessRegistry, create_job_shell
 from tests.windows.test_windows_exec import start_sleeper, written
 
+
 def alive(pid: int) -> bool:
     handle = win32.OpenProcess(win32.SYNCHRONIZE, False, pid)
     if not handle:

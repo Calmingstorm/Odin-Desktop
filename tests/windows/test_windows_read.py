@@ -31,6 +31,7 @@ class Lease:
 
 def tool(address="127.0.0.1", allowed=True):
     calls = []
+    system = "windows" if address == "127.0.0.1" else "linux"
 
     async def remote(host, command, *, machine_reply):
         assert machine_reply
@@ -39,7 +40,7 @@ def tool(address="127.0.0.1", allowed=True):
 
     fake = SimpleNamespace(
         config=SimpleNamespace(),
-        _resolve_host=lambda alias: (address, "u", "windows" if address == "127.0.0.1" else "linux"),
+        _resolve_host=lambda alias: (address, "u", system),
         _acquire_host=lambda alias: Lease(address) if allowed else None,
         _run_on_host=remote)
     return fake, calls
