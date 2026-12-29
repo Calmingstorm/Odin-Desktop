@@ -31,6 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote, unquote_plus, urlsplit
+from uuid import uuid4
 
 from ...config.schema import MCPConfig
 from ...desktop.platform.variants import windows_variant
@@ -45,6 +46,7 @@ log = get_logger("mcp.manager")
 
 STATE_DISABLED = "disabled"
 STATE_CONNECTING = "connecting"
+STATE_CANCELLED = "cancelled"
 STATE_CONNECTED = "connected"
 STATE_STALE = "stale"
 STATE_ERROR = "error"
@@ -98,6 +100,9 @@ class _ServerRuntime:
     config_invalid: bool = False
     last_refresh_monotonic: float | None = None
     supervisor: asyncio.Task | None = None
+    stopping_supervisor: bool = False
+    startup_id: str = ""
+    startup_started_at: float = 0.0
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     flight: asyncio.Lock = field(default_factory=asyncio.Lock)
     backoff_idx: int = 0
@@ -372,6 +377,21 @@ class MCPManager:
         servers = []
         for name, runtime in self._servers.items():
             conn_status = runtime.connection.status() if runtime.connection else {}
+            startup = {}
+            if runtime.state == STATE_CONNECTING:
+                elapsed = time.monotonic() - runtime.startup_started_at
+                startup = {
+                    "startup_id": runtime.startup_id,
+                    "startup_elapsed_ms": max(0, int(elapsed * 1000)),
+                }
+            elif (
+                runtime.state == STATE_ERROR
+                and runtime.supervisor is not None
+                and not runtime.supervisor.done()
+                and not runtime.stopping_supervisor
+            ):
+                # Invalid configuration also reports error, but has no retry.
+                startup = {"retry_pending": True}
             age = (
                 round(time.monotonic() - runtime.last_refresh_monotonic)
                 if runtime.last_refresh_monotonic is not None
@@ -383,6 +403,7 @@ class MCPManager:
                     "transport": runtime.config.get("transport", "stdio"),
                     "enabled": runtime.enabled,
                     "state": runtime.state,
+                    **startup,
                     "era": conn_status.get("era"),
                     "negotiated_version": conn_status.get("negotiated_version"),
                     "server_info": _scrub_operator_value(
@@ -479,11 +500,20 @@ class MCPManager:
         return result
 
     async def load_desired_state(
-        self, *, enabled: bool, servers: dict[str, dict[str, Any]]
+        self,
+        *,
+        enabled: bool,
+        servers: dict[str, dict[str, Any]],
+        wait_for_first_attempt: bool = True,
     ) -> None:
         committed = asyncio.Event()
         await self._drain_transition(
-            self._load_desired_state_inner(enabled=enabled, servers=servers, committed=committed),
+            self._load_desired_state_inner(
+                enabled=enabled,
+                servers=servers,
+                committed=committed,
+                wait_for_first_attempt=wait_for_first_attempt,
+            ),
             committed=committed,
             name="load-desired-state",
         )
@@ -528,13 +558,47 @@ class MCPManager:
             name="start",
         )
 
-    async def reconnect_server(self, name: str) -> dict[str, Any]:
+    async def reconnect_server(
+        self, name: str, *, wait_for_first_attempt: bool = True
+    ) -> dict[str, Any]:
         committed = asyncio.Event()
         return await self._drain_transition(
-            self._reconnect_server_inner(name, committed=committed),
+            self._reconnect_server_inner(
+                name, committed=committed, wait_for_first_attempt=wait_for_first_attempt
+            ),
             committed=committed,
             name=f"reconnect-{name}",
         )
+
+    async def cancel_start(self, name: str, startup_id: str) -> bool:
+        """Stop just the observed attempt, without changing the saved configuration."""
+        # A synchronous start may be holding _lifecycle_lock waiting for this
+        # very supervisor. Fence by identity before yielding to its teardown.
+        async with self._lock:
+            runtime = self._servers.get(name)
+            if (
+                self._closed
+                or runtime is None
+                or runtime.state != STATE_CONNECTING
+                or runtime.startup_id != startup_id
+                or runtime.supervisor is None
+                or runtime.supervisor.done()
+            ):
+                return False
+            runtime.generation = self._next_gen()
+            runtime.state = STATE_CANCELLED
+            runtime.last_error = runtime.blocked_reason = ""
+            supervisor = runtime.supervisor
+            runtime.stopping_supervisor = True
+            supervisor.cancel()
+            committed = asyncio.Event()
+            committed.set()
+        await self._drain_transition(
+            self._join_supervisor(runtime, supervisor),
+            committed=committed,
+            name=f"cancel-start-{name}",
+        )
+        return True
 
     def server_tools(self, name: str) -> list[dict[str, Any]]:
         """Discovered tools for one server: original + published names,
@@ -651,17 +715,23 @@ class MCPManager:
             reconcile_names=tuple(dict.fromkeys(changed_names)),
         )
 
-    async def finish_desired_state(self, transition: _DesiredStateTransition) -> None:
+    async def finish_desired_state(
+        self, transition: _DesiredStateTransition, *, wait_for_first_attempt: bool = True
+    ) -> None:
         """Cancellation-safe retirement/reconcile after a staged commit."""
         committed = asyncio.Event()
         committed.set()  # desired state already committed; finishing is mandatory
         await self._drain_transition(
-            self._finish_desired_state_inner(transition),
+            self._finish_desired_state_inner(
+                transition, wait_for_first_attempt=wait_for_first_attempt
+            ),
             committed=committed,
             name="finish-desired-state",
         )
 
-    async def _finish_desired_state_inner(self, transition: _DesiredStateTransition) -> None:
+    async def _finish_desired_state_inner(
+        self, transition: _DesiredStateTransition, *, wait_for_first_attempt: bool
+    ) -> None:
         async with self._lifecycle_lock:
             await asyncio.gather(
                 *(self._retire_runtime(runtime) for runtime in transition.retire),
@@ -670,7 +740,7 @@ class MCPManager:
             if self._started and self._global_enabled:
                 await asyncio.gather(
                     *(
-                        self._reconcile_server(name)
+                        self._reconcile_server(name, wait_for_first_attempt=wait_for_first_attempt)
                         for name in transition.reconcile_names
                         if name in self._servers
                     ),
@@ -683,6 +753,7 @@ class MCPManager:
         enabled: bool,
         servers: dict[str, dict[str, Any]],
         committed: asyncio.Event,
+        wait_for_first_attempt: bool,
     ) -> None:
         """Adopt the full desired state (boot / config reload).
 
@@ -737,7 +808,10 @@ class MCPManager:
             )
             if self._started and self._global_enabled:
                 await asyncio.gather(
-                    *(self._reconcile_server(name) for name in list(self._servers)),
+                    *(
+                        self._reconcile_server(name, wait_for_first_attempt=wait_for_first_attempt)
+                        for name in list(self._servers)
+                    ),
                     return_exceptions=True,
                 )
 
@@ -834,6 +908,15 @@ class MCPManager:
             if self._closed:
                 return
             committed.set()
+            # Only an explicit start resumes cancelled, unchanged configurations.
+            # A reload (including another server's edit) must not retry them.
+            for runtime in list(self._servers.values()):
+                if runtime.state == STATE_CANCELLED:
+                    await self._stop_supervisor(runtime)
+                    if runtime.state == STATE_CANCELLED:
+                        runtime.state = STATE_DISABLED
+                        runtime.wake.clear()
+                        runtime.backoff_idx = 0
             await self._start_locked(wait_for_first_attempt=wait_for_first_attempt)
 
     async def _start_locked(self, *, wait_for_first_attempt: bool) -> None:
@@ -906,7 +989,7 @@ class MCPManager:
             await asyncio.gather(*tuple(self._loss_retirements), return_exceptions=True)
 
     async def _reconnect_server_inner(
-        self, name: str, *, committed: asyncio.Event
+        self, name: str, *, committed: asyncio.Event, wait_for_first_attempt: bool
     ) -> dict[str, Any]:
         """Manual reconnect: teardown + fresh connect now."""
         async with self._lifecycle_lock:
@@ -923,7 +1006,7 @@ class MCPManager:
                 )
                 self._servers[name] = runtime
             await self._retire_runtime(old)
-            await self._reconcile_server(name)
+            await self._reconcile_server(name, wait_for_first_attempt=wait_for_first_attempt)
             return self.get_status()
 
     async def refresh_server_tools(self, name: str) -> dict[str, Any]:
@@ -981,13 +1064,25 @@ class MCPManager:
                 log.exception("MCP: retired runtime teardown error")
 
     async def _stop_supervisor(self, runtime: _ServerRuntime) -> None:
-        task, runtime.supervisor = runtime.supervisor, None
-        if task is not None and not task.done():
+        task = runtime.supervisor
+        if task is None:
+            return
+        # A simultaneous Cancel and shutdown/replacement must both wait for
+        # teardown without injecting a second cancellation into disconnect().
+        if not task.done() and not runtime.stopping_supervisor:
+            runtime.stopping_supervisor = True
             task.cancel()
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass
+        await self._join_supervisor(runtime, task)
+
+    @staticmethod
+    async def _join_supervisor(runtime: _ServerRuntime, task: asyncio.Task) -> None:
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+        if runtime.supervisor is task:
+            runtime.supervisor = None
+            runtime.stopping_supervisor = False
 
     async def _reconcile_server(self, name: str, *, wait_for_first_attempt: bool = True) -> None:
         """Ensure the server's runtime matches desired state: spawn (or
@@ -1004,8 +1099,8 @@ class MCPManager:
                     runtime.state = STATE_DISABLED
             await self._retire_runtime(runtime)
             return
-        if runtime.config_invalid:
-            return  # structurally invalid config cannot be supervised
+        if runtime.config_invalid or runtime.state == STATE_CANCELLED:
+            return
         if runtime.supervisor is None or runtime.supervisor.done():
             first_attempt: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
             runtime.supervisor = asyncio.create_task(
@@ -1022,6 +1117,10 @@ class MCPManager:
                     )
                 except TimeoutError:
                     pass
+            else:
+                # Let the supervisor enter the attempt before the caller takes
+                # its status snapshot, without waiting for any transport I/O.
+                await asyncio.sleep(0)
         else:
             runtime.wake.set()
 
@@ -1106,6 +1205,9 @@ class MCPManager:
             if runtime is None or runtime.generation != generation:
                 return False
             runtime.state = STATE_CONNECTING
+            # Retries share a config generation but never a cancellation ID.
+            runtime.startup_id = uuid4().hex
+            runtime.startup_started_at = time.monotonic()
             config = runtime.config
             transport = config.get("transport", "stdio")
             budget = _STDIO_CONNECT_BUDGET_S if transport == "stdio" else _CONNECT_BUDGET_S
@@ -1126,6 +1228,9 @@ class MCPManager:
             )
             try:
                 await asyncio.wait_for(connection.connect(), timeout=budget)
+                if runtime.generation != generation:
+                    await connection.disconnect()
+                    return False
                 discovery = await connection.discover_tools()
             except asyncio.CancelledError:
                 await connection.disconnect()

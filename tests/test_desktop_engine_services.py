@@ -87,6 +87,10 @@ async def test_packaged_core_offers_and_dispatches_management_mcp_tools(tmp_path
             "name": "fixture", "command": sys.executable, "args": [str(fixture)]})
         assert saved["ok"], saved
         catalog = core.engine.deps.tool_catalog
+        # Saving now returns while a first handshake can still be in flight.
+        async with asyncio.timeout(5):
+            while not core.management.mcp.has_tool("mcp_fixture_constant"):
+                await asyncio.sleep(0.01)
         assert "mcp_fixture_constant" in {tool["name"] for tool in catalog.merged_definitions()}
         cid = core.conversations.create()["conversation"]["id"]
         owner = core.authority.authenticate_local(peer_uid=core.authority.owner_uid)
