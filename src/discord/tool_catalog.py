@@ -20,6 +20,7 @@ from ..tools import get_tool_definitions
 log = get_logger("tools")
 
 _SOUND_TOOLS = frozenset({"generate_audio", "audio_library"})
+LIVE_MEDIA_TOOLS = _SOUND_TOOLS | {"generate_image", "analyze_audio"}
 
 
 class ToolCatalog:
@@ -149,10 +150,12 @@ class ToolCatalog:
 
         media: dict[str, str] = {}
         if not getattr(getattr(config, "openai_codex", None), "enabled", False):
-            media["generate_image"] = media["analyze_audio"] = "Codex is switched off."
+            media = dict.fromkeys(LIVE_MEDIA_TOOLS, "Codex is switched off.")
         elif self.codex_logged_in is None or not self.codex_logged_in():
-            media["generate_image"] = media["analyze_audio"] = "No ChatGPT account is logged in."
+            media = dict.fromkeys(LIVE_MEDIA_TOOLS, "No ChatGPT account is logged in.")
         else:
+            if self.sound_available is None or not self.sound_available():
+                media.update(dict.fromkeys(_SOUND_TOOLS, "OpenAI Sound is unavailable."))
             if not image_tool_available(config, logged_in=True):
                 media["generate_image"] = "Native image generation is switched off."
             route = self.get_audio_provider() if self.get_audio_provider else None
@@ -162,10 +165,7 @@ class ToolCatalog:
                 media["analyze_audio"] = "The FFmpeg audio worker is unavailable."
         if reasons is not None:
             reasons.update(media)
-        hidden = set(media)
-        if self.sound_available is None or not self.sound_available():
-            hidden |= _SOUND_TOOLS
-        return hidden
+        return set(media)
 
     def _live_filter(self, definitions: list[dict]) -> list[dict]:
         hidden = self._live_hidden_names(self.get_config())

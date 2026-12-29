@@ -1,133 +1,161 @@
-"""Both WebUI Ollama routes must keep serving the loop during DNS (#939)."""
+"""Odin #939 on Desktop: both address checks and the actual catalogue request."""
 
 import asyncio
-import json
 import socket
 import threading
-import time
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from aiohttp import web
+from aiohttp.resolver import ThreadedResolver
 
-from src.web.api import config_admin, llm_admin
-from tests.test_web_api_llm_admin import _bot, _FakeResp, _FakeSession, _gw
+from src.desktop.management import MethodError
+from src.desktop.model_settings import ModelSettingsService
+from tests import test_desktop_providers as providers
+
+graph = providers.graph
+SAVE = "providers.ollama.set"
+URL = "http://ollama.test:11434"
 
 
-@pytest.mark.parametrize("path", ["/api/llm/ollama/config", "/api/ollama/probe-models"])
-@pytest.mark.parametrize(
-    ("addresses", "error"),
-    [
-        (["10.0.0.1"], None),
-        (
-            ["10.0.0.1", "8.8.8.8"],
-            "All resolved addresses must be private/local, got public: 8.8.8.8",
-        ),
-        (["169.254.1.1"], "Link-local address not allowed: 169.254.1.1"),
-        ([], "Could not resolve hostname: ollama.test"),
-        (None, "Ollama base_url must point to a local/private network address, got: ollama.test"),
-    ],
-)
-async def test_ollama_lookup_keeps_loop_responsive(monkeypatch, path, addresses, error):
-    bot = _bot()
-    gateway = _gw(bot)
-    routes = web.RouteTableDef()
-    llm_admin.register_provider_config(routes, bot)
-    llm_admin.register_ollama_admin(routes, bot)
-    handler = next(route.handler for route in routes if route.path == path)
-    url = "http://ollama.test:11434"
-    request = SimpleNamespace(json=AsyncMock(return_value={"base_url": url}))
-    persist = AsyncMock(return_value=(None, False))
-    session = Mock(return_value=_FakeSession(_FakeResp(data={"models": [{"name": "local"}]})))
-    monkeypatch.setattr(llm_admin, "persist_config_paths_locked", persist)
-    monkeypatch.setattr("aiohttp.ClientSession", session)
-    resolving = threading.Event()
+class Lookup:
+    """Gate only validation. Route the subsequent GET to the test server."""
 
-    def getaddrinfo(host, *args):
+    def __init__(self, addresses):
+        self.addresses = addresses
+        self.loop = asyncio.get_running_loop()
+        self.started = asyncio.Event()
+        self.release = threading.Event()
+        self.calls = []
+
+    def __call__(self, host, port, *args, **kwargs):
         assert host == "ollama.test"
-        resolving.set()
-        time.sleep(0.2)
-        resolving.clear()
-        if addresses is None:
-            raise socket.gaierror()
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0)) for ip in addresses]
-
-    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
-    task = asyncio.create_task(handler(request))
-    beats = 0
-    while not task.done():
-        await asyncio.sleep(0.02)
-        if resolving.is_set():
-            assert not gateway.provider_lock.locked()
-            beats += 1
-    response = await task
-    body = json.loads(response.body)
-    if error:
-        assert (response.status, body) == (400, {"error": error})
-        persist.assert_not_awaited()
-        session.assert_not_called()
-    elif path.endswith("/config"):
-        assert (response.status, body["status"], body["base_url"]) == (200, "updated", url)
-        gateway.reload_ollama_inner.assert_awaited_once()
-    else:
-        assert (response.status, body) == (200, {"models": [{"name": "local"}]})
-    assert beats >= 3, "event loop stalled during Ollama DNS lookup"
+        self.calls.append((port, threading.current_thread().name))
+        if port is None:
+            self.loop.call_soon_threadsafe(self.started.set)
+            if threading.current_thread() is not threading.main_thread():
+                assert self.release.wait(5)
+            if self.addresses is None:
+                raise socket.gaierror()
+            addresses = self.addresses
+        else:
+            addresses = ["127.0.0.1"]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port or 0)) for ip in addresses]
 
 
-@pytest.mark.parametrize("later", ["/api/llm/ollama/config", "/api/ollama/model", "/api/config"])
-async def test_ollama_saves_follow_submission_order_during_dns(monkeypatch, later):
-    bot = _bot()
-    gateway = _gw(bot)
-    gateway.ollama_client.health_check = AsyncMock(return_value={})
-    routes = web.RouteTableDef()
-    llm_admin.register_provider_config(routes, bot)
-    llm_admin.register_ollama_admin(routes, bot)
-    config_admin.register_discord_config(routes, bot)
-    handlers = {r.path: r.handler for r in routes if r.method in ("PUT", "POST")}
-    persist = AsyncMock(return_value=(None, False))
-    for module in (config_admin, llm_admin):
-        monkeypatch.setattr(module, "persist_config_paths_locked", persist)
+@pytest.fixture
+async def catalogue(monkeypatch):
+    # Exercise the system resolver even on machines with optional aiodns installed.
+    monkeypatch.setattr("src.dns.DefaultResolver", ThreadedResolver)
+    seen = []
 
-    def save(path, body):
-        request = MagicMock(json=AsyncMock(return_value=body))
-        return asyncio.create_task(handlers[path](request))
+    async def tags(request):
+        seen.append((request.path, request.headers.get("Authorization")))
+        return web.json_response({"models": [{"name": "local"}]})
 
-    loop = asyncio.get_running_loop()
-    started = asyncio.Event()
-    release = threading.Event()
-
-    def lookup(*args):
-        loop.call_soon_threadsafe(started.set)
-        assert release.wait(5)
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 0))]
-
-    monkeypatch.setattr(socket, "getaddrinfo", lookup)
-    url = "http://slow.test:11434"
-    first = save("/api/llm/ollama/config", {"model": "old", "base_url": url})
+    app = web.Application()
+    app.router.add_get("/api/tags", tags)
+    runner = web.AppRunner(app)
+    await runner.setup()
     try:
-        await asyncio.wait_for(started.wait(), 2)
-        assert not gateway.provider_lock.locked()
-        update = {"model": "new"}
-        if later == "/api/config":
-            update = {
-                "ollama": update,
-                "timezone": "Europe/London",
-                "openai_codex": {"agent_model": "gpt-5.6-terra"},
-            }
-        pending = [first, save(later, update)]
-        if later == "/api/config":
-            # A mixed patch must not be overtaken on its other fields either.
-            pending.append(save("/api/llm/codex/config", {"agent_model": "gpt-5.6-luna"}))
-            pending.append(save(later, {"timezone": "UTC"}))
-        await asyncio.sleep(0)
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        yield runner.addresses[0][1], seen
     finally:
-        release.set()
-    responses = await asyncio.wait_for(asyncio.gather(*pending), 3)
-    assert all(r.status == 200 for r in responses)
-    writes = [dict(c.args[0]) for c in persist.await_args_list]
-    assert [w.get(("ollama", "model")) for w in writes[:2]] == ["old", "new"]
-    if later == "/api/config":
-        assert bot.config.openai_codex.agent_model == "gpt-5.6-luna"
-        assert bot.config.timezone == "UTC"
-    assert (bot.config.ollama.model, bot.config.ollama.base_url) == ("new", url)
+        await runner.cleanup()
+
+
+@pytest.mark.parametrize("addresses", [
+    ["127.0.0.1"], ["127.0.0.1", "8.8.8.8"], ["169.254.1.1"], [], None,
+])
+async def test_discover_during_lookup(graph, monkeypatch, catalogue, addresses):
+    settings, _, owner, _ = graph
+    models = ModelSettingsService(settings, provider=owner)
+    port, seen = catalogue
+    lookup = Lookup(addresses)
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    task = asyncio.create_task(models.handle("models.discover", {
+        "provider": "ollama", "base_url": f"http://ollama.test:{port}/",
+    }))
+    try:
+        await asyncio.wait_for(lookup.started.wait(), 2)
+        assert not owner.provider_lock.locked()
+        result = await asyncio.wait_for(models.handle("models.agents.get", {}), 2)
+        assert result["model"] == settings.config.agents.model
+        assert not task.done() and not seen
+    finally:
+        lookup.release.set()
+    if addresses == ["127.0.0.1"]:
+        assert await task == {"models": [{"name": "local"}]}
+        assert seen == [("/api/tags", None)]
+        assert [port_number for port_number, _ in lookup.calls] == [None, port]
+    else:
+        with pytest.raises(MethodError) as error:
+            await task
+        assert error.value.code == "bad_request" and "ollama.test" not in str(error.value)
+        assert not seen and len(lookup.calls) == 1
+    assert all(name.startswith("odin-dns") for _, name in lookup.calls)
+
+
+@pytest.mark.parametrize("addresses", [
+    ["127.0.0.1"], ["127.0.0.1", "8.8.8.8"], ["169.254.1.1"], [], None,
+])
+async def test_save_address_and_model_together(graph, monkeypatch, addresses):
+    """The 1.13.1 provider form sends changed fields in one revision-bound save."""
+    settings, _, owner, _ = graph
+    before = settings.paths.config_file.read_bytes(), settings.revision
+    monkeypatch.setenv("OLLAMA_TEST_URL", URL)
+    lookup = Lookup(addresses)
+    lookup.release.set()
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    save = providers.save(settings, SAVE, ("ollama.base_url", "${OLLAMA_TEST_URL}"),
+                          ("ollama.model", "local"), ("ollama.enabled", True))
+    try:
+        if addresses == ["127.0.0.1"]:
+            answer = await save
+            assert answer["revision"] == settings.revision != before[1]
+            assert settings.in_file("ollama.base_url") == "${OLLAMA_TEST_URL}"
+            assert URL not in str(answer)
+            assert owner.ollama.base_url == URL and owner.ollama.model == "local"
+        else:
+            with pytest.raises(MethodError) as error:
+                await save
+            assert error.value.code == "bad_request"
+            assert str(error.value) == "ollama.base_url: must point to a local/private endpoint"
+            assert (settings.paths.config_file.read_bytes(), settings.revision) == before
+            assert owner.ollama is None
+        assert len(lookup.calls) == 1
+    finally:
+        await owner.close()
+
+
+@pytest.mark.parametrize(("method", "path", "value"), [
+    (SAVE, "ollama.model", "new"), ("settings.set", "timezone", "Europe/Paris"),
+    ("providers.codex.set", "openai_codex.request_timeout_seconds", 240),
+])
+async def test_saves_follow_submission_order_during_dns(graph, monkeypatch, method, path, value):
+    settings, _, owner, _ = graph
+    lookup = Lookup(["127.0.0.1"])
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    first = asyncio.create_task(providers.save(
+        settings, SAVE, ("ollama.base_url", URL), ("ollama.model", "old"),
+    ))
+    try:
+        await asyncio.wait_for(lookup.started.wait(), 2)
+        assert not first.done() and not owner.provider_lock.locked()
+        assert settings.config.ollama.base_url != URL
+        second = asyncio.create_task(providers.save(settings, method, (path, value)))
+        await asyncio.sleep(0)
+        assert not second.done()
+    finally:
+        lookup.release.set()
+    await first
+    # A second client still editing the previous revision must refresh, not overwrite.
+    with pytest.raises(MethodError) as error:
+        await second
+    assert error.value.code == "stale_binding"
+    assert settings.config.ollama.model == "old"
+    await providers.save(settings, method, (path, value))
+    assert settings.in_file(path) == value
+    assert settings.config.ollama.base_url == URL
+    assert len(lookup.calls) == 1 and lookup.calls[0][1].startswith("odin-dns")
+    await owner.close()

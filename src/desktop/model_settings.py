@@ -24,6 +24,7 @@ from ..config.persistence import (
     resolve_submitted,
 )
 from ..config.schema import OpenAICompatibleConfig, PersonalityConfig, PersonalityPreset
+from ..dns import run_dns, threaded_resolver
 from ..llm.model_ref import parse_model_ref
 from ..llm.system_prompt import PERSONALITY_PRESETS, register_user_presets
 from ..tools.affordances import get_affordance
@@ -68,6 +69,13 @@ class ModelSettingsService:
             raise _error("unknown_method", f"Unknown management method: {method}")
         if not isinstance(params, dict):
             raise _error("bad_request", "expected JSON object")
+        # Ollama discovery snapshots only a URL. Don't serialize other settings
+        # behind DNS or consult a concurrent writer's _persisted flag on failure.
+        if method == "models.discover" and params.get("provider") == "ollama":
+            try:
+                return await self._discover(params)
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise _error("bad_request", "Invalid model, personality or tool settings") from exc
         async with self._lock:
             self._persisted = False
             try:
@@ -281,6 +289,10 @@ class ModelSettingsService:
         cfg = self.settings.config.tools
         disabled = set(normalize_disabled_tools(cfg.disabled_tools))
         policy = getattr(self.executor, "_builtin_policy", None)
+        catalog = getattr(self.provider, "tool_catalog", None)
+        backend_hidden = getattr(catalog, "backend_hidden_names", None)
+        reasons: dict[str, str] = {}
+        hidden = backend_hidden(reasons=reasons) if callable(backend_hidden) else set()
         definitions = [
             *get_documentation_tool_definitions(cfg.command_shell), *computer_definitions(),
             # Agent-only tools never join the main catalog, but the operator can still
@@ -296,13 +308,15 @@ class ModelSettingsService:
                 state = "disabled"
             elif not cfg.enabled:
                 state = "global_disabled"
-            elif policy is None or not policy.is_available(name):
+            elif name in hidden or policy is None or not policy.is_available(name):
                 state = "unavailable"
             else:
                 state = "available"
             tools.append({
                 "name": name, "description": tool.get("description", ""),
                 "is_core": tool.get("is_core", False), "enabled": enabled, "state": state,
+                **({"unavailable_reason": reasons[name]}
+                   if state == "unavailable" and name in reasons else {}),
                 "input_schema": copy.deepcopy(tool.get("input_schema", {})),
                 "cost": affordance.cost.value if affordance.cost is not None else None,
                 "risk": affordance.risk.value,
@@ -382,7 +396,7 @@ class ModelSettingsService:
         base_url = base_url.rstrip("/")
         headers = {}
         if provider == "ollama":
-            base_url = _validate_ollama_url(base_url)
+            base_url = await run_dns(_validate_ollama_url, base_url)
             endpoint = f"{base_url}/api/tags"
         else:
             # Only base_url is checked here (strictly). The saved section may hold a
@@ -398,7 +412,11 @@ class ModelSettingsService:
             headers["Content-Type"] = "application/json"
             endpoint = f"{base_url}/models"
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+            async with aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=10),
+                connector=aiohttp.TCPConnector(resolver=threaded_resolver())
+                if provider == "ollama" else None,
+            ) as session:
                 async with session.get(endpoint, headers=headers) as response:
                     if response.status != 200:
                         raise _error("unavailable", "Invalid API key" if response.status == 401
