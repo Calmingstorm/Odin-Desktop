@@ -114,6 +114,41 @@ def validate(plan: dict, manifest: dict) -> dict:
     }
 
 
+def check_replacements(plan: dict, accounting: dict) -> int:
+    """Check each direct selector, not just the first group containing a file."""
+    from _pytest.mark.expression import Expression
+
+    by_path = {}
+    for group in plan["groups"]:
+        expr = group.get("exclude_expression")
+        exclusion = Expression.compile(expr) if expr else None
+        for selector in group["files"]:
+            by_path.setdefault(selector.split("::", 1)[0], []).append(
+                (group["name"], selector, exclusion))
+
+    def selecting(node):
+        path, *parts = node.split("::")
+        keywords = [s.lower() for s in [*Path(path).parts, *parts]]
+        for name, selector, exclusion in by_path.get(path, []):
+            if not (node == selector or node.startswith((selector + "::", selector + "["))):
+                continue
+            if not exclusion or not exclusion.evaluate(
+                    lambda term: any(term.lower() in word for word in keywords)):
+                yield name
+
+    count = 0
+    for row in accounting["collection_cases"]:
+        old, new = row["original"], row["executable"]
+        if old == new or not new.startswith("tests/test_desktop_odin_4461_"):
+            continue
+        for group in selecting(old):
+            raise ValueError(f"{group} still runs replaced case {old}")
+        if not any(selecting(new)):
+            raise ValueError(f"No group selects replacement {new}")
+        count += 1
+    return count
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
@@ -121,7 +156,11 @@ def main(argv=None) -> int:
     try:
         plan = json.loads((args.root / "maintenance/phase2-file-plan.json").read_text())
         manifest = json.loads((args.root / "maintenance/manifest.json").read_text())
-        print(json.dumps(validate(plan, manifest), indent=2, sort_keys=True))
+        result = validate(plan, manifest)
+        qualification = json.loads((args.root / "maintenance/qualification-plan.json").read_text())
+        accounting = json.loads((args.root / "maintenance/case-accounting.json").read_text())
+        result["checked_case_replacements"] = check_replacements(qualification, accounting)
+        print(json.dumps(result, indent=2, sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"Phase 2 ownership check failed: {exc}")
         return 1

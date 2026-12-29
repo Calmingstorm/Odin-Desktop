@@ -605,6 +605,8 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         "test_html_only_body_with_text_attachment_returns_html))"
         " or (test_edge_error_recovery and (test_html_429_keeps_quota_semantics_clean_text "
         "or (test_no_raised_message_contains_markup and 429-)))"
+        " or (test_pr341_b6_audit_history and "
+        "test_unreadable_tail_degrades_without_inventing_append_intent)"
     ),
     # Odin 4.27.0-4.27.4 (PRs #749-#754), Desktop 1.10.0: the superseded frozen computer
     # cases (their 4.30.0 versions run in tests/test_desktop_odin_4300_*.py), the three
@@ -726,6 +728,15 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         " or (test_codex_quota and test_headers_recorded_before_status_handling_on_429)"
         " or (test_codex_reliability and (test_terminal_429_records_single_breaker_failure "
         "or test_retried_429_then_success_counts_once_and_resets))"
+        # #951: the settled audit worker and its sized reads replace the old sync seams.
+        " or (test_audit_persist_concurrency and (test_lock_is_load_bearing or "
+        "test_rotation_first_entry_still_verifies))"
+        " or (test_audit_reverse_reader and (test_stops_reading_at_the_limit or "
+        "test_rotation_between_generation_reads_neither_duplicates_nor_omits or "
+        "test_collect_logs_snapshot_read_error_and_closes_handle))"
+        " or (test_campaign_audit_durability and (test_failed_open_never_advances_signer or "
+        "test_uncertain_append_is_preserved_and_quarantined or "
+        "test_cancelled_append_retains_lock_until_worker_settles))"
     ),
 }
 
