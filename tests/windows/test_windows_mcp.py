@@ -31,12 +31,14 @@ native = pytest.mark.skipif(sys.platform != "win32", reason="native Windows job 
 
 # A line server: it answers each request with its params, and starts a grandchild that
 # sleeps (pid in child.pid). With "stay" it keeps running after its stdin ends.
-SERVER = r'''
+START_TREE = r'''
 import json, subprocess, sys, time
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
                          creationflags=subprocess.CREATE_NO_WINDOW)
 with open("child.pid", "w") as handle:
     handle.write(str(child.pid))
+'''
+SERVER = START_TREE + r'''
 for line in sys.stdin:
     message = json.loads(line)
     reply = {"jsonrpc": "2.0", "id": message["id"], "result": message["params"]}
@@ -324,7 +326,8 @@ async def test_cancel_during_lookup_cannot_launch_later(tmp_path, monkeypatch, j
     jobs.spawn.assert_not_called()
 
 
-async def test_shutdown_waits_for_a_job_returned_during_cancellation(tmp_path, jobs):
+@pytest.mark.parametrize("stop", ["cancel", "shutdown"])
+async def test_shutdown_waits_for_a_job_returned_during_cancellation(tmp_path, jobs, stop):
     server, _, closed = transport(tmp_path, PYTHON)
     spawning, interrupted, returned = asyncio.Event(), asyncio.Event(), asyncio.Event()
     job = SimpleNamespace(process=SimpleNamespace(returncode=0, stdout=asyncio.StreamReader(),
@@ -345,13 +348,20 @@ async def test_shutdown_waits_for_a_job_returned_during_cancellation(tmp_path, j
     try:
         async with asyncio.timeout(5):
             await spawning.wait()
-            starting.cancel()
+            stopping = None
+            if stop == "shutdown":
+                stopping = asyncio.create_task(server.shutdown())
+            else:
+                starting.cancel()
             await interrupted.wait()
-            starting.cancel()
+            if stopping is None:
+                starting.cancel()  # a second cancellation must not interrupt teardown
             await asyncio.sleep(0)
             assert not starting.done() and not closed
             returned.set()
-            with pytest.raises(asyncio.CancelledError):
+            if stopping is not None:
+                await stopping
+            with pytest.raises(MCPConnectError if stopping else asyncio.CancelledError):
                 await starting
             jobs.terminate.assert_awaited_once()
             jobs.release.assert_called_once_with(job)
@@ -366,7 +376,7 @@ async def test_shutdown_waits_for_a_job_returned_during_cancellation(tmp_path, j
 @native
 async def test_cancel_with_both_handshakes_pending_ends_the_entire_job(tmp_path, monkeypatch):
     # Keep the child and its own child alive until the parent closes stdin.
-    (tmp_path / "server.py").write_text(SERVER.split("for line in sys.stdin:")[0] + '''
+    (tmp_path / "server.py").write_text(START_TREE + '''
 for line in sys.stdin:
     if json.loads(line)["method"] == "initialize":
         with open("ready", "w") as handle:
