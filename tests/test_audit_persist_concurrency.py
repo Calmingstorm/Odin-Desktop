@@ -60,21 +60,26 @@ class TestPersistLock:
         assert res["valid"] is True and res["verified"] == 64
 
     @pytest.mark.asyncio
-    async def test_lock_is_load_bearing(self, tmp_path):
-        # One burst now shares an append, so hold the lock across two groups
-        # and prove that neither group can start ahead of the reader.
-        import asyncio
-
+    async def test_lock_is_load_bearing(self, tmp_path, monkeypatch):
+        # Same concurrency, lock swapped for a no-op context: the chain breaks.
+        # This is the deterministic "sans lock fails / with lock passes" proof —
+        # the lock is the only variable between this and the test above.
         logger = AuditLogger(path=str(tmp_path / "audit.jsonl"), hmac_key="k")
-        async with logger._persist_lock:
-            task = asyncio.create_task(_hammer(logger, 80))
-            for _ in range(4):
-                await asyncio.sleep(0)
-            assert logger._pending and len(logger._pending[0]) == 16
-            assert not logger.path.exists()
-        await task
+
+        class _NoLock:
+            def __call__(self):  # allow `async with logger._persist_lock:`
+                return self
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        monkeypatch.setattr(logger, "_persist_lock", _NoLock())
+        await _hammer(logger, 64)
         res = await logger.verify_integrity()
-        assert res["valid"] and res["verified"] == 80
+        assert res["valid"] is False  # without the lock, concurrency reorders
 
 
 class TestRotationUnderLock:
@@ -85,8 +90,7 @@ class TestRotationUnderLock:
         # mid-run; the invariant (rotate+sign atomic under the lock) must hold.
         logger = AuditLogger(path=str(tmp_path / "audit.jsonl"), hmac_key="k",
                              max_bytes=200, max_files=3)
-        await _hammer(logger, 20)
-        await _hammer(logger, 20)
+        await _hammer(logger, 40)
         # the CURRENT file (post-rotation) must verify from genesis
         res = await logger.verify_integrity()
         assert res["valid"] is True

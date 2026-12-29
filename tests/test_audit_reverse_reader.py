@@ -119,9 +119,9 @@ class TestCollectMatchesReverse:
         consumed = []
         real = _iter_lines_reverse
 
-        def counting(path, **kwargs):
+        def counting(path, block_size=logger_mod._REVERSE_BLOCK_SIZE):
             async def gen():
-                async for raw in real(path, **kwargs):
+                async for raw in real(path, block_size=block_size):
                     consumed.append(raw)
                     yield raw
             return gen()
@@ -179,10 +179,10 @@ class TestStableGenerationSnapshot:
         real = _iter_lines_reverse
         calls = 0
 
-        def rotate_after_current_opened(path, **kwargs):
+        def rotate_after_current_opened(path, block_size=logger_mod._REVERSE_BLOCK_SIZE):
             async def gen():
                 nonlocal calls
-                async for raw in real(path, **kwargs):
+                async for raw in real(path, block_size=block_size):
                     yield raw
                 calls += 1
                 if calls == 1:
@@ -272,7 +272,7 @@ class TestReadSideFailureCoverage:
         stat = base.stat()
         async def snapshot():
             return [(handle, stat)]
-        async def broken(_fd, *, size):
+        async def broken(_fd):
             raise OSError("read failed")
             yield b"unreachable"
         monkeypatch.setattr(logger, "_open_read_snapshot", snapshot)
