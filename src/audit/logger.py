@@ -6,8 +6,9 @@ import os
 import threading
 from collections import deque
 from collections.abc import AsyncIterator, Callable
+from contextvars import Context, copy_context
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO, Literal, cast
@@ -43,6 +44,7 @@ _BATCH_SIZE = 64
 class _PendingEntry:
     data: dict
     error: Exception | None = None
+    context: Context = field(default_factory=copy_context)
 
 
 async def _settle(future: asyncio.Future) -> None:
@@ -513,7 +515,9 @@ class AuditLogger:
                     if item.error is not None:
                         continue
                     try:
-                        await self._event_callback(item.data)
+                        # The disk observer belongs to the first caller. Desktop's
+                        # delivery guard must see each originating request instead.
+                        await item.context.run(start_observer, self._event_callback(item.data))
                     except Exception:
                         pass
         finally:
