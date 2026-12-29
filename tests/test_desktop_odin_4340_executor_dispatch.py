@@ -4,16 +4,23 @@ The frozen dispatch corpus (tests/characterization/test_executor_dispatch_parity
 analyze_audio, so its handler-table case is retired there; this is that case's 4.33.0 form.
 """
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from src.config.schema import ToolsConfig
+from src.discord.native_tools.registry import NativeToolDispatcher, register_native_handlers
 from src.tools import ToolResult
 from src.tools.builtin_policy import BuiltinToolPolicy
 from src.tools.executor import EXECUTOR_HANDLERS, ToolExecutor
 from src.tools.handlers import audio_source
 from src.tools.hosts import HostForceRevokedError
-from tests.characterization.test_executor_dispatch_parity import EXECUTOR_ROUTED
+from src.tools.registry import TOOL_MAP
+from tests.characterization.test_executor_dispatch_parity import (
+    EXECUTOR_ROUTED,
+    NATIVE_REGISTERED,
+    SKILL_TOOLS,
+)
 
 
 def _ready_executor(*names):
@@ -28,6 +35,39 @@ def _ready_executor(*names):
 def test_table_keys_match_executor_routed_with_analyze_audio():
     assert "analyze_audio" not in EXECUTOR_ROUTED
     assert set(EXECUTOR_HANDLERS) == set(EXECUTOR_ROUTED) | {"analyze_audio"}
+
+
+async def test_partition_is_exact_with_sound():
+    """4.46.1's partition on Desktop: conversation reads replace channel reads;
+    no Discord-only actions, and report_to_parent is reserved for agents.
+    """
+    owners = {key: MagicMock() for key in ("media", "scheduling", "agents", "channel_ops",
+                                          "knowledge", "sound")}
+    sound = {"generate_audio", "audio_library"}
+    for name in sound:
+        setattr(owners["sound"], f"_handle_{name}", AsyncMock(return_value=name))
+    dispatcher = NativeToolDispatcher(
+        owners=owners, skill_manager=SimpleNamespace(has_skill=lambda _: False),
+        tool_catalog=None, prompt_builder=None, channel_state=None,
+    )
+    register_native_handlers(dispatcher)
+    removed = {"add_reaction", "create_poll", "purge_messages", "set_permission", "read_channel"}
+    native = (NATIVE_REGISTERED - removed) | sound | {"read_conversation"}
+    assert set(dispatcher._handlers) == native | {"report_to_parent"}
+    assert native | SKILL_TOOLS | set(EXECUTOR_HANDLERS) == set(TOOL_MAP)
+    assert native.isdisjoint(SKILL_TOOLS)
+    assert all(dispatcher.handles(name) for name in native | SKILL_TOOLS)
+    assert not any(dispatcher.handles(name) for name in EXECUTOR_HANDLERS)
+    assert (len(native), len(SKILL_TOOLS), len(EXECUTOR_HANDLERS)) == (32, 10, 24)
+
+    message = SimpleNamespace(conversation_id="fixture")
+    for name in sound:
+        payload = {"fixture": name}
+        result, _ = await dispatcher.dispatch(
+            name, payload, message=message, user_id="owner", skill_file_delivery="send",
+        )
+        assert result == name
+        getattr(owners["sound"], f"_handle_{name}").assert_awaited_once_with(message, payload)
 
 
 def test_analyze_audio_resolves_a_handler():

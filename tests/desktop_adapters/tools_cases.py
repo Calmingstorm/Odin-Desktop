@@ -213,6 +213,12 @@ ODIN_4_15_SETUP_EDITS = {
     ),
 }
 CORPUS_EXCLUSIONS = {
+    # Odin 4.43 passes machine_reply=True; these exact call assertions now run in
+    # test_desktop_odin_4461_apply_patch_payload.py with the same frozen builder.
+    "test_apply_patch_payload": [
+        "test_small_command_identical_to_master",
+        "test_compressed_budget_equality_and_one_byte_over",
+    ],
     "test_affordances": ["TestGetAffordance.test_critical_risk_destructive_tools"],
     "test_browser_automation": ["TestEnsureConnected.test_native_launch_failure_raises"],
 }
@@ -350,6 +356,8 @@ def load_suite(name):
 def export_suite(namespace, name):
     module = load_suite(name)
     for key, value in vars(module).items():
+        if key in CORPUS_EXCLUSIONS.get(name, ()):
+            continue
         if key.startswith("test_"):
             namespace[f"test_{name}_{key[5:]}"] = value
         elif key.startswith("Test"):
