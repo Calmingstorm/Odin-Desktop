@@ -62,7 +62,7 @@ async def test_loop_cap_notice_points_to_settings_without_the_partial_result():
            _loop_id="t", prompt="p", user_id="1", loop_cap=4, tool_calls_made=5)
     text = await runner._finalize_loop(st)
     assert "partial" in text and "partial" not in text.reason
-    assert "tools.max_tool_iterations_loop` in settings" in text.reason
+    assert "Raise Loop tool iterations in Settings" in text.reason
 
 
 @pytest.mark.asyncio

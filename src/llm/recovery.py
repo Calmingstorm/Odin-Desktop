@@ -46,7 +46,6 @@ import contextlib
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TypeVar
 
 from ..config.schema import effort_incompatibility_error
 from ..odin_log import get_logger
@@ -83,8 +82,6 @@ def preflight_incompatible_effort(client, *, model=None, effort=None) -> None:
     err = effort_incompatibility_error(eff_model, eff_effort)
     if err:
         raise LLMRequestError(err)
-
-T = TypeVar("T")
 
 DEFAULT_GENERATION_DEADLINE = 300.0
 DEFAULT_BACKOFF_BASE = 1.0
@@ -123,7 +120,7 @@ async def _sleep_cancellable(seconds: float, cancel_event: asyncio.Event | None)
     raise asyncio.CancelledError("cancelled during LLM recovery wait")
 
 
-async def _attempt_cancellable(
+async def _attempt_cancellable[T](
     attempt: Callable[[], Awaitable[T]], cancel_event: asyncio.Event | None
 ) -> T:
     """Run one attempt racing the caller's cancel event.
@@ -172,7 +169,7 @@ def _notify_wait(
         log.debug("recovery on_wait hook failed", exc_info=True)
 
 
-async def generate_with_recovery(
+async def generate_with_recovery[T](
     attempt: Callable[[], Awaitable[T]],
     *,
     policy: RecoveryPolicy,
@@ -198,7 +195,7 @@ async def generate_with_recovery(
             )
 
 
-async def _generate_with_recovery(
+async def _generate_with_recovery[T](
     attempt: Callable[[], Awaitable[T]],
     *,
     policy: RecoveryPolicy,
