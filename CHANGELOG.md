@@ -30,7 +30,7 @@
   turns faster, especially in a large history.
 - **Mail.**
   - When a message has no readable plain-text version, Odin reads text instead of raw HTML. Table cells stay separate,
-    form fields keep their values and crossed-out prices are marked as such.
+    filled-in text fields keep their values and crossed-out prices are marked as such.
   - Search finds words such as "für" and "café". You can open folders with accented letters or an `&` in the name.
     Mail lists mark messages with attachments. Sending over port 465 no longer waits until it times out.
   - In Settings → Tools → Email, choose **Configure** to test the login for reading or sending mail. You can try a
@@ -43,8 +43,9 @@
   - Settings → Tools groups the tools by what they do. Quick changes save in click order instead of one being refused
     because the settings had "changed elsewhere".
 - **Schedules, loops and background tasks.**
-  - Changing where a running one-time schedule sends its result no longer makes it run twice. Restarting during a retry
-    no longer repeats work that may already have taken effect. Reminders and digests can still catch up.
+  - If you change where a running one-time schedule sends its result, it won't run again after it succeeds. A failed
+    run can still be retried. Restarting during a retry no longer repeats work that may already have taken effect.
+    Reminders and digests can still catch up.
   - New recurring schedules in Settings → Work start with the time zone in Settings → General, or this computer's time
     zone if none is set. The preview shows the offset for each run. The page and `list_schedules` show waiting retries
     and the times of recurring schedules in their own time zones.
@@ -60,9 +61,9 @@
   - An MCP server Odin starts himself now has 60 seconds instead of 20 to start, allowing time for a first download
     by Docker, `uvx` or `npx`. The page shows the elapsed time. **Cancel** stops the attempt without disabling the server.
 - **Hosts and commands.**
-  - Login banners no longer spoil file reads, checks or background jobs. A command that never started can't pass a
-    check that expects a nonzero exit code. If a remote Linux or Mac host restarts, Work shows why the job failed
-    instead of listing it as running.
+  - Login banners no longer spoil file reads, checks or background jobs. On this computer and on Linux and Mac hosts,
+    a command that never started can't pass a check that expects a nonzero exit code. This doesn't yet apply to Windows
+    hosts. If a remote Linux or Mac host restarts, Work shows why the job failed instead of listing it as running.
   - On Windows, Odin also rates the commands behind `if`, `start` and similar words in `cmd`. On Windows 10,
     `apply_patch` can add or move files into a folder the same patch creates.
 - **Images and recordings.** Like Sound, `generate_image` and `analyze_audio` need Codex on and a ChatGPT account
