@@ -25,11 +25,10 @@ let core: {
   webhooks: Array<{ id: string; name: string }>
   tested: number
   refused: number
-  /** Holds the next such command until it is called. */
+  sent: string[]
+  /** Releases the one command held by the test. */
   release?: () => void
   hold: boolean
-  /** Such a command finds nothing to change: a time limit saved as it was. */
-  same: boolean
   /** Runs once, right before the settings are read the next time. */
   beforeRead?: () => Promise<void>
 }
@@ -50,14 +49,17 @@ async function changed(paths: string[], announced = true): Promise<RevisionChang
 
 beforeEach(async () => {
   vi.resetModules()
-  core = { revision: 1, values: { 'browser.enabled': false, 'learning.enabled': false }, webhooks: [], tested: 0, refused: 0, hold: false, same: false }
+  core = { revision: 1, values: { 'browser.enabled': false, 'learning.enabled': false, 'tools.streaming.enabled': false }, webhooks: [], tested: 0, refused: 0, sent: [], hold: false }
   const tools = { tools: [{ name: 'parse_time', description: 'Reads a time', enabled: true, state: 'available', input_schema: {} }],
     global_enabled: true, disabled_count: 0 }
   const timeouts = { default_timeout: 300, overrides: {} }
   const personality = { preset: 'odin', effective: { name: 'Odin' }, presets: [] }
-  const own = (paths: string[], result: unknown) => async () => {
-    if (core.hold) await new Promise<void>((resolve) => { core.release = resolve })
-    return { ok: true, result, ...(core.same ? {} : { settings_change: await changed(paths) }) }
+  const own = (paths: string[], result: unknown, same = false) => async () => {
+    if (core.hold) {
+      core.hold = false
+      await new Promise<void>((resolve) => { core.release = resolve })
+    }
+    return { ok: true, result, ...(same ? {} : { settings_change: await changed(paths) }) }
   }
   const bound = async <T>(params: { expected_revision: string }, run: () => Promise<T>): Promise<T | typeof REFUSED> => {
     if (params.expected_revision === revision()) return run()
@@ -74,17 +76,25 @@ beforeEach(async () => {
         status: { counts: {}, desired_revision: revision(), effective_revision: revision() }, image_models: {}, image_models_revision: 'i'
       } }
     },
-    settingsSet: (params: { expected_revision: string; changes: Array<{ path: string; value: boolean }> }): Promise<Result<unknown>> =>
-      bound(params, async () => {
+    settingsSet: (params: { expected_revision: string; changes: Array<{ path: string; value: boolean }> }): Promise<Result<unknown>> => {
+      core.sent.push(`${params.changes[0]!.path} at ${params.expected_revision}`)
+      return bound(params, async () => {
         const [change] = params.changes
         core.values[change!.path] = change!.value
         const settings_change = await changed([change!.path])
         return { ok: true, result: { revision: revision(), fields: [field(change!.path, change!.value)] }, settings_change }
-      }),
+      })
+    },
     toolsList: async () => ({ ok: true, result: tools }),
     toolsTimeoutsGet: async () => ({ ok: true, result: timeouts }),
-    toolsSetEnabled: own(['tools.disabled_tools'], tools),
-    toolsTimeoutsSet: own(['tools.tool_timeouts'], timeouts),
+    toolsSetEnabled: ({ name, enabled }: { name: string; enabled: boolean }) => {
+      core.sent.push(`${name} ${enabled}`)
+      return own(['tools.disabled_tools'], { ...tools, tools: tools.tools.map((tool) => ({ ...tool, enabled })) })()
+    },
+    toolsTimeoutsSet: ({ default_timeout }: { default_timeout: number }) => {
+      core.sent.push(`timeout ${default_timeout}`)
+      return own(['tools.tool_timeouts'], { ...timeouts, default_timeout }, default_timeout === timeouts.default_timeout)()
+    },
     personalityGet: async () => ({ ok: true, result: personality }),
     personalitySet: own(['personality.preset'], { status: 'saved', preset: 'odin' }),
     personalityPresetsSave: own(['personality.custom_presets'], { name: 'calm' }),
@@ -170,7 +180,7 @@ describe('a setting saved after a command of its own kind changed another one', 
     const { aheadOfSaves, saveField, settings } = await import('../../src/renderer/src/stores/settings')
     const [browser, learning] = settings.meta!.fields
     const first = saveField(browser!, true)
-    await expect(aheadOfSaves(Promise.reject(new Error('gone')))).rejects.toThrow('gone')
+    await expect(aheadOfSaves(() => Promise.reject(new Error('gone')))).rejects.toThrow('gone')
     expect(await Promise.all([first, saveField(learning!, true)])).toEqual([true, true])
     expect(core.refused).toBe(0)
   })
@@ -179,7 +189,7 @@ describe('a setting saved after a command of its own kind changed another one', 
     await open('tools')
     const { aheadOfSaves } = await import('../../src/renderer/src/stores/settings')
     core.beforeRead = async () => {
-      await aheadOfSaves(changed(['tools.disabled_tools']).then((settings_change) => ({ ok: true, result: null, settings_change })))
+      await aheadOfSaves(async () => ({ ok: true, result: null, settings_change: await changed(['tools.disabled_tools']) }))
     }
     await flip('tool-enable-parse_time', false)
     await flip('settings-curated-browser.enabled', true)
@@ -190,7 +200,92 @@ describe('a setting saved after a command of its own kind changed another one', 
 
   const elsewhere = async (): Promise<void> => { await changed(['browser.enabled']) }
   const flipTool = (): Promise<void> => flip('tool-enable-parse_time', false)
-  const timeLimit = async (): Promise<boolean> => (await import('../../src/renderer/src/stores/management')).saveTimeouts({ default_timeout: 300 })
+  const timeLimit = async (seconds = 300): Promise<boolean> => (await import('../../src/renderer/src/stores/management')).saveTimeouts({ default_timeout: seconds })
+
+  it.each([
+    { seconds: 300, external: false },
+    { seconds: 120, external: false },
+    { seconds: 300, external: true },
+    { seconds: 120, external: true }
+  ])('keeps click order while Save timeouts is pending ($seconds seconds, external change: $external)', async ({ seconds, external }) => {
+    await open('tools')
+    core.hold = true
+    if (seconds !== 300) control('tool-timeout-default').type(String(seconds))
+    mounted!.root.button('Save timeouts').fire('click')
+    await flip('settings-curated-tools.streaming.enabled', true)
+    await flipTool()
+    expect(core.sent).toEqual([`timeout ${seconds}`])
+    if (external) await elsewhere()
+    core.release!()
+    await settle()
+
+    const expected = seconds === 300 || external ? 'rev-1' : 'rev-2'
+    expect(core.sent).toEqual([`timeout ${seconds}`, `tools.streaming.enabled at ${expected}`, 'parse_time false'])
+    expect(core.values['tools.streaming.enabled']).toBe(!external)
+    expect(control('tool-enable-parse_time').checked).toBe(false)
+    if (external) {
+      expect(mounted!.root.textContent()).toContain('Settings changed elsewhere, so they were reloaded.')
+      await flip('settings-curated-tools.streaming.enabled', true)
+      expect(core.values['tools.streaming.enabled']).toBe(true)
+    }
+    expect(core.refused).toBe(external ? 1 : 0)
+    expect(control('settings-curated-tools.streaming.enabled').checked).toBe(true)
+  })
+
+  it('dispatches independent commands together after the save, even if the inventory was read while they waited', async () => {
+    await open('tools')
+    const { settingsCommand } = await import('../../src/renderer/src/stores/settings')
+    const { loadTools } = await import('../../src/renderer/src/stores/management')
+    let release!: () => void
+    const saving = settingsCommand(() => new Promise<Result<null>>((resolve) => { release = () => resolve({ ok: true, result: null }) }))
+    core.hold = true
+    mounted!.root.button('Save timeouts').fire('click')
+    await flipTool()
+    await loadTools()
+    expect(core.sent).toEqual([])
+    release()
+    await saving
+    await settle()
+    expect(core.sent).toEqual(['timeout 300', 'parse_time false'])
+    expect(control('tool-enable-parse_time').checked).toBe(false)
+    await flip('settings-curated-tools.streaming.enabled', true)
+    expect(core.sent).toHaveLength(2)
+    core.release!()
+    await settle()
+    expect(core.sent).toEqual(['timeout 300', 'parse_time false', 'tools.streaming.enabled at rev-2'])
+    expect(core.values['tools.streaming.enabled']).toBe(true)
+  })
+
+  it('still sends a waiting tool switch once when the previous save fails', async () => {
+    await open('tools')
+    const { settingsCommand } = await import('../../src/renderer/src/stores/settings')
+    let fail!: () => void
+    const saving = settingsCommand(() => new Promise<Result<null>>((_resolve, reject) => {
+      fail = () => reject(new Error('save failed'))
+    }))
+    await flipTool()
+    expect(core.sent).toEqual([])
+    fail()
+    expect((await saving).ok).toBe(false)
+    await settle()
+    expect(core.sent).toEqual(['parse_time false'])
+    expect(control('tool-enable-parse_time').checked).toBe(false)
+  })
+
+  it('never dispatches a waiting tool switch on a replacement core', async () => {
+    await open('tools')
+    const { state } = await import('../../src/renderer/src/store')
+    core.hold = true
+    mounted!.root.button('Save timeouts').fire('click')
+    await flip('settings-curated-tools.streaming.enabled', true)
+    await flipTool()
+    state.app.coreInstanceId = 'core-2'
+    core.release!()
+    await settle()
+    expect(core.sent).toEqual(['timeout 300'])
+    expect(mounted!.root.textContent()).toContain('Odin changed. Check the current settings, then try again.')
+  })
+
   it.each([
     ['alone', elsewhere],
     ['before a tool switch', async () => { await elsewhere(); await flipTool() }],
@@ -198,9 +293,9 @@ describe('a setting saved after a command of its own kind changed another one', 
     ['before a tool switch that is still being saved', async () => { await elsewhere(); core.hold = true; await flipTool() }],
     ['while a tool switch is being saved', async () => { core.hold = true; await flipTool(); await elsewhere() }],
     ['right after a tool switch', async () => { core.beforeRead = elsewhere; await flipTool() }],
-    ['before a time limit is saved as it was', async () => { await elsewhere(); core.same = true; void timeLimit() }],
-    ['while a time limit is saved as it was', async () => { core.hold = core.same = true; void timeLimit(); await elsewhere() }],
-    ['while a time limit is being saved', async () => { core.hold = true; void timeLimit(); await elsewhere() }]
+    ['before a time limit is saved as it was', async () => { await elsewhere(); void timeLimit() }],
+    ['while a time limit is saved as it was', async () => { core.hold = true; void timeLimit(); await elsewhere() }],
+    ['while a time limit is being saved', async () => { core.hold = true; void timeLimit(120); await elsewhere() }]
   ])('is still refused once, and said so, after a change from elsewhere: %s', async (_name, change) => {
     await open('tools')
     await change()

@@ -96,7 +96,7 @@ export async function loadPersonality(): Promise<void> {
 
 export async function savePersonality(change: PersonalitySet, onSaved?: () => void): Promise<boolean> {
   if (stateStore.unavailable.personality) return false
-  return act('personality', () => command('personality', () => aheadOfSaves(odin.personalitySet(change))), () => {
+  return act('personality', () => command('personality', () => aheadOfSaves(() => odin.personalitySet(change))), () => {
     onSaved?.()
     return 'Saved. New requests use it.'
   }, loadPersonality)
@@ -104,12 +104,12 @@ export async function savePersonality(change: PersonalitySet, onSaved?: () => vo
 
 export async function savePreset(preset: { name: string; display_name?: string; identity?: string; voice?: string }): Promise<boolean> {
   if (stateStore.unavailable.personality) return false
-  return act('preset', () => command('personality', () => aheadOfSaves(odin.personalityPresetsSave(preset))), (r) => `Saved as ${r.name}.`, loadPersonality)
+  return act('preset', () => command('personality', () => aheadOfSaves(() => odin.personalityPresetsSave(preset))), (r) => `Saved as ${r.name}.`, loadPersonality)
 }
 
 export async function deletePreset(name: string): Promise<boolean> {
   if (stateStore.unavailable.personality) return false
-  return act(`preset:${name}`, () => command('personality', () => aheadOfSaves(odin.personalityPresetsDelete({ name }))), () => 'Deleted.', loadPersonality)
+  return act(`preset:${name}`, () => command('personality', () => aheadOfSaves(() => odin.personalityPresetsDelete({ name }))), () => 'Deleted.', loadPersonality)
 }
 
 // ---- Memory and lists ------------------------------------------------------------------------------------------------

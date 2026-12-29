@@ -80,7 +80,7 @@ function refuseHosts(): void {
 async function hostAct<T>(key: string, run: () => Promise<Result<T>>, done: (answer: T) => string): Promise<boolean> {
   if (hosts.unavailable) return false
   return act(key, async () => {
-    const result = await aheadOfSaves(run())
+    const result = await aheadOfSaves(run)
     if (!result.ok && isUnavailable(result.error)) {
       refuseHosts()
       return { ...result, error: { ...result.error, message: unavailableText('Host management') } }

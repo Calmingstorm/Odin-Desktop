@@ -176,8 +176,11 @@ export async function loadTools(): Promise<void> {
 }
 
 export async function setToolEnabled(name: string, enabled: boolean): Promise<void> {
-  const sent = ++inventorySent
-  await act(`tool:${name}`, () => aheadOfSaves(odin.toolsSetEnabled({ name, enabled })), (inventory) => {
+  let sent: number
+  await act(`tool:${name}`, () => aheadOfSaves(() => {
+    sent = ++inventorySent
+    return odin.toolsSetEnabled({ name, enabled })
+  }), (inventory) => {
     showInventory(sent, inventory)
     if (!enabled) return 'Off: Odin no longer sees this tool.'
     const state = inventory.tools.find((tool) => tool.name === name)?.state
@@ -188,8 +191,11 @@ export async function setToolEnabled(name: string, enabled: boolean): Promise<vo
 }
 
 export async function saveTimeouts(change: { default_timeout?: number; overrides?: Record<string, number> }): Promise<boolean> {
-  const sent = ++timeoutSent
-  return act('timeouts', () => aheadOfSaves(odin.toolsTimeoutsSet(change)), (timeouts) => {
+  let sent: number
+  return act('timeouts', () => aheadOfSaves(() => {
+    sent = ++timeoutSent
+    return odin.toolsTimeoutsSet(change)
+  }), (timeouts) => {
     if (sent >= timeoutShown) {
       timeoutShown = sent
       management.timeouts = timeouts
