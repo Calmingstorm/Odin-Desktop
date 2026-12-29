@@ -10,7 +10,7 @@ from typing import Any
 
 from ruamel.yaml.nodes import MappingNode, SequenceNode
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
-from ruamel.yaml.tokens import BlockEntryToken, FlowEntryToken
+from ruamel.yaml.tokens import AliasToken, BlockEntryToken, FlowEntryToken, TagToken
 
 from .schema import _ENV_PLACEHOLDER
 from .webhook_text import _content_end, _entry, _implicit_null, _render, _yaml
@@ -24,6 +24,7 @@ class CollectionText:
         tokens = list(_yaml().scan(masked))
         self.dashes = [t.start_mark for t in tokens if isinstance(t, BlockEntryToken)]
         self.commas = [t.start_mark.index for t in tokens if isinstance(t, FlowEntryToken)]
+        self.has_references = any(isinstance(t, (AliasToken, TagToken)) for t in tokens)
         self.edits: list[tuple[int, int, str]] = []
         self.additions: dict[Any, dict] = {}
         self.removals: dict[Any, set] = {}
@@ -35,7 +36,8 @@ class CollectionText:
         newline = self.text.find("\n", end)
         return len(self.text) if newline < 0 else newline
 
-    def _block(self, node: Any, old: Any, new: Any, first: int) -> str:
+    def _block(self, node: Any, old: Any, new: Any, first: int, *,
+               keep_inline: bool = False) -> str:
         from .persistence import _same_literal
 
         col = node.start_mark.column
@@ -70,6 +72,13 @@ class CollectionText:
             matches.append((key, match))
         gaps.append("")
         for i, _ in remaining:
+            if keep_inline:
+                # A webhook's event list can end with a note for the whole list.
+                # Keep the note as a standalone line when its event goes away.
+                child = rows[i][1]
+                suffix = self.text[_content_end(child):self._end(child)]
+                if suffix.lstrip().startswith("#"):
+                    gaps[i] += indent + suffix + "\n"
             gaps[i + 1] = gaps[i] + gaps[i + 1]
         for key, match in matches:
             value = new[key]
@@ -82,6 +91,12 @@ class CollectionText:
                 pieces.append(gaps[index])
                 start, child = rows[index]
                 end = self._end(child)
+                if keep_inline and index == len(rows) - 1 and key != len(new) - 1:
+                    # Keep a trailing list note at the end when appending events.
+                    suffix = self.text[_content_end(child):end]
+                    if suffix.lstrip().startswith("#"):
+                        gaps[-1] += indent + suffix + "\n"
+                        end = _content_end(child)
                 line = indent + self.text[start:end]
                 if not _same_literal(old[old_key], value):
                     begin = self._start(child)
@@ -158,6 +173,25 @@ class CollectionText:
         result += "".join(gaps[i] for i, _ in remaining if "#" in gaps[i])
         return result + ("}" if mapping else "]")
 
+    def replace_events(self, key: Any, node: Any, old: list, new: list) -> str:
+        """Edit one positional webhook's events, not the rest of its row."""
+        if node.flow_style:
+            start, end = node.start_mark.index, node.end_mark.index
+            replacement = self._flow(node, old, new)
+        else:
+            start, end = self._start(node), self._end(node)
+            replacement = self._block(node, old, new, start, keep_inline=True)
+            if not new and node.start_mark.column == key.start_mark.column:
+                replacement = "  " + replacement
+            if "\r\n" in self.text:
+                # Block rendering adds LF between entries; retained lines can
+                # already carry CR. Leave the original final line ending alone.
+                replacement = replacement.replace("\r\n", "\n").removesuffix("\r")
+                replacement = replacement.replace("\n", "\r\n")
+                if self.text[end - 1:end] == "\r":
+                    end -= 1
+        return self.text[:start] + replacement + self.text[end:]
+
     def replace(self, path: tuple, old: Any, new: Any) -> None:
         parent = self.root
         for index, segment in enumerate(path):
@@ -174,6 +208,8 @@ class CollectionText:
                 break
             if index < len(path) - 1:
                 parent = node
+        if getattr(old, "merge", None):
+            raise ValueError("inherited entries have no source rows")
         if _implicit_null(node):
             at = self.text.index(":", key.end_mark.index) + 1
             self.edits.append((at, at, " " + _render(new, flow=True)))
@@ -215,6 +251,8 @@ class CollectionText:
                 self.edits.append((start, end, replacement))
 
     def result(self) -> str:
+        if self.has_references:
+            raise ValueError("use the round-trip writer for aliases and tags")
         text = self.text
         for parent, keys in self.removals.items():
             self._remove_entries(parent, keys)
@@ -228,10 +266,16 @@ class CollectionText:
                                      for p in self.commas))
                 self.edits.append((at, at, (", " if comma else "") + entry))
             else:
-                at = parent.end_mark.index
-                # Insert after the mapping's own trailer, not between the
-                # old collection and its comments. Stay before the next key.
-                at -= parent.end_mark.column
+                # Insert before less-indented notes for the next host/server.
+                # Otherwise deleting this entry later takes those notes too.
+                at = parent.end_mark.index - parent.end_mark.column
+                while at and parent is not self.root:
+                    prev = text.rfind("\n", 0, at - 1) + 1
+                    line = text[prev:at]
+                    if line.strip() and not (line.lstrip().startswith("#") and
+                                             line.index("#") < parent.start_mark.column):
+                        break
+                    at = prev
                 lines = _render(values).split("\n")
                 prefix = "" if not at or text[at - 1] == "\n" else "\n"
                 self.edits.append((at, at, prefix + "".join(" " * parent.start_mark.column + s

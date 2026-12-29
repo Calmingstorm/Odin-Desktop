@@ -226,16 +226,12 @@ def test_fallback_preserves_literal_password_and_staged_splice(tmp_path):
         "tools": {"disabled_tools": ["run_command"]}, "shared": ["first"], "other": ["second"]}
 
 
-def test_fallback_refuses_a_lossy_rewrite_without_touching_file(tmp_path, monkeypatch):
-    from src.config.collection_text import CollectionText
+def test_fallback_refuses_a_lossy_rewrite_without_touching_file(tmp_path):
     from src.config.persistence import ConfigPersistError
 
     path = tmp_path / "config.yml"
     original = "untouched: -08\nitems: !!seq\n  - old\n"
     path.write_text(original)
-    # Desktop can now edit the tagged list in place. Exercise the independent
-    # round-trip fallback with an unusable source-span candidate instead.
-    monkeypatch.setattr(CollectionText, "result", lambda self: "items: [new]\n")
     with pytest.raises(ConfigPersistError, match="untouched"):
         patch_config_paths([(("items",), ["new"])], path=path)
     assert path.read_text() == original

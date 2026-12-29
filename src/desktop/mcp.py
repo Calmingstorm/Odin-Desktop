@@ -592,7 +592,9 @@ class MCPService:
             # (Odin 4.37.0). The credential fields always go in empty.
             live = self.settings.config.mcp.servers.get(path[-1])
             before = {} if live is None else live.model_dump()
-            changes = [((*path, key), item)
+            saved = self._in_file().get(name, {}) if live is not None else {}
+            changes = [((*path, key), as_saved(saved.get(key), item)
+                        if isinstance(item, list) else item)
                        for key, item in keep_placeholders(typed, value).items()
                        if key in _CREDENTIAL_FIELDS or key not in before or before[key] != item]
             if spelled_out is not None:
