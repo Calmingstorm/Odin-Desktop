@@ -6,6 +6,11 @@
         "missing": 0,
         "total": 28
       },
+      "app/src/main/app-menu.ts": {
+        "covered": 8,
+        "missing": 0,
+        "total": 8
+      },
       "app/src/main/appearance.ts": {
         "covered": 11,
         "missing": 0,
@@ -86,6 +91,11 @@
         "missing": 0,
         "total": 12
       },
+      "app/src/main/microphone.ts": {
+        "covered": 19,
+        "missing": 0,
+        "total": 19
+      },
       "app/src/main/native-notifications.ts": {
         "covered": 33,
         "missing": 0,
@@ -135,6 +145,26 @@
         "covered": 1,
         "missing": 0,
         "total": 1
+      },
+      "app/src/main/platform/macos-autostart.ts": {
+        "covered": 10,
+        "missing": 0,
+        "total": 10
+      },
+      "app/src/main/platform/macos-launch.ts": {
+        "covered": 21,
+        "missing": 0,
+        "total": 21
+      },
+      "app/src/main/platform/macos-paths.ts": {
+        "covered": 24,
+        "missing": 3,
+        "total": 27
+      },
+      "app/src/main/platform/macos.ts": {
+        "covered": 7,
+        "missing": 0,
+        "total": 7
       },
       "app/src/main/platform/windows-autostart.ts": {
         "covered": 8,
@@ -231,6 +261,11 @@
         "missing": 0,
         "total": 4
       },
+      "app/src/renderer/src/bridge.ts": {
+        "covered": 12,
+        "missing": 0,
+        "total": 12
+      },
       "app/src/renderer/src/capability.ts": {
         "covered": 7,
         "missing": 0,
@@ -250,6 +285,16 @@
         "covered": 55,
         "missing": 7,
         "total": 62
+      },
+      "app/src/renderer/src/components/AgentCandidates.vue": {
+        "covered": 68,
+        "missing": 0,
+        "total": 68
+      },
+      "app/src/renderer/src/components/ArtifactAudio.vue": {
+        "total": 33,
+        "covered": 33,
+        "missing": 0
       },
       "app/src/renderer/src/components/AttachmentTray.vue": {
         "covered": 18,
@@ -275,6 +320,11 @@
         "covered": 279,
         "missing": 2,
         "total": 281
+      },
+      "app/src/renderer/src/components/CodexSignIn.vue": {
+        "covered": 17,
+        "missing": 0,
+        "total": 17
       },
       "app/src/renderer/src/components/CommandPalette.vue": {
         "covered": 5,
@@ -511,6 +561,16 @@
         "missing": 0,
         "total": 22
       },
+      "app/src/renderer/src/provider-setup.ts": {
+        "covered": 6,
+        "missing": 0,
+        "total": 6
+      },
+      "app/src/renderer/src/retry-wait.ts": {
+        "total": 14,
+        "covered": 14,
+        "missing": 0
+      },
       "app/src/renderer/src/schedule-form.ts": {
         "covered": 94,
         "missing": 6,
@@ -595,6 +655,11 @@
         "covered": 237,
         "missing": 8,
         "total": 245
+      },
+      "app/src/renderer/src/stores/recorder.ts": {
+        "covered": 85,
+        "missing": 2,
+        "total": 87
       },
       "app/src/renderer/src/stores/records.ts": {
         "covered": 108,
@@ -710,67 +775,12 @@
         "covered": 45,
         "missing": 0,
         "total": 45
-      },
-      "app/src/renderer/src/bridge.ts": {
-        "covered": 12,
-        "missing": 0,
-        "total": 12
-      },
-      "app/src/renderer/src/provider-setup.ts": {
-        "covered": 6,
-        "missing": 0,
-        "total": 6
-      },
-      "app/src/renderer/src/components/AgentCandidates.vue": {
-        "covered": 68,
-        "missing": 0,
-        "total": 68
-      },
-      "app/src/renderer/src/components/CodexSignIn.vue": {
-        "covered": 17,
-        "missing": 0,
-        "total": 17
-      },
-      "app/src/main/app-menu.ts": {
-        "covered": 8,
-        "missing": 0,
-        "total": 8
-      },
-      "app/src/main/platform/macos-autostart.ts": {
-        "covered": 10,
-        "missing": 0,
-        "total": 10
-      },
-      "app/src/main/platform/macos-launch.ts": {
-        "covered": 21,
-        "missing": 0,
-        "total": 21
-      },
-      "app/src/main/platform/macos-paths.ts": {
-        "covered": 24,
-        "missing": 3,
-        "total": 27
-      },
-      "app/src/main/platform/macos.ts": {
-        "covered": 7,
-        "missing": 0,
-        "total": 7
-      },
-      "app/src/main/microphone.ts": {
-        "covered": 19,
-        "missing": 0,
-        "total": 19
-      },
-      "app/src/renderer/src/stores/recorder.ts": {
-        "covered": 85,
-        "missing": 2,
-        "total": 87
       }
     },
     "total": {
-      "covered": 8611,
+      "covered": 8658,
       "missing": 335,
-      "total": 8946
+      "total": 8993
     }
   },
   "exceptions": {},
@@ -1281,6 +1291,11 @@
         "missing": 8,
         "total": 390
       },
+      "src/config/env_text.py": {
+        "total": 128,
+        "covered": 126,
+        "missing": 2
+      },
       "src/config/environment.py": {
         "covered": 258,
         "missing": 38,
@@ -1481,6 +1496,11 @@
         "missing": 6,
         "total": 189
       },
+      "src/desktop/mail.py": {
+        "total": 31,
+        "covered": 30,
+        "missing": 1
+      },
       "src/desktop/management.py": {
         "covered": 396,
         "missing": 42,
@@ -1645,6 +1665,11 @@
         "covered": 492,
         "missing": 29,
         "total": 521
+      },
+      "src/desktop/skill_install.py": {
+        "total": 128,
+        "covered": 115,
+        "missing": 13
       },
       "src/desktop/skills.py": {
         "covered": 178,
@@ -1811,6 +1836,11 @@
         "missing": 8,
         "total": 107
       },
+      "src/discord/native_tools/sound.py": {
+        "total": 119,
+        "covered": 119,
+        "missing": 0
+      },
       "src/discord/prompts.py": {
         "covered": 163,
         "missing": 6,
@@ -1875,6 +1905,11 @@
         "covered": 79,
         "missing": 64,
         "total": 143
+      },
+      "src/dns.py": {
+        "total": 30,
+        "covered": 30,
+        "missing": 0
       },
       "src/error_presentation.py": {
         "covered": 46,
@@ -1985,6 +2020,16 @@
         "covered": 86,
         "missing": 2,
         "total": 88
+      },
+      "src/llm/codex_refusal.py": {
+        "total": 75,
+        "covered": 75,
+        "missing": 0
+      },
+      "src/llm/codex_throttle.py": {
+        "total": 105,
+        "covered": 105,
+        "missing": 0
       },
       "src/llm/compatible_presets.py": {
         "covered": 6,
@@ -2566,6 +2611,11 @@
         "missing": 1,
         "total": 352
       },
+      "src/tools/mail_html.py": {
+        "total": 547,
+        "covered": 547,
+        "missing": 0
+      },
       "src/tools/mcp/__init__.py": {
         "covered": 4,
         "missing": 0,
@@ -2701,6 +2751,36 @@
         "missing": 224,
         "total": 851
       },
+      "src/tools/sound/__init__.py": {
+        "total": 6,
+        "covered": 6,
+        "missing": 0
+      },
+      "src/tools/sound/files.py": {
+        "total": 92,
+        "covered": 92,
+        "missing": 0
+      },
+      "src/tools/sound/library.py": {
+        "total": 107,
+        "covered": 105,
+        "missing": 2
+      },
+      "src/tools/sound/openai_backend.py": {
+        "total": 247,
+        "covered": 242,
+        "missing": 5
+      },
+      "src/tools/sound/service.py": {
+        "total": 381,
+        "covered": 371,
+        "missing": 10
+      },
+      "src/tools/sound/voices.py": {
+        "total": 75,
+        "covered": 74,
+        "missing": 1
+      },
       "src/tools/ssh.py": {
         "covered": 281,
         "missing": 3,
@@ -2730,6 +2810,36 @@
         "covered": 102,
         "missing": 0,
         "total": 102
+      },
+      "src/tools/windows_host/__init__.py": {
+        "total": 7,
+        "covered": 7,
+        "missing": 0
+      },
+      "src/tools/windows_host/calls.py": {
+        "total": 97,
+        "covered": 97,
+        "missing": 0
+      },
+      "src/tools/windows_host/transport.py": {
+        "total": 232,
+        "covered": 232,
+        "missing": 0
+      },
+      "src/tools/windows_host/windows_read.py": {
+        "total": 120,
+        "covered": 120,
+        "missing": 0
+      },
+      "src/tools/windows_host/windows_safety.py": {
+        "total": 536,
+        "covered": 527,
+        "missing": 9
+      },
+      "src/tools/windows_host/windows_validate.py": {
+        "total": 35,
+        "covered": 34,
+        "missing": 1
       },
       "src/tools/workspace.py": {
         "covered": 146,
@@ -2928,9 +3038,9 @@
       }
     },
     "total": {
-      "covered": 66234,
-      "missing": 10189,
-      "total": 76423
+      "covered": 69288,
+      "missing": 10233,
+      "total": 79521
     }
   },
   "schema_version": 1,
@@ -2993,6 +3103,7 @@
     "app/src/renderer/src/code-copy.ts",
     "app/src/renderer/src/commands.ts",
     "app/src/renderer/src/components/AgentCandidates.vue",
+    "app/src/renderer/src/components/ArtifactAudio.vue",
     "app/src/renderer/src/components/AttachmentTray.vue",
     "app/src/renderer/src/components/AvatarPicker.vue",
     "app/src/renderer/src/components/ChatStatus.vue",
@@ -3049,6 +3160,7 @@
     "app/src/renderer/src/mcp-form.ts",
     "app/src/renderer/src/model-picker.ts",
     "app/src/renderer/src/provider-setup.ts",
+    "app/src/renderer/src/retry-wait.ts",
     "app/src/renderer/src/schedule-form.ts",
     "app/src/renderer/src/schedule-observations.ts",
     "app/src/renderer/src/schedule-time.ts",
@@ -3092,6 +3204,8 @@
     "app/src/shared/api.ts",
     "app/src/shared/plain-text.ts",
     "app/src/shared/report-text.ts",
+    "src/config/collection_text.py",
+    "src/config/env_text.py",
     "src/desktop/__init__.py",
     "src/desktop/artifacts.py",
     "src/desktop/attachments.py",
@@ -3116,6 +3230,7 @@
     "src/desktop/learned_context.py",
     "src/desktop/lifecycle.py",
     "src/desktop/local_client.py",
+    "src/desktop/mail.py",
     "src/desktop/management.py",
     "src/desktop/mcp.py",
     "src/desktop/model_settings.py",
@@ -3191,6 +3306,7 @@
     "src/desktop/services.py",
     "src/desktop/session_end.py",
     "src/desktop/settings.py",
+    "src/desktop/skill_install.py",
     "src/desktop/skills.py",
     "src/desktop/ssh_pool.py",
     "src/desktop/ssh_sockets.py",
@@ -3204,7 +3320,31 @@
     "src/desktop/work.py",
     "src/desktop/workspace_diagnostics.py",
     "src/desktop/x11_probe.py",
-    "src/tools/binary_read.py"
+    "src/discord/native_tools/sound.py",
+    "src/dns.py",
+    "src/llm/codex_refusal.py",
+    "src/llm/codex_throttle.py",
+    "src/tools/binary_read.py",
+    "src/tools/mail_html.py",
+    "src/tools/sound/__init__.py",
+    "src/tools/sound/files.py",
+    "src/tools/sound/library.py",
+    "src/tools/sound/openai_backend.py",
+    "src/tools/sound/service.py",
+    "src/tools/sound/voices.py",
+    "src/tools/windows_host/__init__.py",
+    "src/tools/windows_host/calls.py",
+    "src/tools/windows_host/on_pc/apart.py",
+    "src/tools/windows_host/on_pc/run_jobs.py",
+    "src/tools/windows_host/on_pc/run_once.py",
+    "src/tools/windows_host/on_pc/win32.py",
+    "src/tools/windows_host/on_pc/windows_dirfd.py",
+    "src/tools/windows_host/on_pc/windows_files.py",
+    "src/tools/windows_host/on_pc/windows_patch.py",
+    "src/tools/windows_host/transport.py",
+    "src/tools/windows_host/windows_read.py",
+    "src/tools/windows_host/windows_safety.py",
+    "src/tools/windows_host/windows_validate.py"
   ],
   "windows": {
     "files": {
