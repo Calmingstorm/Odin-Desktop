@@ -674,6 +674,7 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         skill_config_store = _ConfigStore(settings.secrets, paths.data_dir / "skills" / "config")
     skills = getattr(runtime, "skill_manager", None) or SkillManager(
         str(paths.data_dir / "skills"), tool_executor=executor,
+        defer_load=settings is not None,
         memory_path=str(paths.data_dir / "memory.json"), tool_timeouts=cfg.tools.tool_timeouts,
         allowed_urls=tuple(cfg.tools.skill_allowed_urls), config_store=skill_config_store)
     scheduler = getattr(runtime, "scheduler", None) or Scheduler(
