@@ -62,7 +62,8 @@ describe('actual app Broker ↔ repository real core', () => {
 
   test('authenticates the handshake, reads real status and replays events after a cursor', async () => {
     expect(realCoreCapabilities).toEqual(SERVED_CAPABILITIES)
-    expect(realCoreCapabilities).toHaveLength(181)
+    expect(realCoreCapabilities).toHaveLength(183)
+    expect(realCoreCapabilities).toEqual(expect.arrayContaining(['integrations.email.test', 'mcp.cancel_start']))
     expect(new Set(realCoreCapabilities).size).toBe(realCoreCapabilities.length)
     const { broker, welcome } = await core.connect()
     expect(welcome).toMatchObject({
