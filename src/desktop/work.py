@@ -299,6 +299,8 @@ class WorkService:
         elif kind == "loop":
             detail = {key: _get(item, key) for key in ("mode", "interval_seconds",
                       "max_iterations", "iteration_count", "stop_condition")}
+            if state in {"completed", "error"} and _get(item, "end_notice"):
+                detail["end_notice"] = item.end_notice
             if state == "running":
                 actions = ["stop"]
         elif kind == "process":

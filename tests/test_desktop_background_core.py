@@ -138,6 +138,13 @@ async def test_real_core_native_task_uses_retained_dispatch_and_stored_destinati
         assert len(tasks) == 1
         assert tasks[0].status == "completed", tasks[0].results
         assert "delegate_task" in provider.offered
+        # A mounted Work view gets progress without a manual list refresh. The
+        # same lines must not also appear as frozen chat messages (#921).
+        updates = [event["payload"] for event in core.work.events.between(0)
+                   if event["type"] == "work.updated" and event["payload"]["kind"] == "task"]
+        assert any(row["state"] == "running" and "0/1" in row["detail"]["progress"]
+                   for row in updates)
+        assert any("1/1" in row["detail"]["progress"] for row in updates)
         work = (await request(reader, writer, "work.list", {"kind": "task"}))["result"]["items"]
         assert len(work) == 1 and work[0]["state"] == "completed"
         assert work[0]["conversation_id"] == cid

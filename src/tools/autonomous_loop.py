@@ -45,6 +45,11 @@ class LoopIterationResult(str):
         result.reason = reason
         return result
 
+    def raise_for_error(self) -> None:
+        """Signal failure before a Desktop iteration's request is settled."""
+        if self.is_error:
+            raise _IterationError(str(self), self.failure_class, self.reason)
+
 
 class _IterationError(Exception):
     """Internal carrier for an already formatted tool-loop failure."""
@@ -112,6 +117,7 @@ class LoopInfo:
     last_trigger: float | None = None
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
     status: str = "running"  # running, stopped, completed, error
+    end_notice: str = ""
     _task: asyncio.Task | None = field(default=None, repr=False)
     _cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     _stop_requested: bool = field(default=False, repr=False)
@@ -465,9 +471,8 @@ class LoopManager:
                         reset_turn(_turn_token)
                     if info._cancel_event.is_set():
                         break
-                    if isinstance(response, LoopIterationResult) and response.is_error:
-                        raise _IterationError(
-                            str(response), response.failure_class, response.reason)
+                    if isinstance(response, LoopIterationResult):
+                        response.raise_for_error()
                     response = scrub_output_secrets(response.strip()) if response else ""
                     consecutive_errors = 0  # Reset on success
                 except Exception as e:
@@ -728,4 +733,9 @@ class LoopManager:
             raise RuntimeError(
                 "Loop conversation delivery unavailable. Do not replay the iteration."
             )
-        await info._publish(info, scrub_output_secrets(text))
+        text = scrub_output_secrets(text)
+        if info.status in {"completed", "error"}:
+            # Work retains only the same public ending as the conversation, never
+            # iteration history (which can contain unfinished answers).
+            info.end_notice = text
+        await info._publish(info, text)
