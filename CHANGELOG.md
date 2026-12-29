@@ -58,10 +58,10 @@
   - A loop whose runs all failed says why and shows as failed instead of completed. A silent loop no longer announces
     that it is slowing down.
 - **Skills and MCP servers.**
-  - Skills run their setup steps once per load, in the order you wrote them. A skill can now use a SQLite
-    connection it opened during setup without repeating those steps or closing a shared connection.
-  - If you quit just after Odin installs a skill's new packages, he finishes saving the updated skill first.
-    If the packages can't replace the ones in use, Odin tells you to restart the app and try again.
+  - Skills run their setup steps once per load, in the order you wrote them. A skill saved on the Skills page
+    can keep a connection opened during setup with plain `sqlite3.connect`. Odin leaves shared connections open.
+  - Quitting just after Odin installs a skill's new packages no longer interrupts the save. If the downloaded
+    packages can't replace the ones in use, the installer recommends restarting Odin and trying again.
   - An MCP server Odin starts himself now has 60 seconds instead of 20 to start, allowing time for a first download
     by Docker, `uvx` or `npx`. The page shows the elapsed time. **Cancel** stops the attempt without disabling the server.
 - **Hosts and commands.**
