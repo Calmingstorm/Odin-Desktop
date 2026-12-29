@@ -29,7 +29,11 @@ from .protocol import (
 )
 
 # These journalled effects never edit core settings or publish settings events.
-CONCURRENT_EFFECTS = frozenset({"skills.save", "integrations.email.test", "webhooks.outbound.test"})
+CONCURRENT_EFFECTS = frozenset({
+    "skills.save", "integrations.email.test", "webhooks.outbound.test",
+    "knowledge.import", "knowledge.ingest", "knowledge.reingest", "knowledge.delete",
+    "knowledge.restore", "knowledge.merge",
+})
 _CONCURRENT_REQUESTS = CONCURRENT_EFFECTS | {
     "secrets.unlock", "models.discover", "providers.ollama.set",
 }
@@ -74,6 +78,7 @@ class IpcServer:
         self.connections: set[Connection] = set()
         self._tasks: set[asyncio.Task] = set()
         self._skill_saves: set[asyncio.Task] = set()
+        self._active_effects: dict[str, asyncio.Event] = {}
         self._writers: set[asyncio.StreamWriter] = set()
         self._server = None
         self._ipc = current_platform().ipc
@@ -147,15 +152,18 @@ class IpcServer:
                 elif message.get("t") == "req":
                     validate_request(message)
                     if message["method"] in _CONCURRENT_REQUESTS:
-                        # An admitted save can outlive its socket. Let it finish its
-                        # receipt rather than abandoning a worker on disconnect.
-                        pending = (self._skill_saves if message["method"] == "skills.save"
-                                   else connection_tasks)
+                        # A journalled effect belongs to the server, not its socket.
+                        # Finish its receipt on disconnect; shutdown still cancels
+                        # network work, but waits for a skill installation to settle.
                         task = asyncio.create_task(self._concurrent_request(connection, message))
-                        pending.add(task)
                         self._tasks.add(task)
-                        task.add_done_callback(pending.discard)
                         task.add_done_callback(self._tasks.discard)
+                        if message["method"] == "skills.save":
+                            self._skill_saves.add(task)
+                            task.add_done_callback(self._skill_saves.discard)
+                        elif message["method"] not in CONCURRENT_EFFECTS:
+                            connection_tasks.add(task)
+                            task.add_done_callback(connection_tasks.discard)
                         await asyncio.sleep(0)
                         continue
                     response = await self.dispatch(connection, message)
@@ -187,7 +195,21 @@ class IpcServer:
 
     async def _concurrent_request(self, connection, message):
         try:
-            response = await self.dispatch(connection, message)
+            ident = message["id"]
+            active = self._active_effects.get(ident)
+            if active is not None:
+                # A reconnect can replay an ID before the first socket's command
+                # commits. Wait for that receipt, then recheck its exact binding
+                # through normal dispatch. Never cache parameters or responses.
+                await active.wait()
+            leader = active is None and message["method"] in CONCURRENT_EFFECTS
+            if leader:
+                self._active_effects[ident] = asyncio.Event()
+            try:
+                response = await self.dispatch(connection, message)
+            finally:
+                if leader:
+                    self._active_effects.pop(ident).set()
             if not self.authority.accepts(connection.owner_context):
                 raise PermissionError
             if response is not None:

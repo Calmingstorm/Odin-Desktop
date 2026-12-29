@@ -10,7 +10,7 @@ import pytest
 
 from src.desktop import mail
 from src.desktop.settings import SettingsService
-from tests.test_desktop_core_lifecycle import receive, request, send
+from tests.test_desktop_core_lifecycle import connect, receive, request, send
 from tests.test_desktop_management_core import connected as connected
 from tests.test_desktop_management_core import no_network as no_network
 
@@ -99,3 +99,41 @@ async def test_slow_login_does_not_hold_the_settings_or_status_queue(connected, 
         release.set()
     reply = await receive(reader)
     assert reply["id"] == ident and reply["result"] == {"accepted": True}
+
+
+async def test_login_finishes_its_receipt_after_the_broker_disconnects(connected, monkeypatch):
+    service, _, writer, _, _ = connected
+    started, release = threading.Event(), threading.Event()
+    attempts = []
+
+    def login(*args):
+        attempts.append(1)
+        started.set()
+        return release.wait(10)
+
+    monkeypatch.setattr(mail, "check_mail_login", login)
+    ident = str(uuid.uuid4())
+    params = {"protocol": "smtp", "expected_revision": service.management.settings.revision,
+              "password": "temporary draft"}
+    method = "integrations.email.test"
+    await send(writer, {"t": "req", "id": ident, "method": method, "params": params})
+    retry = None
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        writer.close()
+        await writer.wait_closed()
+        async with asyncio.timeout(5):
+            while service.server.connections:
+                await asyncio.sleep(0.01)
+        reader, retry, _ = await connect(service.server.socket_path)
+        await send(retry, {"t": "req", "id": ident, "method": method, "params": params})
+        assert (await request(reader, retry, "status.get", timeout=5))["ok"]
+        release.set()
+        reply = await receive(reader)
+        assert reply["id"] == ident and reply["result"] == {"accepted": True}
+        assert attempts == [1]
+    finally:
+        release.set()
+        if retry is not None:
+            retry.close()
+            await retry.wait_closed()

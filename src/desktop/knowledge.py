@@ -7,6 +7,8 @@ Embeddings are injected through the importer; lazy profiles use local search.
 """
 from __future__ import annotations
 
+import asyncio
+
 from ..async_utils import to_thread_settled
 from ..search.errors import InvalidSearchQuery
 from ..storage_redaction import _deep_scrub_strings
@@ -49,6 +51,7 @@ class KnowledgeService:
         self._store = store if store is not None else getattr(importer, "_store", None)
         self._importer = importer
         self._owns_store = self._store is None
+        self._writes = asyncio.Lock()
 
     @property
     def store(self):
@@ -87,7 +90,12 @@ class KnowledgeService:
         try:
             if not self.store.available:
                 raise MethodError("unavailable", "knowledge store not available")
-            return _deep_scrub_strings(await self._handle(method, params))
+            if method in READ_METHODS:
+                return _deep_scrub_strings(await self._handle(method, params))
+            # Keep a later edit or deletion behind a slow import without tying up
+            # unrelated requests on the broker's connection or the global lock.
+            async with self._writes:
+                return _deep_scrub_strings(await self._handle(method, params))
         except MethodError:
             raise
         except InvalidSearchQuery:
