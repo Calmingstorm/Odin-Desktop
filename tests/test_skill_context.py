@@ -18,7 +18,6 @@ from src.tools.skill_context import (
     ResourceTracker,
     SkillContext,
     is_path_denied,
-    set_skill_allowed_urls,
 )
 
 
@@ -89,13 +88,15 @@ class TestHelpers:
         d = t.to_dict()
         assert d["http_requests"] == 3
 
-    def test_set_skill_allowed_urls(self):
-        set_skill_allowed_urls(["https://api.example.com"])
-        try:
-            from src.tools import skill_context
-            assert "https://api.example.com" in skill_context._SKILL_ALLOWED_URLS
-        finally:
-            set_skill_allowed_urls([])
+    async def test_skill_allowed_urls_are_scoped_to_the_context(self):
+        url = "https://api.example.com"
+        allowed = _ctx(allowed_urls=(url + "/",))
+        other = _ctx()
+        with patch("src.tools.skill_context.is_url_blocked", return_value=True) as check:
+            await allowed.http_get(url)
+            check.assert_called_once_with(url, (url,))
+            await other.http_post(url, json={})
+            check.assert_called_with(url, ())
 
     def test_is_url_blocked_real(self):
         from src.tools.skill_context import is_url_blocked
