@@ -243,14 +243,12 @@ class TestPartialRefusal:
 
     @pytest.mark.asyncio
     async def test_partial_send_is_not_an_error_result(self):
-        from src.config.schema import Config, EmailConfig
-        from src.tools.builtin_policy import BuiltinToolPolicy
+        from src.config.schema import EmailConfig
         from src.tools.executor import ToolExecutor
 
-        config = Config(email=EmailConfig(enabled=True))
-        executor = ToolExecutor(email_config=config.email)
-        executor.set_builtin_policy(BuiltinToolPolicy(
-            lambda: config, lambda: {"email_send": config.email.enabled},
+        executor = ToolExecutor(email_config=EmailConfig(
+            enabled=True, smtp_host="fixture", username="sender",
+            from_address="sender@example.test",
         ))
         result = {"message_id": "<fixture@example.test>", "to": ["good@example.test"],
                   "cc": [], "subject": "Subject", "attachments": [], "accepted_count": 1,
