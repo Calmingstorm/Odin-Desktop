@@ -33,16 +33,13 @@ RETIRED = ("add_reaction", "create_poll", "purge_messages", "set_permission")
 COMPUTER = ("computer_session", "computer_observe", "computer_act")
 
 
-# Desktop 1.1 carries Odin 4.14's governor fix (#638): the classifier is Odin v4.14.0's file byte
-# for byte (sha256 of `git show v4.14.0:src/tools/risk_classifier.py` in Odin's repository).
-# Desktop 1.3 carries Odin 4.19's report_to_parent no-retry entry: recovery.py is Odin v4.19.0's
-# file byte for byte (sha256 of `git show v4.19.0:src/tools/recovery.py`).
-CARRIED_UPSTREAM_SHA256 = {
-    # Odin v4.33.0's file (Desktop 1.11.0): its one new line rates analyze_audio low risk.
+# Odin v4.46.1 adds generate_audio and audio_library to both the medium-risk and
+# no-retry sets. Whole files, SHA-256 of `git show v4.46.1:<path>` in Odin.
+ODIN_V4_46_1_SHA256 = {
     "src/tools/risk_classifier.py":
-        "59edbb555cfdde8043c7f20e325fa98040e9b85d1526fe0da20c45c0e7eb2170",
+        "57db0fe5f81d78b3529291c0fadb02abb6181ef9b96ba5bd7845ab66d217b0c0",
     "src/tools/recovery.py":
-        "593902d9d4d27530a39771eec6bac92ed0d3f79551c3bb86998d90bbface39e0",
+        "a5dfbe2b7bf575a194492887bc0f09d4720009b2680b7d63cd5f38fe2b4da9f5",
 }
 
 
@@ -51,8 +48,8 @@ def test_safety_policy_is_byte_identical_to_immutable_v413_archive(path):
     archive = ROOT / "maintenance/odin-v4.13.0.tar.gz"
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == ARCHIVE_SHA256
     current = (ROOT / path).read_bytes()
-    if path in CARRIED_UPSTREAM_SHA256:
-        assert hashlib.sha256(current).hexdigest() == CARRIED_UPSTREAM_SHA256[path]
+    if path in ODIN_V4_46_1_SHA256:
+        assert hashlib.sha256(current).hexdigest() == ODIN_V4_46_1_SHA256[path]
         return
     with tarfile.open(archive, "r:gz") as frozen:
         source = frozen.extractfile(path)

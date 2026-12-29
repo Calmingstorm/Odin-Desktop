@@ -511,7 +511,15 @@ def validate_delta(root, entry, before, actual, errors, pending, statuses):
         if wording is not None and reconstructed != wording:
             raise ValueError("Unapproved surrounding prompt/guard drift")
         if before and path.startswith("tests/"):
-            raise ValueError("Changed upstream test corpus; automatic exemption forbidden")
+            # Only the reviewed ten-line closed-loop fixture is a permitted
+            # upstream test delta. Require both pins as well as exact replay.
+            if __name__ == "__main__":
+                from phase2_suites import _matches_inherited_test
+            else:
+                from scripts.maintenance.phase2_suites import _matches_inherited_test
+            matches = _matches_inherited_test(path, digest(before), digest(actual))
+            if before == actual or not matches:
+                raise ValueError("Changed upstream test corpus; automatic exemption forbidden")
         for test in entry["tests"]:
             safe_path(test)
             if not regular_file(root, test):
