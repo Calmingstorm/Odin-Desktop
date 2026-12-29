@@ -574,6 +574,9 @@ class Scheduler:
                     marker = "run_started_at"
                     previous = current.copy()
                     current[marker] = datetime.now(UTC).isoformat()
+                    if self._gate_reservations[reservation].get("last_cron_slot"):
+                        current.pop("next_run", None)
+                        schedule.pop("next_run", None)
                     self._bind_desktop_run(current, schedule)
                 elif (
                     current["id"] in self._scheduled_runs and not current.get("one_time")
@@ -2564,7 +2567,15 @@ class Scheduler:
                         schedule["last_run"] = now.isoformat()
 
                         if schedule.get("cron"):
+                            slot = schedule["next_run"]
                             self._advance_cron(schedule)
+                            if (self.desktop_recovery and "next_run" not in schedule
+                                    and schedule["id"] not in self._in_flight):
+                                # Retire the last slot atomically with Desktop's
+                                # durable start. A quit between reservation and
+                                # admission must not silently lose the last date.
+                                schedule["next_run"] = slot
+                                self._gate_reservations[reservation]["last_cron_slot"] = True
                         self._capture_reservation_after_mutation(reservation, schedule)
                         # If this slot overlaps an already-running manual or
                         # trigger invocation, discard the slot without rewinding

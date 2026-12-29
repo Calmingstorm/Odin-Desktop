@@ -212,6 +212,40 @@ async def test_interruption_after_retiming_settles_the_old_binding_only(boot, cl
     restarted._callback.assert_awaited_once()
 
 
+@pytest.mark.parametrize("phase", ["reservation", "admission", "settled"])
+async def test_last_cron_date_survives_quit_before_dispatch(boot, clock, phase):
+    scheduler = boot()
+    row = await scheduler.add("last", "reminder", "chat", cron="0 9 31 12 * 0 2026",
+                              cron_timezone="Asia/Tokyo")
+    clock.instant = datetime.fromisoformat(row["next_run"])
+    publish = scheduler._publish
+    writes = 0
+
+    async def interrupt(candidate):
+        nonlocal writes
+        await publish(candidate)
+        writes += 1
+        if (writes == 1 and phase == "reservation") or (writes == 2 and phase == "admission"):
+            raise asyncio.CancelledError
+
+    scheduler._publish = interrupt
+    callback = AsyncMock()
+    scheduler._callback = callback
+    if phase == "reservation":
+        with pytest.raises(asyncio.CancelledError):
+            await scheduler._tick()
+    else:
+        await scheduler._tick()
+    assert callback.await_count == int(phase == "settled")
+    clock.instant += timedelta(minutes=2)
+    restarted = boot()
+    restarted._callback = callback
+    await restarted._tick()
+    await restarted._tick()
+    callback.assert_awaited_once()
+    assert "next_run" not in boot().list_all()[0]
+
+
 async def test_resume_after_the_last_date_does_not_rearm_or_raise(boot, clock):
     scheduler = boot()
     row = await scheduler.add("last", "reminder", "chat", cron="0 9 31 12 * 0 2026")
