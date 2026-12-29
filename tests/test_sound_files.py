@@ -98,28 +98,31 @@ def test_reading_what_was_written_gives_the_same_audio(tmp_path):
 def test_an_edited_or_missing_copy_is_not_ours(tmp_path):
     target = tmp_path / "clip.wav"
     digest = write_wav(target, tone(0.4))
-    write_wav(target, tone(0.3))
+    target.write_bytes(b"a local edit")
     assert read_unchanged(target, digest) is None
     assert read_unchanged(tmp_path / "none.wav", digest) is None
 
 
 def test_two_writers_of_one_clip_do_not_disturb_each_other(tmp_path, monkeypatch):
-    both, replace = threading.Barrier(2, timeout=5), os.replace
+    publish = "rename" if os.name == "nt" else "link"
+    both, commit = threading.Barrier(2, timeout=5), getattr(os, publish)
 
     def together(source, target):
         both.wait()
-        replace(source, target)
+        commit(source, target)
 
-    monkeypatch.setattr("src.tools.sound.files.os.replace", together)
+    monkeypatch.setattr(os, publish, together)
     with ThreadPoolExecutor(2) as pool:
-        written = [pool.submit(write_wav, tmp_path / "clip.wav", tone(0.4)) for _ in range(2)]
-        [digest] = {item.result() for item in written}
-    assert read_unchanged(tmp_path / "clip.wav", digest) == tone(0.4)
+        attempts = {pool.submit(write_wav, tmp_path / "clip.wav", tone(p)): p for p in (0.4, 0.3)}
+        [winner] = [item for item in attempts if item.exception() is None]
+        [loser] = [item for item in attempts if isinstance(item.exception(), FileExistsError)]
+    assert winner != loser
+    assert read_unchanged(tmp_path / "clip.wav", winner.result()) == tone(attempts[winner])
     assert [item.name for item in tmp_path.iterdir()] == ["clip.wav"]
 
 
 def test_a_failed_write_leaves_nothing_behind(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.tools.sound.files.os.replace", _full_disk)
+    monkeypatch.setattr(os, "rename" if os.name == "nt" else "link", _full_disk)
     with pytest.raises(OSError):
         write_wav(tmp_path / "clip.wav", tone(0.4))
     assert not list(tmp_path.iterdir())

@@ -6,6 +6,7 @@ import asyncio
 import base64
 import math
 import re
+import secrets
 import sqlite3
 import time
 import unicodedata
@@ -32,6 +33,22 @@ _CATCH_UP_SECONDS = 5.0
 _VOICE = re.compile(r"voice_[A-Za-z0-9_-]+")
 _NO_SAMPLE = "A saved voice has no sample. Order a short line with it to hear it."
 _INVALID_PREVIEW = "OpenAI Sound refused: McpServerError: get_voice received invalid arguments."
+
+
+def _save_audio(clip: Clip, audio: Wav, gain: float) -> Clip:
+    """The path was chosen before the order. It may now be somebody else's."""
+    requested = path = Path(clip.path)
+    retries = 4
+    while True:
+        try:
+            digest = write_wav(path, audio)
+        except FileExistsError:
+            if not retries:
+                raise
+            retries -= 1
+            path = requested.with_stem(f"{requested.stem}-{secrets.token_hex(4)}")
+        else:
+            return replace(clip, path=str(path), seconds=audio.seconds, gain=gain, digest=digest)
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,13 +365,12 @@ class SoundStudio:
             if before is None and len(clip.tasks) > 1:
                 before = await self._parts(clip, clip.tasks[:-1])
             audio, gain = await self._add(before, clip, clip.tasks[-1], reply)
-            digest = await asyncio.to_thread(write_wav, Path(clip.path), audio)
+            clip = await asyncio.to_thread(_save_audio, clip, audio, gain)
         except SoundError as error:
             raise SoundError(f"{error} Clip {clip.id} could not be fetched.") from None
         except OSError as error:
             raise SoundError(
                 f"Clip {clip.id} could not be saved here ({error.strerror}).") from None
-        clip = replace(clip, seconds=audio.seconds, gain=gain, digest=digest)
         await self._remember(self._library.save, clip)
         return clip
 
@@ -469,8 +485,7 @@ class SoundStudio:
 
         def save() -> Clip:
             audio, gain = join(read_wav(base64.b64decode(encoded)))
-            return replace(clip, seconds=audio.seconds, gain=gain,
-                           digest=write_wav(Path(clip.path), audio))
+            return _save_audio(clip, audio, gain)
 
         try:
             sample = await asyncio.to_thread(save)

@@ -20,6 +20,8 @@ from contextlib import closing, contextmanager
 from dataclasses import astuple, dataclass, field, fields
 from pathlib import Path
 
+from .files import remove_unchanged
+
 DIRECTORY = Path("data") / "sound"
 KEEP_DAYS = 30
 _BUSY_SECONDS = 5  # how long to wait for the list when something else is writing it
@@ -145,11 +147,11 @@ class ClipLibrary:
     def forget_old(self, now: float) -> int:
         """Drop clips past their days and delete our copies. Posted files stay in the chat."""
         with self._db() as db:
-            old = db.execute("SELECT id, path FROM clips WHERE created < ?",
+            old = db.execute("SELECT id, path, digest FROM clips WHERE created < ?",
                              (now - KEEP_DAYS * 86400,)).fetchall()
-            for clip_id, path in old:
+            for clip_id, path, digest in old:
                 try:
-                    Path(path).unlink(missing_ok=True)
+                    remove_unchanged(Path(path), digest)
                 except OSError:
                     continue  # tried again on the next pass
                 db.execute("DELETE FROM clips WHERE id = ?", (clip_id,))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import secrets
+import stat
 import struct
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -100,7 +101,7 @@ def join(part: Wav, base: Wav | None = None, gain: float = 1.0) -> tuple[Wav, fl
 
 
 def write_wav(path: Path, wav: Wav) -> str:
-    """Write the file in one step and return its SHA-256."""
+    """Publish a complete new file or raise FileExistsError. Return its SHA-256."""
     stride = wav.channels * 2
     header = struct.pack(
         "<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(wav.pcm), b"WAVE", b"fmt ", 16, 1, wav.channels,
@@ -113,18 +114,49 @@ def write_wav(path: Path, wav: Wav) -> str:
         with open(fd, "wb") as out:
             out.write(header)
             out.write(wav.pcm)
-        os.replace(part, path)
+        # Never check existence then replace: another writer can win that race.
+        if os.name == "nt":
+            os.rename(part, path)  # Windows refuses an occupied destination
+        else:
+            os.link(part, path)
     except BaseException:
         part.unlink(missing_ok=True)
         raise
+    if os.name != "nt":
+        part.unlink(missing_ok=True)
     digest = hashlib.sha256(header)
     digest.update(wav.pcm)
     return digest.hexdigest()
 
 
+def remove_unchanged(path: Path, digest: str) -> None:
+    """Expire only our completed copy. Leave other files, links and edits alone."""
+    if not digest:
+        return
+    try:
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode):
+            return
+        with path.open("rb") as source:
+            if not os.path.samestat(before, os.fstat(source.fileno())):
+                return
+            if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+                return
+        # Hashing can take a while. Don't unlink a replacement or a later edit.
+        after = path.lstat()
+        if (os.path.samestat(before, after) and before.st_size == after.st_size
+                and before.st_mtime_ns == after.st_mtime_ns
+                and before.st_ctime_ns == after.st_ctime_ns):
+            path.unlink()
+    except FileNotFoundError:
+        pass
+
+
 def read_unchanged(path: Path, digest: str) -> Wav | None:
     """Our own copy, or None when it is gone or somebody edited it."""
     try:
+        if not digest or not stat.S_ISREG(path.lstat().st_mode):
+            return None
         data = path.read_bytes()
     except OSError:
         return None

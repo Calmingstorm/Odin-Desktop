@@ -4,6 +4,7 @@ a clip which was ordered is never lost or ordered twice."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import sqlite3
 import threading
@@ -145,7 +146,10 @@ async def test_a_changed_copy_is_fetched_again_before_it_is_continued(studio, op
     assert Path(third.path).read_bytes()[44:].startswith(good[44:])
     assert Path(second.path).read_bytes() == b"edited by hand"  # never written over here
     # Asking for the clip itself brings it back.
-    assert await studio.clip(second.id) == second and Path(second.path).read_bytes() == good
+    restored = await studio.clip(second.id)
+    assert restored == replace(second, path=restored.path)
+    assert Path(restored.path).read_bytes() == good
+    assert Path(second.path).read_bytes() == b"edited by hand"
 
 
 @pytest.mark.parametrize(("fields", "reason"), [
@@ -239,7 +243,12 @@ async def test_what_is_at_the_clips_path_is_not_taken_for_the_clip(
     with monkeypatch.context() as patch:
         patch.setattr(service, "_WAIT_SECONDS", -1.0)
         assert not (await studio.clip(clip.id)).ready
-    assert (await studio.clip(clip.id)).ready and Path(clip.path).read_bytes() == original
+    restored = await studio.clip(clip.id)
+    assert restored.ready and Path(restored.path).read_bytes() == original
+    if spoil is Path.unlink:
+        assert restored.path == clip.path
+    else:
+        assert Path(clip.path).read_bytes() == b"edited"
     assert len(openai.orders()) == 1
 
 
@@ -664,7 +673,8 @@ def test_no_search_lists_everything_once_and_nonsense_finds_nothing():
 
 def clip_at(path: Path, created: float, **fields) -> Clip:
     path.write_bytes(b"x")
-    return Clip(library.new_id(), created, None, ("ag_1",), "x", str(path), digest="d", **fields)
+    return Clip(library.new_id(), created, None, ("ag_1",), "x", str(path),
+                digest=hashlib.sha256(b"x").hexdigest(), **fields)
 
 
 def test_old_clips_and_their_files_go_and_the_rest_stays(tmp_path):
