@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import os
 import stat
@@ -9,10 +10,13 @@ import struct
 import threading
 import wave
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
+from src.tools.sound import files
 from src.tools.sound.files import Wav, WavError, join, read_unchanged, read_wav, write_wav
 
 
@@ -121,15 +125,48 @@ def test_two_writers_of_one_clip_do_not_disturb_each_other(tmp_path, monkeypatch
     assert [item.name for item in tmp_path.iterdir()] == ["clip.wav"]
 
 
-def test_a_failed_write_leaves_nothing_behind(tmp_path, monkeypatch):
-    monkeypatch.setattr(os, "rename" if os.name == "nt" else "link", _full_disk)
-    with pytest.raises(OSError):
+@pytest.mark.skipif(os.name == "nt", reason="Windows publishes by rename")
+@pytest.mark.parametrize("refusal", [errno.EPERM, errno.ENOTSUP])
+@pytest.mark.parametrize("replaced", [False, True])
+def test_full_disk_during_exclusive_fallback(tmp_path, monkeypatch, refusal, replaced):
+    target = tmp_path / "clip.wav"
+
+    def refuse_link(source, destination):
+        assert destination == target
+        raise OSError(refusal, os.strerror(refusal))
+
+    @contextmanager
+    def full_disk(fd, mode):
+        with open(fd, mode) as out:
+            def partial_write(data):
+                assert os.path.samestat(os.fstat(fd), target.stat())
+                out.write(data[:4])
+                out.flush()
+                if replaced:
+                    target.unlink()
+                    target.write_bytes(b"user replacement")
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            yield Mock(wraps=out, write=partial_write) if target.exists() else out
+
+    monkeypatch.setattr(os, "link", refuse_link)
+    monkeypatch.setattr(files, "open", full_disk, raising=False)
+    with pytest.raises(OSError) as error:
+        write_wav(target, tone(0.4))
+    assert error.value.errno == errno.ENOSPC
+    assert list(tmp_path.iterdir()) == ([target] if replaced else [])
+    if replaced:
+        assert target.read_bytes() == b"user replacement"
+
+
+def test_a_failed_publish_does_not_retry_an_occupied_name(tmp_path, monkeypatch):
+    def occupied(*_args):
+        raise FileExistsError(errno.EEXIST, "File exists")
+
+    monkeypatch.setattr(os, "rename" if os.name == "nt" else "link", occupied)
+    with pytest.raises(FileExistsError):
         write_wav(tmp_path / "clip.wav", tone(0.4))
     assert not list(tmp_path.iterdir())
-
-
-def _full_disk(*_args):
-    raise OSError(28, "No space left on device")
 
 
 def _pcm_wav(width: int) -> bytes:

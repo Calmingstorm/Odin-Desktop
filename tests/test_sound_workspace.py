@@ -1,6 +1,8 @@
 """The clip list owns a saved copy, not whatever later occupies its name."""
 
+import errno
 import hashlib
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -62,15 +64,34 @@ async def studio(tmp_path):
         await instance.close()
 
 
-async def test_get_clip_keeps_the_edit_and_remembers_the_new_copy(studio, tmp_path):
+@pytest.mark.parametrize("refusal", [None, errno.EPERM, errno.ENOTSUP])
+async def test_get_clip_keeps_the_edit_and_remembers_the_new_copy(
+    studio, tmp_path, monkeypatch, refusal,
+):
+    attempts = []
+    if refusal is not None:
+        if os.name == "nt":
+            pytest.skip("Windows publishes by rename")
+
+        def refuse_link(source, target):
+            attempts.append((target, source.read_bytes()))
+            raise OSError(refusal, os.strerror(refusal))
+
+        monkeypatch.setattr(os, "link", refuse_link)
+
     clip = await studio.make(Order.read({"description": "Rain", "seconds": 1}))
     path = Path(clip.path)
     original = path.read_bytes()
+    assert original.startswith(b"RIFF") and hashlib.sha256(original).hexdigest() == clip.digest
+    assert list(path.parent.iterdir()) == [path]
     path.write_bytes(b"user revision")
     restored = await studio.clip(clip.id)
     saved = Path(restored.path)
     assert saved.parent == path.parent and saved != path and saved.suffix == ".wav"
     assert saved.read_bytes() == original and path.read_bytes() == b"user revision"
+    assert set(path.parent.iterdir()) == {path, saved}
+    if refusal is not None:
+        assert attempts == [(path, original), (path, original), (saved, original)]
     assert restored == replace(clip, path=str(saved))
     assert ClipLibrary(tmp_path / "index").get(clip.id) == restored
     assert await studio.clip(clip.id) == restored

@@ -100,30 +100,61 @@ def join(part: Wav, base: Wav | None = None, gain: float = 1.0) -> tuple[Wav, fl
     return Wav(part.rate, part.channels, before + _to_int16(new, level)), level
 
 
+def _write_exclusive(path: Path, header: bytes, pcm: bytes) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    created = None
+    try:
+        try:
+            created = os.fstat(fd)
+        except BaseException:
+            os.close(fd)
+            raise
+        with open(fd, "wb") as out:
+            out.write(header)
+            out.write(pcm)
+    except BaseException:
+        # The visible name may have been replaced while we were writing.
+        try:
+            if created is not None and os.path.samestat(created, path.lstat()):
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def _publish(path: Path, header: bytes, pcm: bytes) -> None:
+    # Its own temporary file: the same clip may be fetched twice at once.
+    part = path.with_name(f".{path.name}.{secrets.token_hex(4)}.part")
+    _write_exclusive(part, header, pcm)
+    if os.name == "nt":
+        try:
+            os.rename(part, path)  # Windows refuses an occupied destination
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        return
+    try:
+        os.link(part, path)
+        return
+    except FileExistsError:
+        raise
+    except OSError:
+        pass  # FAT and some network shares refuse hard links.
+    finally:
+        part.unlink(missing_ok=True)
+    # Release staging space first. The fallback is visible during the write,
+    # but exclusive creation still lets only one writer claim the name.
+    _write_exclusive(path, header, pcm)
+
+
 def write_wav(path: Path, wav: Wav) -> str:
-    """Publish a complete new file or raise FileExistsError. Return its SHA-256."""
+    """Save a new file or raise FileExistsError. Return its SHA-256."""
     stride = wav.channels * 2
     header = struct.pack(
         "<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(wav.pcm), b"WAVE", b"fmt ", 16, 1, wav.channels,
         wav.rate, wav.rate * stride, stride, 16, b"data", len(wav.pcm))
     path.parent.mkdir(mode=0o700, exist_ok=True)
-    # Its own temporary file: the same clip may be fetched twice at once.
-    part = path.with_name(f".{path.name}.{secrets.token_hex(4)}.part")
-    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        with open(fd, "wb") as out:
-            out.write(header)
-            out.write(wav.pcm)
-        # Never check existence then replace: another writer can win that race.
-        if os.name == "nt":
-            os.rename(part, path)  # Windows refuses an occupied destination
-        else:
-            os.link(part, path)
-    except BaseException:
-        part.unlink(missing_ok=True)
-        raise
-    if os.name != "nt":
-        part.unlink(missing_ok=True)
+    _publish(path, header, wav.pcm)
     digest = hashlib.sha256(header)
     digest.update(wav.pcm)
     return digest.hexdigest()
