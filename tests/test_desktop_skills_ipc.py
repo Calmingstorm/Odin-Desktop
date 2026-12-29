@@ -36,7 +36,8 @@ async def installing(tmp_path, monkeypatch):
         assert "demo" in prompt.cached_skills_list_text()
         command_id = str(uuid.uuid4())
         params = {"name": "demo", "code": code(dependencies=["example"], body="return 'new'")}
-        await send(writer, {"t": "req", "id": command_id, "method": "skills.save", "params": params})
+        await send(writer, {"t": "req", "id": command_id, "method": "skills.save",
+                            "params": params})
         assert await asyncio.to_thread(started.wait, 3)
         yield service, reader, writer, command_id, params, finish
     finally:
@@ -54,7 +55,8 @@ async def test_install_does_not_queue_pages_or_a_second_save(installing):
     async with asyncio.timeout(5):
         for method in ("status.get", "hosts.list", "settings.schema", "mcp.status"):
             assert (await request(reader, writer, method))["ok"]
-        assert [s["name"] for s in (await request(reader, writer, "skills.list"))["result"]] == ["demo"]
+        rows = (await request(reader, writer, "skills.list"))["result"]
+        assert [s["name"] for s in rows] == ["demo"]
         info = (await request(reader, writer, "skills.get", {"name": "demo"}))["result"]
         assert info["code"] == code()
         assert (await request(reader, writer, "skills.save", params))["error"]["code"] == "busy"
@@ -66,7 +68,8 @@ async def test_install_does_not_queue_pages_or_a_second_save(installing):
         saved = await receive(reader)
         assert saved["id"] == command_id and saved["ok"] and "settings_change" not in saved
         assert await request(reader, writer, "skills.save", params, command_id) == saved
-        assert (await request(reader, writer, "skills.test", {"name": "demo"}))["result"]["result"] == "new"
+        tested = await request(reader, writer, "skills.test", {"name": "demo"})
+        assert tested["result"]["result"] == "new"
 
 
 async def test_reconnect_joins_only_the_matching_save_and_receives_final_receipt(installing):

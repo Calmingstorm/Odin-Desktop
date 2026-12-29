@@ -1060,6 +1060,18 @@ class SkillManager:
             # Validate the source we just read, not an importlib timestamp/size
             # cache that can still contain a previous same-size edit.
             code = compile(source, str(path), "exec")
+            # Warm only direct, unconditional imports in the qualifying worker.
+            # The real body binds names and reports failures on the owning loop.
+            if self._owner_loop is not None:
+                for node in ast.parse(source).body:
+                    if isinstance(node, ast.Import):
+                        for alias in node.names:
+                            with suppress(Exception):
+                                importlib.import_module(alias.name)
+                    elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                        with suppress(Exception):
+                            __import__(node.module, fromlist=[alias.name for alias in node.names])
+
             # Dataclasses need registration during exec; pickle needs the same
             # name after restart. Restore the accepted module until publication.
             def execute_module():

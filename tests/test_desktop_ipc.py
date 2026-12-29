@@ -111,8 +111,10 @@ async def test_real_welcome_status_ping_unknown_fields_and_client():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("method", ["skills.save", "integrations.email.test", "webhooks.outbound.test",
-                                   "models.discover", "providers.ollama.set"])
+@pytest.mark.parametrize("method", [
+    "skills.save", "integrations.email.test", "webhooks.outbound.test",
+    "models.discover", "providers.ollama.set",
+])
 async def test_slow_operation_keeps_same_connection_responsive(method):
     started, finish = asyncio.Event(), asyncio.Event()
 

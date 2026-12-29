@@ -99,6 +99,32 @@ async def test_import_once_on_execution_thread_and_qualify_in_worker(graph, monk
         module.db.close()
 
 
+async def test_slow_import_leaves_loop_free_and_sqlite_on_owner(graph, tmp_path, monkeypatch):
+    module = "slow_skill_dependency"
+    (tmp_path / f"{module}.py").write_text("import time\ntime.sleep(0.5)\nvalue = 42\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    service = graph.service
+    await service.start()
+    source = (f"from {module} import value\nimport sqlite3\ndb = sqlite3.connect(':memory:')\n"
+              + code(body="return str(db.execute('select ?', (value,)).fetchone()[0])"))
+    loop = asyncio.get_running_loop()
+    with signed_in(graph):
+        try:
+            ticks = [loop.time()]
+            save = asyncio.create_task(service.handle(
+                "skills.save", {"name": "demo", "code": source}))
+            while not save.done():
+                await asyncio.sleep(0.01)
+                ticks.append(loop.time())
+            await save
+            assert ticks[-1] - ticks[0] >= 0.5
+            assert max(b - a for a, b in zip(ticks, ticks[1:], strict=False)) < 0.25
+            assert (await service.handle("skills.test", {"name": "demo"}))["result"] == "42"
+            sys.modules[service.skill_manager._skills["demo"].module_name].db.close()
+        finally:
+            sys.modules.pop(module, None)
+
+
 async def test_reads_and_dispatch_keep_last_complete_reload(graph, install):  # noqa: F811
     service = graph.service
     await service.start()
