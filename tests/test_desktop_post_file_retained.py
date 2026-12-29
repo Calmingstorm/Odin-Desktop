@@ -133,7 +133,7 @@ async def test_an_unrecognized_file_type_is_posted_as_a_plain_file(d17_graph):
     name = f"retained-{entry.split(':')[0][:8]}-1.bin"
     assert seen.startswith(f"Posted `{name}`")
     [(_, artifact)] = posted(d17_graph)
-    assert (artifact["mime"], artifact["kind"]) == ("application/octet-stream", "file")
+    assert (artifact["mime"], artifact["kind"]) == ("application/x-unknown", "file")
 
 
 @pytest.mark.parametrize("case", ["manifest", "text", "page offset", "malformed", "both sources",
@@ -216,10 +216,10 @@ class _Recording(_Publishing):
         super().__init__(get_config=lambda: None, browser_manager=None, tool_executor=object())
         self.published, self.failure = [], failure
 
-    async def _publish_attachment(self, message, data, filename, caption=""):
+    async def _publish_attachment(self, message, data, filename, caption="", *, mime=None):
         if self.failure:
             raise self.failure
-        self.published.append((filename, len(data), caption))
+        self.published.append((filename, len(data), caption, mime))
 
 
 def _stored(data):
@@ -262,7 +262,7 @@ async def test_a_failed_publication_is_reported_not_posted(monkeypatch):
     ok = await published._handle_post_file(
         None, {"attachment": "0123456789abcdef:0", "caption": "c"})
     assert ok == "Posted `retained-01234567-2.png` (0.0 KB) to conversation."
-    assert published.published == [("retained-01234567-2.png", 13, "c")]
+    assert published.published == [("retained-01234567-2.png", 13, "c", "image/png")]
 
 
 async def test_unavailable_publication_reads_nothing():

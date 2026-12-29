@@ -88,7 +88,8 @@ class MediaTools:
         return False
 
     @staticmethod
-    async def _publish_attachment(request, data: bytes, filename: str, caption: str = ""):
+    async def _publish_attachment(request, data: bytes, filename: str, caption: str = "",
+                                  *, mime: str | None = None):
         """Phase 2 must supply invocation-owned durable artifact publication.
 
         A renderer connection or an in-memory queue is not a publication receipt.
@@ -302,7 +303,9 @@ class MediaTools:
             )
         filename = retained_filename(snapshot)
         try:
-            await self._publish_attachment(message, data, filename, inp.get("caption", ""))
+            # Generated names can be generic (.bin) or ambiguous (.webm).
+            await self._publish_attachment(
+                message, data, filename, inp.get("caption", ""), mime=snapshot.media_type)
         except Exception as e:
             return ToolFailure(f"Failed to upload to the conversation: {e}")
         return f"Posted `{filename}` ({len(data) / 1024:.1f} KB) to conversation."

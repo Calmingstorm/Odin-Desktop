@@ -7,7 +7,6 @@ accounting is deliberately separate and runs only after that publication.
 from __future__ import annotations
 
 import asyncio
-import mimetypes
 import os
 import time
 import uuid
@@ -1046,12 +1045,12 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
 
     def make_artifact(message, data, filename, producer, *, mime=None):
         from ..tools.output_authorization import accessed_hosts
-        from .delivery import ArtifactPost
+        from .delivery import ArtifactPost, posted_file_mime
 
         engine.requests.assert_bound_request(message)
         if not producer:
             raise PermissionError("No admitted artifact producer")
-        mime = mime or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        mime = posted_file_mime(filename, mime)
         return ArtifactPost(data, filename, mime,
             "image" if mime.startswith("image/") else "file", producer,
             tuple(deepcopy(list((accessed_hosts.get() or {}).values()))))
@@ -1072,8 +1071,8 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         def _delivery_available(self):
             return engine.requests is not None
 
-        async def _publish_attachment(self, message, data, filename, caption=""):
-            artifact = make_artifact(message, data, filename, publication_tool.get())
+        async def _publish_attachment(self, message, data, filename, caption="", *, mime=None):
+            artifact = make_artifact(message, data, filename, publication_tool.get(), mime=mime)
             return await delivery.send(message.channel, caption, files=[artifact], tool_output=True)
 
         @staticmethod
