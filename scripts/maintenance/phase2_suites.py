@@ -475,6 +475,36 @@ ODIN_4410_CASE_REASONS = {
     },
 }
 
+# Keep the older HTTP negotiation retirement separate from the stdio deadline changes.
+ODIN_4461_REVIEWER = "Odin Desktop 1.14.0 carry of Odin 4.46.1"
+ODIN_4461_CASE_SOURCE_SHA256 = {
+    "tests/test_mcp_client_eras.py":
+        "62c51bc82631c0554f09138ceccf7461c069e7231da58377ca55751a8cdc73a8",
+    "tests/test_output_executor_fences.py":
+        "04d20c34d86cce820027cfcd64490adf39d53d2e4084eef9a2c922ada1699c86",
+}
+ODIN_4461_CASE_REASONS = {
+    "tests/test_mcp_client_eras.py": {
+        "TestStdioEraDetection.test_silent_server_times_out_through_both_phases": (
+            "Odin #913 gives stdio one startup deadline. The silent server now runs against "
+            "a shortened deadline in tests/test_desktop_odin_4461_mcp_client_eras.py"),
+        "TestStdioProbeCasualtyRespawn.test_exit_status_is_sampled_only_after_shutdown": (
+            "Odin #913 passes the startup deadline to initialization. The exit status check "
+            "uses that signature in tests/test_desktop_odin_4461_mcp_client_eras.py"),
+        "TestStdioProbeCasualtyRespawn.test_phase_one_reply_tasks_finish_before_shutdown": (
+            "Odin #913 passes the startup deadline to initialization. The reply cleanup check "
+            "uses that signature in tests/test_desktop_odin_4461_mcp_client_eras.py"),
+        "TestStdioProbeCasualtyRespawn.test_respawn_does_not_wrap_process_control_exceptions": (
+            "Odin #913 passes the startup deadline to initialization. The process control "
+            "checks use that signature in tests/test_desktop_odin_4461_mcp_client_eras.py"),
+    },
+    "tests/test_output_executor_fences.py": {
+        "test_remote_transport_uses_exact_target_without_reresolving_alias": (
+            "Odin #919 requests a machine reply on the exact SSH target. Both requirements "
+            "run in tests/test_desktop_odin_4461_output_executor_fences.py"),
+    },
+}
+
 REVIEWED_DIRECT_EXCLUSIONS = {
     "direct-shared-stores-providers-tools": (
         "(TestSessionsConfigTokenBudget and test_zero_budget) or "
@@ -573,6 +603,11 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         " or (test_source_output_capture and test_browser_sources_preserve_middle and table)"
         " or (test_web_tools and TestWebSearch and (test_network_and_generic_errors or "
         "test_non_200))"
+        # Odin 4.46.1: HTML mail is rendered as text; an edge 429 is not account quota.
+        " or (test_email_client_paths and (test_extract_body_multipart_html_only or "
+        "test_html_only_body_with_text_attachment_returns_html))"
+        " or (test_edge_error_recovery and (test_html_429_keeps_quota_semantics_clean_text "
+        "or (test_no_raised_message_contains_markup and 429-)))"
     ),
     # Odin 4.27.0-4.27.4 (PRs #749-#754), Desktop 1.10.0: the superseded frozen computer
     # cases (their 4.30.0 versions run in tests/test_desktop_odin_4300_*.py), the three
@@ -690,6 +725,10 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         "test_recovery_terminal_error_sanitized or test_exception_fails_fast_no_second_call "
         "or test_empty_string_exception_stores_readable_error or "
         "test_timeout_stores_readable_error))"
+        # Odin 4.46.1: the Codex throttle cases now distinguish quota from overload.
+        " or (test_codex_quota and test_headers_recorded_before_status_handling_on_429)"
+        " or (test_codex_reliability and (test_terminal_429_records_single_breaker_failure "
+        "or test_retried_429_then_success_counts_once_and_resets))"
     ),
 }
 
@@ -899,6 +938,20 @@ def _round3_case_retirements(root: Path, path: str, inherited_hash: str, value) 
 
 def _case_retirements(root: Path, path: str, inherited_hash: str, value) -> bool:
     """Exact review dispositions, canonical source case identities, no globs/params."""
+    if path in ODIN_4461_CASE_SOURCE_SHA256 and isinstance(value, list):
+        carried = [row for row in value
+                   if isinstance(row, dict) and row.get("reviewer") == ODIN_4461_REVIEWER]
+        earlier = [row for row in value if not any(row is mine for mine in carried)]
+        names = [row.get("case") for row in value if isinstance(row, dict)]
+        return (len(names) == len(value) == len(set(names))
+                and _carry_case_retirements(root, path, inherited_hash, carried,
+                                            ODIN_4461_REVIEWER, ODIN_4461_CASE_SOURCE_SHA256,
+                                            ODIN_4461_CASE_REASONS)
+                and _case_retirements_before_4461(root, path, inherited_hash, earlier))
+    return _case_retirements_before_4461(root, path, inherited_hash, value)
+
+
+def _case_retirements_before_4461(root: Path, path: str, inherited_hash: str, value) -> bool:
     if path in ODIN_4410_CASE_SOURCE_SHA256 and isinstance(value, list):
         # The Odin 4.36.1-4.41.0 carry (Desktop 1.13.0) is a separate authority for its cases,
         # as the earlier carries are below: each row is held to its own, none retired twice.
@@ -1234,9 +1287,9 @@ def _full_adapter(root: Path, selector: str, path: str, inherited_hash: str,
             "tests/test_tool_parity.py":
                 "e734b9f088569c37109de900f8bbecf48d6d76885d29c23def4fadd8bf4b3849",
             "tests/desktop_adapters/tool_parity.py":
-                "1607791161c97e0ac0a28897fc984596decad3d2ad9570b668047fb0a80bf1df",
+                "9d66004c4f508d2ee42854caac194eb6fd38e456b10c72ad27fd245ac4804ac6",
             "tests/test_desktop_tool_parity_adaptation.py":
-                "45e412d526b4f8d8a64a2ae0691a472bf62fe5ed7768915b54ffdd0c90dc0370",
+                "d89560790631ac9fd8f98f6f89f618872e3bc5301bda0136adddd343f8d61f2d",
         }
         return (_digest(_regular(root, path).read_bytes()) == inherited_hash
                 and all(_digest(_regular(root, name).read_bytes()) == digest

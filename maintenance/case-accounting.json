@@ -50,12 +50,12 @@
       "source_sha256": "119331fb6964e9128bd7fb6eff75f18352b142f57c9b5aaac266db1e666bc661",
       "disposition": "executable",
       "executable": [
-        "tests/test_desktop_shared_tools.py::test_test_apply_patch_payload_small_command_identical_to_master[local]"
+        "tests/test_desktop_odin_4461_apply_patch_payload.py::test_small_command_identical_to_master_with_portable_chmod[local]"
       ],
       "replacement_cases": [],
-      "collection_evidence": ".test-state/qualification-collected.json",
+      "collection_evidence": ".test-state/desktop-boundary-tests.xml",
       "triage_source": null,
-      "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+      "reason": "Odin 4.46.1 uses portable chmod. The replacement compares the local command including that change.",
       "blocks_phase1": false
     },
     {
@@ -63,12 +63,12 @@
       "source_sha256": "119331fb6964e9128bd7fb6eff75f18352b142f57c9b5aaac266db1e666bc661",
       "disposition": "executable",
       "executable": [
-        "tests/test_desktop_shared_tools.py::test_test_apply_patch_payload_small_command_identical_to_master[remote]"
+        "tests/test_desktop_odin_4461_apply_patch_payload.py::test_small_command_identical_to_master_with_portable_chmod[remote]"
       ],
       "replacement_cases": [],
-      "collection_evidence": ".test-state/qualification-collected.json",
+      "collection_evidence": ".test-state/desktop-boundary-tests.xml",
       "triage_source": null,
-      "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+      "reason": "Odin 4.46.1 uses portable chmod. The replacement compares the remote command including that change.",
       "blocks_phase1": false
     },
     {
@@ -128,12 +128,12 @@
       "source_sha256": "119331fb6964e9128bd7fb6eff75f18352b142f57c9b5aaac266db1e666bc661",
       "disposition": "executable",
       "executable": [
-        "tests/test_desktop_shared_tools.py::test_test_apply_patch_payload_compressed_budget_equality_and_one_byte_over"
+        "tests/test_desktop_odin_4461_apply_patch_payload.py::test_compressed_budget_equality_and_one_byte_over"
       ],
       "replacement_cases": [],
-      "collection_evidence": ".test-state/qualification-collected.json",
+      "collection_evidence": ".test-state/desktop-boundary-tests.xml",
       "triage_source": null,
-      "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+      "reason": "The Odin 4.46.1 carrier checks equality and one byte over using the current command envelope.",
       "blocks_phase1": false
     },
     {
@@ -10187,7 +10187,7 @@
           "source_sha256": "4c54a4859a3f99a6dd6499aad49bc9a47b5cb99f6ef5f643192beb1709f90cd7",
           "disposition": "executable",
           "executable": [
-            "tests/test_hosts_control_plane.py::test_validate_host_details_accepts_clean_values_and_rejects_unsafe_input"
+            "tests/test_desktop_odin_4461_hosts_control_plane.py::test_validate_host_details_accepts_clean_values_and_rejects_unsafe_input"
           ],
           "replacement_cases": [],
           "collection_evidence": ".test-state/qualification-collected.json",
@@ -10643,7 +10643,7 @@
           "source_sha256": "12dce04fdd9c70973aa17e238bbe6eda9bb15c9eb5d885f7685fe4aa3b071591",
           "disposition": "executable",
           "executable": [
-            "tests/test_desktop_shared_foundation.py::test_test_image_backends_native_backend_rotates_accounts_only_before_generation"
+            "tests/test_desktop_odin_4461_image_backends.py::test_native_backend_rotates_accounts_only_before_generation"
           ],
           "replacement_cases": [],
           "collection_evidence": ".test-state/qualification-collected.json",
@@ -10789,8 +10789,8 @@
           "source_sha256": "12dce04fdd9c70973aa17e238bbe6eda9bb15c9eb5d885f7685fe4aa3b071591",
           "disposition": "executable",
           "executable": [
-            "tests/test_desktop_shared_foundation.py::test_test_image_backends_native_visibility_gate[config0-True]",
-            "tests/test_desktop_shared_foundation.py::test_test_image_backends_native_visibility_gate[config1-True]",
+            "tests/test_desktop_odin_4461_image_backends.py::test_native_visibility_gate[config0-True]",
+            "tests/test_desktop_odin_4461_image_backends.py::test_native_visibility_gate[config1-True]",
             "tests/test_desktop_shared_foundation.py::test_test_image_backends_native_visibility_gate[config2-False]",
             "tests/test_desktop_shared_foundation.py::test_test_image_backends_native_visibility_gate[config3-False]"
           ],
@@ -10805,7 +10805,7 @@
           "source_sha256": "12dce04fdd9c70973aa17e238bbe6eda9bb15c9eb5d885f7685fe4aa3b071591",
           "disposition": "executable",
           "executable": [
-            "tests/test_desktop_shared_foundation.py::test_test_image_backends_selector_delegates_prompt_only_and_keeps_audit_shape"
+            "tests/test_desktop_odin_4461_image_backends.py::test_selector_delegates_prompt_only_and_keeps_audit_shape"
           ],
           "replacement_cases": [],
           "collection_evidence": ".test-state/qualification-collected.json",
@@ -10818,7 +10818,7 @@
           "source_sha256": "12dce04fdd9c70973aa17e238bbe6eda9bb15c9eb5d885f7685fe4aa3b071591",
           "disposition": "executable",
           "executable": [
-            "tests/test_desktop_shared_foundation.py::test_test_image_backends_selector_has_no_fallback_and_propagates_native_failure"
+            "tests/test_desktop_odin_4461_image_backends.py::test_selector_has_no_fallback_and_propagates_native_failure"
           ],
           "replacement_cases": [],
           "collection_evidence": ".test-state/qualification-collected.json",
@@ -10831,8 +10831,8 @@
           "source_sha256": "12dce04fdd9c70973aa17e238bbe6eda9bb15c9eb5d885f7685fe4aa3b071591",
           "disposition": "executable",
           "executable": [
-            "tests/test_desktop_shared_foundation.py::test_test_image_backends_selector_rejects_unavailable_native_configuration[config0]",
-            "tests/test_desktop_shared_foundation.py::test_test_image_backends_selector_rejects_unavailable_native_configuration[config1]"
+            "tests/test_desktop_odin_4461_image_backends.py::test_selector_rejects_unavailable_native_configuration[config0]",
+            "tests/test_desktop_odin_4461_image_backends.py::test_selector_rejects_unavailable_native_configuration[config1]"
           ],
           "replacement_cases": [],
           "collection_evidence": ".test-state/qualification-collected.json",
@@ -16982,7 +16982,7 @@
     },
     {
       "original": "tests/test_edge_error_recovery.py::TestDedicatedBranchesUnchanged::test_html_429_keeps_quota_semantics_clean_text",
-      "executable": "tests/test_edge_error_recovery.py::TestDedicatedBranchesUnchanged::test_html_429_keeps_quota_semantics_clean_text"
+      "executable": "tests/test_desktop_odin_4461_edge_error_recovery.py::TestDedicatedBranchesUnchanged::test_html_429_keeps_quota_semantics_clean_text"
     },
     {
       "original": "tests/test_edge_error_recovery.py::TestRaiseSiteInvariant::test_no_raised_message_contains_markup[401-<html>x</html>-LLMAuthError]",
@@ -16990,7 +16990,7 @@
     },
     {
       "original": "tests/test_edge_error_recovery.py::TestRaiseSiteInvariant::test_no_raised_message_contains_markup[429-<html>\\n  <head>\\n    <meta name=\"viewport\" content=\"width=device-width\" />\\n    <style global>body{font-family:Arial}</style>\\n  </head>\\n<body>@everyone edge says no</body></html>-LLMRateLimitError]",
-      "executable": "tests/test_edge_error_recovery.py::TestRaiseSiteInvariant::test_no_raised_message_contains_markup[429-<html>\\n  <head>\\n    <meta name=\"viewport\" content=\"width=device-width\" />\\n    <style global>body{font-family:Arial}</style>\\n  </head>\\n<body>@everyone edge says no</body></html>-LLMRateLimitError]"
+      "executable": "tests/test_desktop_odin_4461_edge_error_recovery.py::TestRaiseSiteInvariant::test_no_raised_message_contains_markup[429-<html>\\n  <head>\\n    <meta name=\"viewport\" content=\"width=device-width\" />\\n    <style global>body{font-family:Arial}</style>\\n  </head>\\n<body>@everyone edge says no</body></html>-LLMRateLimitError]"
     },
     {
       "original": "tests/test_edge_error_recovery.py::TestRaiseSiteInvariant::test_no_raised_message_contains_markup[500-<html>\\n  <head>\\n    <meta name=\"viewport\" content=\"width=device-width\" />\\n    <style global>body{font-family:Arial}</style>\\n  </head>\\n<body>@everyone edge says no</body></html>-LLMTransportError]",
@@ -17090,7 +17090,7 @@
     },
     {
       "original": "tests/test_email_client_paths.py::TestPureHelpers::test_extract_body_multipart_html_only",
-      "executable": "tests/test_email_client_paths.py::TestPureHelpers::test_extract_body_multipart_html_only"
+      "executable": "tests/test_desktop_odin_4461_email_client_paths.py::TestPureHelpers::test_extract_body_multipart_html_only"
     },
     {
       "original": "tests/test_email_client_paths.py::TestPureHelpers::test_extract_body_multipart_none",
@@ -17110,7 +17110,7 @@
     },
     {
       "original": "tests/test_email_client_paths.py::TestPureHelpers::test_html_only_body_with_text_attachment_returns_html",
-      "executable": "tests/test_email_client_paths.py::TestPureHelpers::test_html_only_body_with_text_attachment_returns_html"
+      "executable": "tests/test_desktop_odin_4461_email_client_paths.py::TestPureHelpers::test_html_only_body_with_text_attachment_returns_the_html_part"
     },
     {
       "original": "tests/test_email_client_paths.py::TestPureHelpers::test_forwarded_message_attachment_is_not_the_body",
@@ -20442,7 +20442,7 @@
     },
     {
       "original": "tests/test_pr341_b6_audit_history.py::test_unreadable_tail_degrades_without_inventing_append_intent",
-      "executable": "tests/test_pr341_b6_audit_history.py::test_unreadable_tail_degrades_without_inventing_append_intent"
+      "executable": "tests/test_desktop_odin_4461_pr341_b6_audit_history.py::test_unreadable_tail_degrades_without_inventing_append_intent"
     },
     {
       "original": "tests/test_pr341_b6_audit_history.py::test_stale_marker_cleanup_failure_preserves_fence_until_next_boot",
@@ -47558,11 +47558,11 @@
     },
     {
       "original": "tests/test_audit_persist_concurrency.py::TestPersistLock::test_lock_is_load_bearing",
-      "executable": "tests/test_audit_persist_concurrency.py::TestPersistLock::test_lock_is_load_bearing"
+      "executable": "tests/test_desktop_odin_4461_audit_persist_concurrency.py::TestPersistLock::test_lock_is_load_bearing"
     },
     {
       "original": "tests/test_audit_persist_concurrency.py::TestRotationUnderLock::test_rotation_first_entry_still_verifies",
-      "executable": "tests/test_audit_persist_concurrency.py::TestRotationUnderLock::test_rotation_first_entry_still_verifies"
+      "executable": "tests/test_desktop_odin_4461_audit_persist_concurrency.py::TestRotationUnderLock::test_rotation_first_entry_still_verifies"
     },
     {
       "original": "tests/test_audit_reverse_reader.py::TestIterLinesReverse::test_yields_newest_first_across_block_boundaries",
@@ -47598,7 +47598,7 @@
     },
     {
       "original": "tests/test_audit_reverse_reader.py::TestCollectMatchesReverse::test_stops_reading_at_the_limit",
-      "executable": "tests/test_audit_reverse_reader.py::TestCollectMatchesReverse::test_stops_reading_at_the_limit"
+      "executable": "tests/test_desktop_odin_4461_audit_reverse_reader.py::TestCollectMatchesReverse::test_stops_reading_at_the_limit"
     },
     {
       "original": "tests/test_audit_reverse_reader.py::TestStableGenerationSnapshot::test_hardlinked_generation_is_queried_once",
@@ -47610,7 +47610,7 @@
     },
     {
       "original": "tests/test_audit_reverse_reader.py::TestStableGenerationSnapshot::test_rotation_between_generation_reads_neither_duplicates_nor_omits",
-      "executable": "tests/test_audit_reverse_reader.py::TestStableGenerationSnapshot::test_rotation_between_generation_reads_neither_duplicates_nor_omits"
+      "executable": "tests/test_desktop_odin_4461_audit_reverse_reader.py::TestStableGenerationSnapshot::test_rotation_between_generation_reads_neither_duplicates_nor_omits"
     },
     {
       "original": "tests/test_audit_reverse_reader.py::TestToolCountReadCache::test_counts_rotated_history_and_consumes_only_new_bytes",
@@ -47626,7 +47626,7 @@
     },
     {
       "original": "tests/test_audit_reverse_reader.py::TestReadSideFailureCoverage::test_collect_logs_snapshot_read_error_and_closes_handle",
-      "executable": "tests/test_audit_reverse_reader.py::TestReadSideFailureCoverage::test_collect_logs_snapshot_read_error_and_closes_handle"
+      "executable": "tests/test_desktop_odin_4461_audit_reverse_reader.py::TestReadSideFailureCoverage::test_collect_logs_snapshot_read_error_and_closes_handle"
     },
     {
       "original": "tests/test_audit_reverse_reader.py::TestReadSideFailureCoverage::test_count_empty_truncated_corrupt_and_pruned_generations",
@@ -47914,27 +47914,27 @@
     },
     {
       "original": "tests/test_campaign_audit_durability.py::test_failed_open_never_advances_signer",
-      "executable": "tests/test_campaign_audit_durability.py::test_failed_open_never_advances_signer"
+      "executable": "tests/test_desktop_odin_4461_campaign_audit_durability.py::test_failed_open_never_advances_signer"
     },
     {
       "original": "tests/test_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[write]",
-      "executable": "tests/test_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[write]"
+      "executable": "tests/test_desktop_odin_4461_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[write]"
     },
     {
       "original": "tests/test_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[partial]",
-      "executable": "tests/test_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[partial]"
+      "executable": "tests/test_desktop_odin_4461_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[partial]"
     },
     {
       "original": "tests/test_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[flush]",
-      "executable": "tests/test_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[flush]"
+      "executable": "tests/test_desktop_odin_4461_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[flush]"
     },
     {
       "original": "tests/test_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[fsync]",
-      "executable": "tests/test_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[fsync]"
+      "executable": "tests/test_desktop_odin_4461_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[fsync]"
     },
     {
       "original": "tests/test_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[close]",
-      "executable": "tests/test_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[close]"
+      "executable": "tests/test_desktop_odin_4461_campaign_audit_durability.py::test_uncertain_append_is_preserved_and_quarantined[close]"
     },
     {
       "original": "tests/test_campaign_audit_durability.py::test_successful_append_commits_actual_predecessor",
@@ -47962,7 +47962,7 @@
     },
     {
       "original": "tests/test_campaign_audit_durability.py::test_cancelled_append_retains_lock_until_worker_settles",
-      "executable": "tests/test_campaign_audit_durability.py::test_cancelled_append_retains_lock_until_worker_settles"
+      "executable": "tests/test_desktop_odin_4461_campaign_audit_durability.py::test_cancelled_append_retains_lock_until_worker_settles"
     },
     {
       "original": "tests/test_campaign_backend_environment_final_coverage.py::test_environment_bytes_path_and_validation_failure_paths",
@@ -51274,7 +51274,7 @@
     },
     {
       "original": "tests/test_codex_quota.py::test_headers_recorded_before_status_handling_on_429",
-      "executable": "tests/test_codex_quota.py::test_headers_recorded_before_status_handling_on_429"
+      "executable": "tests/test_desktop_odin_4461_codex_quota.py::test_headers_recorded_before_status_handling_on_429"
     },
     {
       "original": "tests/test_codex_quota.py::test_header_reduction_keeps_only_allowlisted_names",
@@ -51350,7 +51350,7 @@
     },
     {
       "original": "tests/test_codex_reliability.py::test_terminal_429_records_single_breaker_failure",
-      "executable": "tests/test_codex_reliability.py::test_terminal_429_records_single_breaker_failure"
+      "executable": "tests/test_desktop_odin_4461_codex_reliability.py::test_terminal_429_records_single_breaker_failure"
     },
     {
       "original": "tests/test_codex_reliability.py::test_terminal_500_records_single_breaker_failure",
@@ -51358,7 +51358,7 @@
     },
     {
       "original": "tests/test_codex_reliability.py::test_retried_429_then_success_counts_once_and_resets",
-      "executable": "tests/test_codex_reliability.py::test_retried_429_then_success_counts_once_and_resets"
+      "executable": "tests/test_desktop_odin_4461_codex_reliability.py::test_retried_429_then_success_counts_once_and_resets"
     },
     {
       "original": "tests/test_codex_reliability.py::test_mid_stream_timeout_hits_breaker_and_retries",
@@ -54170,11 +54170,11 @@
     },
     {
       "original": "tests/test_apply_patch_payload.py::test_small_command_identical_to_master[local]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_apply_patch_payload_small_command_identical_to_master[local]"
+      "executable": "tests/test_desktop_odin_4461_apply_patch_payload.py::test_small_command_identical_to_master_with_portable_chmod[local]"
     },
     {
       "original": "tests/test_apply_patch_payload.py::test_small_command_identical_to_master[remote]",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_apply_patch_payload_small_command_identical_to_master[remote]"
+      "executable": "tests/test_desktop_odin_4461_apply_patch_payload.py::test_small_command_identical_to_master_with_portable_chmod[remote]"
     },
     {
       "original": "tests/test_apply_patch_payload.py::test_large_compressible_real_engine",
@@ -54198,7 +54198,7 @@
     },
     {
       "original": "tests/test_apply_patch_payload.py::test_compressed_budget_equality_and_one_byte_over",
-      "executable": "tests/test_desktop_shared_tools.py::test_test_apply_patch_payload_compressed_budget_equality_and_one_byte_over"
+      "executable": "tests/test_desktop_odin_4461_apply_patch_payload.py::test_compressed_budget_equality_and_one_byte_over"
     },
     {
       "original": "tests/test_email_tools.py::TestSendEmail::test_no_recipients_raises",
@@ -55958,11 +55958,11 @@
     },
     {
       "original": "tests/test_openai_codex_client.py::TestAuthAdapters::test_bare_auth_adapters",
-      "executable": "tests/test_desktop_shared_llm.py::Test_openai_codex_client_AuthAdapters::test_bare_auth_adapters"
+      "executable": "tests/test_desktop_odin_4461_openai_codex_client.py::TestAuthAdapters::test_bare_auth_adapters"
     },
     {
       "original": "tests/test_openai_codex_client.py::TestAuthAdapters::test_pool_auth_adapters",
-      "executable": "tests/test_desktop_shared_llm.py::Test_openai_codex_client_AuthAdapters::test_pool_auth_adapters"
+      "executable": "tests/test_desktop_odin_4461_openai_codex_client.py::TestAuthAdapters::test_pool_auth_adapters"
     },
     {
       "original": "tests/test_openai_codex_client.py::TestReasoningEffortBody::test_chat_includes_reasoning_when_set",
@@ -56410,7 +56410,7 @@
     },
     {
       "original": "tests/test_hosts_control_plane.py::test_validate_host_details_accepts_clean_values_and_rejects_unsafe_input",
-      "executable": "tests/test_hosts_control_plane.py::test_validate_host_details_accepts_clean_values_and_rejects_unsafe_input"
+      "executable": "tests/test_desktop_odin_4461_hosts_control_plane.py::test_validate_host_details_accepts_clean_values_and_rejects_unsafe_input"
     },
     {
       "original": "tests/test_hosts_control_plane.py::test_prepare_rejects_pinned_mismatch_and_legacy_edits",
@@ -60234,7 +60234,7 @@
     },
     {
       "original": "tests/test_image_backends.py::test_native_backend_rotates_accounts_only_before_generation",
-      "executable": "tests/test_desktop_shared_foundation.py::test_test_image_backends_native_backend_rotates_accounts_only_before_generation"
+      "executable": "tests/test_desktop_odin_4461_image_backends.py::test_native_backend_rotates_accounts_only_before_generation"
     },
     {
       "original": "tests/test_image_backends.py::test_native_backend_does_not_retry_after_accepted_response",
@@ -60290,11 +60290,11 @@
     },
     {
       "original": "tests/test_image_backends.py::test_native_visibility_gate[config0-True]",
-      "executable": "tests/test_desktop_shared_foundation.py::test_test_image_backends_native_visibility_gate[config0-True]"
+      "executable": "tests/test_desktop_odin_4461_image_backends.py::test_native_visibility_gate[config0-True]"
     },
     {
       "original": "tests/test_image_backends.py::test_native_visibility_gate[config1-True]",
-      "executable": "tests/test_desktop_shared_foundation.py::test_test_image_backends_native_visibility_gate[config1-True]"
+      "executable": "tests/test_desktop_odin_4461_image_backends.py::test_native_visibility_gate[config1-True]"
     },
     {
       "original": "tests/test_image_backends.py::test_native_visibility_gate[config2-False]",
@@ -60306,19 +60306,19 @@
     },
     {
       "original": "tests/test_image_backends.py::test_selector_delegates_prompt_only_and_keeps_audit_shape",
-      "executable": "tests/test_desktop_shared_foundation.py::test_test_image_backends_selector_delegates_prompt_only_and_keeps_audit_shape"
+      "executable": "tests/test_desktop_odin_4461_image_backends.py::test_selector_delegates_prompt_only_and_keeps_audit_shape"
     },
     {
       "original": "tests/test_image_backends.py::test_selector_has_no_fallback_and_propagates_native_failure",
-      "executable": "tests/test_desktop_shared_foundation.py::test_test_image_backends_selector_has_no_fallback_and_propagates_native_failure"
+      "executable": "tests/test_desktop_odin_4461_image_backends.py::test_selector_has_no_fallback_and_propagates_native_failure"
     },
     {
       "original": "tests/test_image_backends.py::test_selector_rejects_unavailable_native_configuration[config0]",
-      "executable": "tests/test_desktop_shared_foundation.py::test_test_image_backends_selector_rejects_unavailable_native_configuration[config0]"
+      "executable": "tests/test_desktop_odin_4461_image_backends.py::test_selector_rejects_unavailable_native_configuration[config0]"
     },
     {
       "original": "tests/test_image_backends.py::test_selector_rejects_unavailable_native_configuration[config1]",
-      "executable": "tests/test_desktop_shared_foundation.py::test_test_image_backends_selector_rejects_unavailable_native_configuration[config1]"
+      "executable": "tests/test_desktop_odin_4461_image_backends.py::test_selector_rejects_unavailable_native_configuration[config1]"
     },
     {
       "original": "tests/test_knowledge_import.py::TestImportResult::test_defaults",
@@ -63554,11 +63554,11 @@
     },
     {
       "original": "tests/test_openai_codex_client.py::TestAuthAdapters::test_bare_auth_adapters",
-      "executable": "tests/test_openai_codex_client.py::TestAuthAdapters::test_bare_auth_adapters"
+      "executable": "tests/test_desktop_odin_4461_openai_codex_client.py::TestAuthAdapters::test_bare_auth_adapters"
     },
     {
       "original": "tests/test_openai_codex_client.py::TestAuthAdapters::test_pool_auth_adapters",
-      "executable": "tests/test_openai_codex_client.py::TestAuthAdapters::test_pool_auth_adapters"
+      "executable": "tests/test_desktop_odin_4461_openai_codex_client.py::TestAuthAdapters::test_pool_auth_adapters"
     },
     {
       "original": "tests/test_openai_codex_client.py::TestConvertMessages::test_empty_and_non_str_skipped",
@@ -64318,7 +64318,7 @@
     },
     {
       "original": "tests/test_scheduler_agents_reliability.py::test_error_iterations_back_off_and_do_not_skip_wait",
-      "executable": "tests/test_scheduler_agents_reliability.py::test_error_iterations_back_off_and_do_not_skip_wait"
+      "executable": "tests/test_desktop_odin_4461_campaign_loops.py::test_error_iterations_back_off_and_do_not_skip_wait"
     },
     {
       "original": "tests/test_scheduler_agents_reliability.py::test_execute_runs_and_clears_in_flight",

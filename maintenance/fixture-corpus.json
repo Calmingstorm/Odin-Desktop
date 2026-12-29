@@ -8,16 +8,16 @@
       "declaration_path": "tests/desktop_adapters/tools_cases.py",
       "full_class_name": false,
       "adapter_sha256": "28c8ef6b77b250750297bc920ce100cb0804b69831d4600d1f2553202417dfa8",
-      "declaration_sha256": "cae2f94068e0ccec13e3098533c155f859f15d98968be98e79e97890f572737b",
-      "case_count": 199,
-      "mapping_sha256": "a90e5e650d2d28711159a34f0419c9fb32be1eb5a8020a20f4ebb58a89fb2612"
+      "declaration_sha256": "4483df0b672086df421786072f32ba365c55c1342a7e625f2edcf1c7541e4f88",
+      "case_count": 197,
+      "mapping_sha256": "d7a2c9f8932355130ea80c7677bab38f7294306a92b08f50dc806d7d4e44682c"
     },
     {
       "adapter_path": "tests/test_desktop_shared_tools_extra.py",
       "declaration_path": "tests/desktop_adapters/tools_extra.py",
       "full_class_name": true,
       "adapter_sha256": "1852c0a1ab2b11209a7847048cbb16c6a4598006c524e9275788145660aa4667",
-      "declaration_sha256": "44fb4bbfdbc0eeadd940fa101f0359cfa4e95f8b92517d3831f7e2c0e9de1c30",
+      "declaration_sha256": "94171afcd85c09f05c0b99bfd521a7d99e568efa51bbcffd0f5dc8b32b842d1b",
       "case_count": 119,
       "mapping_sha256": "1f6cd386826a716b983e99ae1da2d838a1cd315b7a3a246286caa52ddf47da62"
     },
