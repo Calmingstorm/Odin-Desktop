@@ -46,7 +46,8 @@ def housekeeping(*, sound_dir=None, **state):
     return Housekeeping(get_config=lambda: SimpleNamespace(), sessions=SimpleNamespace(ids=list),
                         channel_state=channel_state,
                         prompt_builder=SimpleNamespace(prune_expired_memory=Mock()),
-                        agent_manager=None, channel_logger=None, fts_index=None, sound_dir=sound_dir)
+                        agent_manager=None, channel_logger=None, fts_index=None,
+                        sound_dir=sound_dir)
 
 
 async def settle(predicate, seconds=5.0):
@@ -82,15 +83,20 @@ async def test_the_timer_runs_the_throttled_pass_while_idle_once_and_never_after
 @pytest.mark.parametrize("configured", [True, False])
 async def test_clip_timer_only_sweeps_its_profile(tmp_path, monkeypatch, configured):
     from src.tools.sound import Clip, ClipLibrary
+    from src.tools.sound.files import Wav, write_wav
 
     monkeypatch.chdir(tmp_path)
     profile = tmp_path / "profile" / "sound"
     launch = tmp_path / "data" / "sound"
+    copies = []
     for directory in (profile, launch):
-        directory.mkdir(parents=True)
-        path = directory / "expired.wav"
-        path.write_bytes(b"old")
-        ClipLibrary(directory).add(Clip("old", 0, None, ("task",), "old", str(path)))
+        library = ClipLibrary(directory)
+        assert library.clips() == []
+        path = directory.parent / "workspace" / "sound" / "expired-old.wav"
+        path.parent.parent.mkdir()
+        digest = write_wav(path, Wav(8000, 1, b"\0\0"))
+        library.add(Clip("old", 0, None, ("task",), "old", str(path), digest=digest))
+        copies.append(path)
 
     # The second audio sweep starts only after the first clip pass finishes.
     audio = Mock(side_effect=ValueError("audio store not configured"))
@@ -101,9 +107,9 @@ async def test_clip_timer_only_sweeps_its_profile(tmp_path, monkeypatch, configu
         await settle(lambda: audio.call_count >= 2)
     finally:
         await keeper.stop()
-    assert (profile / "expired.wav").exists() is not configured
+    assert copies[0].exists() is not configured
     assert (ClipLibrary(profile).get("old") is None) is configured
-    assert (launch / "expired.wav").read_bytes() == b"old"
+    assert copies[1].read_bytes().startswith(b"RIFF")
     assert ClipLibrary(launch).get("old") is not None
 
 

@@ -1,6 +1,7 @@
 """Root surface strip and upstream safety-byte preservation."""
 
 import ast
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -26,11 +27,14 @@ def test_containment_finalizers_are_source_identical():
     old = functions(baseline("src/__main__.py"))
     new = functions((ROOT / "src/__main__.py").read_text())
     for name in (
-        "_enable_process_containment", "_safe_repr", "_finalize_loop",
+        "_enable_process_containment", "_safe_repr",
         "_FinalizeWatchdog", "_arm_finalize_watchdog", "_disarm_finalize_watchdog",
         "_finalize_and_exit", "_emergency_exit",
     ):
         assert new[name] == old[name], name
+    # Exact Odin 4.46.1 function: drain audit observers and join DNS workers.
+    assert hashlib.sha256(new["_finalize_loop"].encode()).hexdigest() == (
+        "393a2e9806992566e87356700a4b21a06c8a9aaf0f6a3225d3049f7daaaba339")
 
 
 def test_response_guard_only_approved_wording_changes():
@@ -285,9 +289,14 @@ def test_retained_neutral_modules_byte_identical(path):
         substitutions = (
             ("session prune.\n", "session prune, and checked on a timer started with the "
              "application.\n"),
-            ("import time\n", "import asyncio\nimport time\n"),
+            ("import time\n", "import asyncio\nimport sqlite3\nimport time\n"),
+            ("from collections.abc import Callable\n",
+             "from collections.abc import Callable\nfrom pathlib import Path\n"),
+            ("        window_observer=None,\n",
+             "        window_observer=None,\n        sound_dir: Path | None = None,\n"),
             ("        self._window_observer = window_observer\n",
              "        self._window_observer = window_observer\n"
+             "        self._sound_dir = sound_dir\n"
              "        self._timer: asyncio.Task | None = None\n"),
             ("    def maybe_cleanup(self) -> None:\n",
              "    def start(self, tick_seconds: float = 60.0) -> None:\n"
@@ -359,6 +368,21 @@ def test_retained_neutral_modules_byte_identical(path):
         for before, after in edits.get(path, ()):
             assert expected.count(before) == 1, (path, before)
             expected = expected.replace(before, after, 1)
+    if path == "housekeeping":
+        # Sound expiry is always bound to the profile, never the current directory.
+        after_audio = '                log.debug("Audio store unavailable during expiry sweep")\n'
+        assert expected.count(after_audio) == 1
+        expected = expected.replace(after_audio, after_audio + '''\
+            # Never fall back to a library relative to the launch directory.
+            if self._sound_dir is None:
+                continue
+            from ..tools.sound import sweep_clips
+
+            try:
+                await asyncio.to_thread(sweep_clips, self._sound_dir)
+            except (OSError, sqlite3.Error) as error:
+                log.debug("Sound clip cleanup failed: %s", type(error).__name__)
+''')
     assert (ROOT / source).read_text() == expected
 
 
