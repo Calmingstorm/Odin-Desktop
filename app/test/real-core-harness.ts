@@ -40,7 +40,7 @@ export const SERVED_CAPABILITIES = ['status.get', 'events.subscribe', 'runtime.s
   'personality.get', 'personality.set', 'personality.presets.save', 'personality.presets.delete',
   'tools.list', 'tools.set_enabled', 'tools.timeouts.get', 'tools.timeouts.set',
   'webhooks.outbound.list', 'webhooks.outbound.save', 'webhooks.outbound.delete',
-  'webhooks.outbound.test', 'integrations.email.get',
+  'webhooks.outbound.test', 'integrations.email.get', 'integrations.email.test',
   'learned.list', 'learned.update', 'learned.delete',
   'trajectories.list', 'trajectories.read', 'trajectories.search', 'trajectories.message',
   'observability.stats', 'observability.tools', 'observability.risk', 'observability.risk_recent',
