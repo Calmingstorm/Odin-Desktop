@@ -86,7 +86,7 @@ def fresh_config_document(paths: ProfilePaths) -> dict:
             "credentials_path": str(secrets / "codex_auth.json"),
         },
         "llm_provider": {"model": DEFAULT_MAIN_MODEL},
-        "search": {"chromadb_path": str(data / "search")},
+        "search": {"search_db_path": str(data / "search")},
         "turn_state": {"db_path": str(data / "turn_state" / "turns.sqlite3")},
         "attachments": {"temp_directory": str(cache / "attachments")},
         "computer": {"storage_dir": str(data / "computer")},

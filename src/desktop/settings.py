@@ -30,6 +30,7 @@ from ..config.persistence import (
     DELETE_CONFIG_PATH,
     _config_file_lock,
     _dump_atomic,
+    _field_lookup,
     _load_document,
     _lookup,
     _patch_config_paths,
@@ -41,15 +42,20 @@ from ..config.persistence import (
 from ..config.schema import (
     _ENV_PLACEHOLDER,
     Config,
+    SearchConfig,
     _ignore_unknown_config_keys,
     _known_config_data,
 )
+from ..dns import run_dns
+from ..web.api.llm_admin import _validate_ollama_url
 from .management import MethodError
 from .provisioning import fresh_config
 from .secrets import SecretStoreError, secret_call
 
 _MISSING = object()
 _LAX_INTEGER = TypeAdapter(int)
+_SEARCH_FOLDER = ("search", "search_db_path")
+_SEARCH_ALIASES = _field_lookup(SearchConfig)["search_db_path"][2]
 # Everything else under ``computer`` is derived from the app's own session.
 COMPUTER_SETTINGS = frozenset({"computer.enabled", "computer.open_app_allowlist"})
 _PROVIDERS = frozenset(
@@ -166,6 +172,12 @@ def _in_file(node, path):
     """What the file has at a record's dotted path. A map's key may have dots itself."""
     if not path:
         return node
+    if path == ".".join(_SEARCH_FOLDER):
+        # SearchConfig reads the legacy spelling first. Keep its variable in save receipts.
+        for alias in _SEARCH_ALIASES:
+            saved = _get(node, ("search", alias))
+            if saved is not _MISSING:
+                return saved
     entries = (enumerate(node) if isinstance(node, list)
                else node.items() if isinstance(node, dict) else ())
     return next((_in_file(item, path[len(str(key)) + 1:]) for key, item in entries
@@ -256,6 +268,18 @@ def _handler(path):
 
 def _error(message, code="bad_request", disposition="rejected"):
     return MethodError(code, message, disposition=disposition)
+
+
+def _submits_ollama_url(method, changes):
+    return method == "providers.ollama.set" and any(
+        (path == ("ollama", "base_url") and value is not DELETE_CONFIG_PATH)
+        or (path == ("ollama",) and isinstance(value, dict) and "base_url" in value)
+        for path, value in changes
+    )
+
+
+def _ollama_url_error():
+    return _error("ollama.base_url: must point to a local/private endpoint")
 
 
 class SettingsService:
@@ -376,6 +400,9 @@ class SettingsService:
             {
                 "config": self.config.model_dump(mode="json"),
                 "saved": document,
+                # Quoting a bare flow splice changes its meaning even though
+                # both templates have the same parsed string representation.
+                "source": self.paths.config_file.read_text(),
                 "image_models": self._image_metadata(),
                 "generation": self._generation,
             }
@@ -577,9 +604,10 @@ class SettingsService:
             if resolved is _MISSING and value is not DELETE_CONFIG_PATH:
                 raise _error(f"{'.'.join(path)}: no such setting")
             if (value is not DELETE_CONFIG_PATH and isinstance(resolved, dict)
-                    and path in {("image",), ("image", "openai")}):
+                    and path in {("image",), ("image", "openai"), ("search",)}):
                 # Forms submit defaults along with pins. Leaf persistence lets
-                # the image writer retain absence for followed model defaults.
+                # the image writer retain absence for followed model defaults
+                # and the search writer keep the folder key already in the file.
                 normalized.extend((tuple(leaf.split(".")), item)
                                   for leaf, item in flatten(resolved, ".".join(path)))
             else:
@@ -590,31 +618,34 @@ class SettingsService:
             path = ("openai_compatible", key)
             if ".".join(path) not in submitted and _get(result, path) != _get(current, path):
                 normalized.append((path, _get(result, path)))
+        document, _ = _load_document(self.paths.config_file)
+        # Keep the writer's ordinary no-op path for current-only files, including
+        # anchored sections. Only persistence needs aliases, never runtime owners.
+        writes = []
+        for path, value in normalized:
+            if path == _SEARCH_FOLDER and any(
+                _get(tree, ("search", alias)) is not _MISSING
+                for tree in (document, source) for alias in _SEARCH_ALIASES
+            ):
+                writes.append((path, value, _SEARCH_ALIASES))
+            else:
+                writes.append((path, value))
         try:
             # Owners get the values that take effect; the file keeps ``${VAR}`` as typed.
-            stored = preserve_submitted(normalized, source)
+            stored = preserve_submitted(writes, source)
         except ValueError:
             raise _error("A list with environment variables cannot be saved as written; "
                          "check its entries") from None
-        document, _ = _load_document(self.paths.config_file)
         # The writer itself keeps the reference of a single value that does not change.
         return desired, normalized, [
             (path, as_saved(_lookup(document, path), value)
-             if isinstance(value, (dict, list)) else value) for path, value in stored
+             if isinstance(value, (dict, list)) else value, *aliases)
+            for path, value, *aliases in stored
         ]
 
     def _validate_route_values(self, method, candidate, changes):
         paths = {".".join(path) for path, _ in changes}
         if method == "providers.ollama.set":
-            from ..web.api.llm_admin import _validate_ollama_url
-
-            if "ollama.base_url" in paths and isinstance(candidate["ollama"]["base_url"], str):
-                try:
-                    _validate_ollama_url(candidate["ollama"]["base_url"])
-                except ValueError:
-                    raise _error(
-                        "ollama.base_url: must point to a local/private endpoint"
-                    ) from None
             if "ollama.timeout" in paths:
                 try:
                     value = int(candidate["ollama"]["timeout"])
@@ -747,7 +778,13 @@ class SettingsService:
             )
         with self._lock, _config_file_lock(self.paths.config_file):
             self._check_revision(expected_revision)
+            changes = list(changes)
             desired, normalized, stored = self._prepare(changes, method)
+            if _submits_ollama_url(method, changes):
+                try:
+                    _validate_ollama_url(desired.ollama.base_url)
+                except ValueError:
+                    raise _ollama_url_error() from None
             try:
                 if write is None:
                     _patch_config_paths(stored, path=self.paths.config_file)
@@ -769,9 +806,21 @@ class SettingsService:
             ) from None
 
     async def _save_async(self, changes, method, expected_revision):
+        check_url = _submits_ollama_url(method, changes)
+        if check_url:
+            # Keep our place under _async_lock, but leave the file, readers and
+            # provider free during DNS. Recheck the revision before committing.
+            with self._lock, _config_file_lock(self.paths.config_file):
+                self._check_revision(expected_revision)
+                desired, normalized, stored = self._prepare(changes, method)
+            try:
+                await run_dns(_validate_ollama_url, desired.ollama.base_url)
+            except ValueError:
+                raise _ollama_url_error() from None
         with self._lock, _config_file_lock(self.paths.config_file):
             self._check_revision(expected_revision)
-            desired, normalized, stored = self._prepare(changes, method)
+            if not check_url:
+                desired, normalized, stored = self._prepare(changes, method)
             hook = self._owner(method, normalized)
             token = await self._prepare_owner(hook, desired, normalized)
             snapshot = self._snapshot()
