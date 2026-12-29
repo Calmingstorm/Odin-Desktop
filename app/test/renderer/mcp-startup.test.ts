@@ -47,7 +47,7 @@ async function open(initial: McpStatus) {
 }
 
 describe('MCP startup in Settings', () => {
-  it('updates expanded tools after discovery without rebinding a limits draft', async () => {
+  it('updates expanded tools after discovery and binds plain limits at the Save click', async () => {
     const root = await open(status(starting('start', 0)))
     root.findAll((node) => node.props.id === 'mcp-limit-server')[0]!.type('17')
     api.mcpTools.mockResolvedValueOnce({ ok: true, result: { tools: [] } })
@@ -59,10 +59,11 @@ describe('MCP startup in Settings', () => {
     api.mcpStatus.mockResolvedValue(ok({ ...status(row('connected')), revision: 'r2' }))
     await vi.advanceTimersByTimeAsync(1000)
     expect(root.textContent()).toContain('lookup')
+    api.mcpSetLimits.mockResolvedValue(ok({ ...status(row('connected')), revision: 'r3', max_published_tools_per_server: 17 }))
     root.button('Save limits').fire('click')
     await flush()
-    expect(api.mcpSetLimits).not.toHaveBeenCalled()
-    expect(root.textContent()).toContain('Check the current limits')
+    expect(api.mcpSetLimits).toHaveBeenCalledExactlyOnceWith({ max_published_tools_per_server: 17, expected_revision: 'r2' })
+    expect(root.textContent()).toContain('Saved.')
   })
 
   it('shows the first launch after Add, cancels well past 20s and reconnects without disabling or resaving', async () => {

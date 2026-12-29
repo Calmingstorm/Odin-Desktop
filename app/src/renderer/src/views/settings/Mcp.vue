@@ -14,6 +14,7 @@ import {
   loadMcp,
   loadMcpTools,
   management,
+  mcpBinding,
   reconnectMcp,
   refreshMcpTools,
   saveMcp,
@@ -67,10 +68,6 @@ watch(pollInterval, (interval, _, cleanup) => {
 const shownTools = reactive<Record<string, boolean | undefined>>({})
 const limits = reactive<{ perServer: string | number; global: string | number }>({ perServer: '', global: '' })
 const limitsError = ref('')
-let limitsRevision: string | undefined
-watch(() => Boolean(String(limits.perServer) || String(limits.global)), (editing) => {
-  limitsRevision = editing ? management.mcp?.revision : undefined
-}, { flush: 'sync' })
 
 watch(() => management.mcp?.servers, (servers, previous) => {
   for (const server of servers ?? []) {
@@ -82,14 +79,14 @@ watch(() => management.mcp?.servers, (servers, previous) => {
 
 
 const form = ref<Form | null>(null)
-let formRevision: string | undefined
+let formBinding: ReturnType<typeof mcpBinding>
 const editorDialog = ref<HTMLDialogElement | null>(null)
 let opener: HTMLElement | null = null
 const formBusy = computed(() => Boolean(form.value && management.busy[`mcp:${form.value.name}`]))
 function edit(server?: McpServer): void {
   if (server && management.busy[`mcp:${server.name}`]) return
   opener = typeof HTMLElement !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null
-  formRevision = management.mcp?.revision
+  formBinding = mcpBinding()
   form.value = blank(server)
 }
 function cancel(): void { if (!formBusy.value) form.value = null }
@@ -121,17 +118,16 @@ async function save(): Promise<void> {
   }
   // A status poll may have seen someone else's edit. Bind this draft to what
   // was shown when it opened, not to a newer revision behind the dialog.
-  if (formRevision !== undefined) change.expected_revision = formRevision
   const sent = JSON.stringify(f)
-  const saved = await saveMcp(change)
+  const saved = await saveMcp(change, formBinding)
   if (form.value !== f) return
-  formRevision = management.mcp?.revision
+  formBinding = mcpBinding()
   if (saved && JSON.stringify(f) === sent) form.value = null
 }
 
 async function remove(server: McpServer): Promise<void> {
   if (management.busy[`mcp:${server.name}`]) return
-  const revision = management.mcp?.revision
+  const binding = mcpBinding()
   const confirmed = await ask({
     title: 'Remove this server?',
     message: `${server.name} is stopped and removed, and its tools are no longer offered to Odin.`,
@@ -139,11 +135,11 @@ async function remove(server: McpServer): Promise<void> {
     danger: true
   })
   if (!confirmed) return
-  if (revision !== management.mcp?.revision) {
+  if (binding !== mcpBinding()) {
     management.notes[`mcp:${server.name}`] = 'Settings changed. Check the server before removing it.'
     return
   }
-  await deleteMcp(server.name)
+  await deleteMcp(server.name, binding)
 }
 
 async function saveLimits(): Promise<void> {
@@ -156,11 +152,6 @@ async function saveLimits(): Promise<void> {
   if (String(limits.perServer).trim()) change.max_published_tools_per_server = Number(limits.perServer)
   if (String(limits.global).trim()) change.max_published_tools_global = Number(limits.global)
   if (!Object.keys(change).length) return
-  if (limitsRevision !== undefined && limitsRevision !== management.mcp?.revision) {
-    limitsRevision = management.mcp?.revision
-    limitsError.value = 'Settings changed. Check the current limits before saving again.'
-    return
-  }
   const sent = { ...limits }
   await setMcpLimits(change)
   if (management.notes['mcp-limits'] === 'Saved.') {

@@ -213,16 +213,17 @@ export function aheadOfSaves<T>(run: () => Promise<Result<T>>): Promise<Result<T
     .catch(() => before)
   return answer
 }
-/** A settings-affecting management command must not race ordinary settings saves. */
-export function settingsCommand<T>(run: (revision: string) => Promise<Result<T>>): Promise<Result<T>> {
+/** A management command may bind its own projection instead of the settings schema. */
+export function settingsCommand<T>(run: (revision: string) => Promise<Result<T>>, revision = () => settings.meta?.revision): Promise<Result<T>> {
   const fence = mutationFence
   const epoch = appState.recoveryEpoch
   const instance = appState.app.coreInstanceId
   const queued = mutationTail.then(async (): Promise<Result<T>> => {
-    if (fence !== mutationFence || epoch !== appState.recoveryEpoch || instance !== appState.app.coreInstanceId || settings.unknownSave || !settings.meta) return { ok: false, error: { code: 'stale_binding', message: 'Refresh saved settings and check before submitting again.' } }
+    const expected = revision()
+    if (fence !== mutationFence || epoch !== appState.recoveryEpoch || instance !== appState.app.coreInstanceId || settings.unknownSave || expected === undefined) return { ok: false, error: { code: 'stale_binding', message: 'Refresh saved settings and check before submitting again.' } }
     try {
       settingsGeneration += 1
-      const result = await run(settings.meta.revision)
+      const result = await run(expected)
       if (epoch !== appState.recoveryEpoch || instance !== appState.app.coreInstanceId) {
         settings.unknownSave = true; mutationFence += 1
         settings.notice = 'Odin changed while saving. Refresh saved settings and check before submitting again.'

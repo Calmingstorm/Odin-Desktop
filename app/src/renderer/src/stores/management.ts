@@ -19,7 +19,7 @@ import { adoptSkill, type Loaded, type SkillEditor } from '../skill-editor'
 import { isUnknownOutcome, onLateReceipt } from '../store'
 import { busy } from './locks'
 import { isUnavailable, settingsResultMessage as resultMessage } from '../capability'
-import { aheadOfSaves, loadSettings, settings } from './settings'
+import { aheadOfSaves, followOwn, loadSettings, settings, settingsCommand } from './settings'
 
 type Resource = 'tools' | 'timeouts' | 'skills' | 'mcp'
 const FEATURES: Record<Resource, string> = { tools: 'Tool management', timeouts: 'Tool timeout management', skills: 'Skill management', mcp: 'MCP management' }
@@ -388,6 +388,29 @@ function mcpOutcome(answer: { state: string; last_error: string }): string {
   return answer.last_error ? `${answer.state}: ${answer.last_error}` : `Now ${answer.state}.`
 }
 
+// Drafts opened on the same status share a binding. A poll can replace it for
+// new drafts, but only our command's receipt can advance an existing binding.
+type McpBinding = { shown?: string; revision?: string }
+let shownBinding: McpBinding = {}
+export function mcpBinding(): Readonly<McpBinding> {
+  const revision = management.mcp?.revision
+  if (shownBinding.revision === revision) shownBinding.shown = revision
+  else if (shownBinding.shown !== revision) shownBinding = { shown: revision, revision }
+  return shownBinding
+}
+
+function mcpWrite<T>(run: (revision?: string) => Promise<Result<T>>, binding: McpBinding = mcpBinding()): Promise<Result<T>> {
+  if (binding.revision === undefined) return run() // revisionless fixture
+  return settingsCommand(async (revision) => {
+    const answer = await run(revision)
+    if (answer.ok && answer.settings_change?.previous_rev === revision) {
+      binding.revision = answer.settings_change.rev
+      await followOwn(answer.settings_change)
+    }
+    return answer
+  }, () => binding.revision)
+}
+
 /** Bind the currently shown status. Stale bindings are read back, never replayed. */
 function mcpBound<T extends object>(change: T): T & { expected_revision?: string } {
   const revision = management.mcp?.revision
@@ -412,10 +435,14 @@ function adoptMcpOutcome(sent: number, name: string, answer: McpMutationOutcome)
   return server ? mcpOutcome(server) : 'Removed.'
 }
 
-function mcpAction(name: string, run: () => Promise<Result<McpMutationOutcome>>, removed = false): Promise<boolean> {
-  const sent = ++mcpSent
+function mcpAction(name: string, run: (revision?: string) => Promise<Result<McpMutationOutcome>>, binding?: McpBinding, removed = false): Promise<boolean> {
+  let sent: number
   let refresh = true
-  return act(`mcp:${name}`, run, (answer) => {
+  const dispatch = (revision?: string) => {
+    sent = ++mcpSent
+    return run(revision)
+  }
+  return act(`mcp:${name}`, () => binding ? mcpWrite(dispatch, binding) : dispatch(), (answer) => {
     refresh = !('servers' in answer)
     const note = adoptMcpOutcome(sent, name, answer)
     return removed ? 'Removed.' : note
@@ -424,7 +451,7 @@ function mcpAction(name: string, run: () => Promise<Result<McpMutationOutcome>>,
 
 /** Odin's per-server switch answers the whole status: show it, and say how the server is now. */
 export function setMcpEnabled(name: string, enabled: boolean): Promise<boolean> {
-  return mcpAction(name, () => odin.mcpSetEnabled(mcpBound({ name, enabled })))
+  return mcpAction(name, (expected_revision) => odin.mcpSetEnabled({ name, enabled, expected_revision }), mcpBinding())
 }
 export const reconnectMcp = (name: string): Promise<boolean> => {
   return mcpAction(name, () => odin.mcpReconnect(mcpBound({ name })))
@@ -438,12 +465,13 @@ export function cancelMcpStart({ name, startup_id }: McpServer): Promise<boolean
 export const refreshMcpTools = (name: string): Promise<boolean> => {
   return mcpAction(name, () => odin.mcpRefreshTools(mcpBound({ name })))
 }
-export const deleteMcp = (name: string): Promise<boolean> => {
-  return mcpAction(name, () => odin.mcpDelete(mcpBound({ name })), true)
+export const deleteMcp = (name: string, binding = mcpBinding()): Promise<boolean> => {
+  return mcpAction(name, (expected_revision) => odin.mcpDelete({ name, expected_revision }), binding, true)
 }
 
-export async function saveMcp(change: McpSave): Promise<boolean> {
-  return mcpAction(change.name, () => odin.mcpSave(mcpSaveParams(change)))
+export async function saveMcp(change: McpSave, binding = mcpBinding()): Promise<boolean> {
+  if (change.expected_revision !== undefined) binding = { revision: change.expected_revision }
+  return mcpAction(change.name, (expected_revision) => odin.mcpSave(mcpSaveParams({ ...change, expected_revision })), binding)
 }
 
 export async function loadMcpTools(name: string): Promise<void> {
@@ -464,11 +492,14 @@ export async function loadMcpTools(name: string): Promise<void> {
 
 /** Odin's global switch answers only what it saved, so the status is read again for the servers and their tools. */
 export async function setMcpGlobal(enabled: boolean): Promise<void> {
-  const sent = ++mcpSent
+  let sent: number
   let refresh = true
   await act(
     'mcp',
-    () => odin.mcpSetGlobalEnabled(mcpBound({ enabled })),
+    () => mcpWrite((expected_revision) => {
+      sent = ++mcpSent
+      return odin.mcpSetGlobalEnabled({ enabled, expected_revision })
+    }),
     (answer) => {
       if ('servers' in answer) {
         showMcp(sent, answer)
@@ -483,9 +514,12 @@ export async function setMcpGlobal(enabled: boolean): Promise<void> {
 }
 
 export async function setMcpLimits(limits: { max_published_tools_per_server?: number; max_published_tools_global?: number }): Promise<void> {
-  const sent = ++mcpSent
+  let sent: number
   let refresh = true
-  await act('mcp-limits', () => odin.mcpSetLimits(mcpBound(limits)), (status) => {
+  await act('mcp-limits', () => mcpWrite((expected_revision) => {
+    sent = ++mcpSent
+    return odin.mcpSetLimits({ ...limits, expected_revision })
+  }), (status) => {
     showMcp(sent, status)
     refresh = false
     return 'Saved.'
