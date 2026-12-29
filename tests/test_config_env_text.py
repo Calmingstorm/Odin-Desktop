@@ -18,7 +18,6 @@ def test_text_in_every_position(tmp_path, monkeypatch, quote, value):
     path = tmp_path / "config.yml"
     scalar = quote + "${LABEL}" + quote
     path.write_text(
-        "discord: {token: abc}\n"
         f"email:\n  smtp:\n    password: {scalar} # after\n"
         f"mcp:\n  servers:\n    local:\n      env: {{NAME: {scalar}}}\n"
         f"      headers:\n        Authorization: {quote}Bearer ${{LABEL}}{quote}\n"
@@ -44,27 +43,29 @@ def test_trailing_flow_separator_keeps_tool_disabled(tmp_path, monkeypatch, bind
     monkeypatch.setenv("DISABLED", binding)
     path = tmp_path / "config.yml"
     # Finish the first-start migrations before loading an existing install's flow splice.
-    path.write_text('discord: {token: ""}\n')
+    path.write_text('tools: {}\n')
     load_config(path)
-    path.write_text('discord: {token: ""}\ntools:\n  disabled_tools: [${DISABLED}]\n')
+    path.write_text('tools:\n  disabled_tools: [${DISABLED}]\n')
     cfg = load_config(path)
     assert cfg.tools.disabled_tools == ["run_command"]
     assert BuiltinToolPolicy(lambda: cfg).is_disabled("run_command")
 
 
 def test_trailing_flow_separator_is_not_part_of_the_text():
-    data = _startup_view('discord: {channels: [first, ${V}], ignore_bot_ids: ["${V}"]}\n'
+    data = _startup_view('mcp: {servers: {local: {args: [first, ${V}], '
+                         'tool_allowlist: ["${V}"]}}}\n'
                          'tools:\n  disabled_tools:\n    - ${V}\n', {"V": "run_command,"})
-    assert data["discord"]["channels"] == ["first", "run_command"]
-    assert data["discord"]["ignore_bot_ids"] == data["tools"]["disabled_tools"] == ["run_command,"]
+    server = data["mcp"]["servers"]["local"]
+    assert server["args"] == ["first", "run_command"]
+    assert server["tool_allowlist"] == data["tools"]["disabled_tools"] == ["run_command,"]
     for raw, expected in [('"a,b",', "a,b"), ('"a,b,"', "a,b,"), ("123,", "123")]:
-        data = _startup_view("discord: {channels: [${V}, last]}", {"V": raw})
-        assert data["discord"]["channels"] == [expected, "last"]
+        data = _startup_view("tools: {disabled_tools: [${V}, last]}", {"V": raw})
+        assert data["tools"]["disabled_tools"] == [expected, "last"]
 
 
 def test_structural_values_and_text_in_one_document():
     data = _startup_view("""
-discord: {token: abc, allowed_users: [${IDS}], channels: ${LIST}, respond_to_bots: ${YES}}
+mcp: {servers: {local: {command: abc, args: [${IDS}], tool_allowlist: ${LIST}, enabled: ${YES}}}}
 tools:
   hosts:
     ${KEY}: {address: ${IP}, ssh_user: root}
@@ -79,8 +80,9 @@ personality: {custom_name: ${NAME:-"Odin Bot"}, custom_identity: "${X:-}"}
 """, {"IDS": '"01", "02"', "LIST": "[general, chat]", "YES": "yes", "KEY": "local",
       "IP": "127.0.0.1", "MAP": "{run_command: 40}", "SUFFIX": "80", "OFF": "off",
       "QUOTED": '"123456"'})
-    assert data["discord"] == {"token": "abc", "allowed_users": ["01", "02"],
-                               "channels": ["general", "chat"], "respond_to_bots": True}
+    assert data["mcp"]["servers"]["local"] == {
+        "command": "abc", "args": ["01", "02"], "tool_allowlist": ["general", "chat"],
+        "enabled": True}
     assert data["tools"]["hosts"]["local"]["address"] == "127.0.0.1"
     assert data["tools"]["tool_timeouts"] == {"run_command": 40}
     assert data["web"] == {"port": 8080, "enabled": False}
@@ -94,21 +96,21 @@ defaults: &mail {password: ${LABEL}}
 email:
   smtp: {<<: *mail}
   imap: {${KEY}: ${LABEL}}
-discord: {token: abc, channels: [${LABEL}]}
+tools: {disabled_tools: [${LABEL}]}
 search: {chromadb_path: ${LABEL}}
 # ${LABEL}
 """
     for value in ["first", "#alerts", "Ops: East", "a\nnot: syntax", "0123"]:
         data = _startup_view(text, {"KEY": "password", "LABEL": value})
         assert data["email"]["smtp"]["password"] == data["email"]["imap"]["password"] == value
-        assert data["discord"]["channels"] == [value]
+        assert data["tools"]["disabled_tools"] == [value]
         assert data["search"]["chromadb_path"] == value
 
 
 def test_staged_flow_save_and_later_change(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     path = tmp_path / "config.yml"
-    path.write_text("discord: {token: abc, allowed_users: [${IDS}]}\n"
+    path.write_text("mcp: {servers: {local: {command: abc, args: [${IDS}]}}}\n"
                     "tools: {hosts: {local: {address: ${IP}, ssh_user: root}}}\n")
     env = {"IDS": "alice, bob", "IP": "127.0.0.1", "LABEL": "a: b"}
     patch_config_paths([(("personality", "custom_name"), "${LABEL}")], path=path, staged_env=env)
@@ -117,15 +119,15 @@ def test_staged_flow_save_and_later_change(tmp_path, monkeypatch):
     monkeypatch.setenv("LABEL", "one #two")
     cfg = load_config(path)
     assert cfg.personality.custom_name == "one #two"
-    assert cfg.discord.allowed_users == ["alice", "bob"]
+    assert cfg.mcp.servers["local"].args == ["alice", "bob"]
     assert cfg.tools.hosts["local"].address == env["IP"]
 
 
 def test_legacy_edge_cases_and_comments():
     for raw, expected in [("", []), ("bad,[", ["bad,["]), ('"a\\z"', ['"a\\z"']),
                           (' "1234" ', ["1234"]), ("'one,two'", ["one,two"])]:
-        data = _startup_view("discord: {channels: [${V}]}", {"V": raw})
-        assert data["discord"]["channels"] == expected
+        data = _startup_view("tools: {disabled_tools: [${V}]}", {"V": raw})
+        assert data["tools"]["disabled_tools"] == expected
     data = _startup_view("""
 # ${COMMENT}
 agents: {model: ${NULL}, auto_model_allowlist: [${ROW}]}
@@ -138,6 +140,14 @@ email: {smtp: {password: &pw ${APP}}, imap: {password: *pw}}
     assert data["computer"]["open_app_allowlist"] == ["one #two"]
     assert data["email"]["imap"]["password"] == "one #two"
     assert _startup_view("${DOCUMENT}\nmore: 1", {"DOCUMENT": "logging: {}"})["more"] == 1
+
+
+def test_missing_optional_text_is_not_yaml_null(monkeypatch):
+    monkeypatch.delenv("TEAM", raising=False)
+    data = _startup_view("outbound_webhooks: {targets: [{name: ${TEAM:-}, url: '${TEAM:-}'}]}\n"
+                         "tools: {disabled_tools: [${TEAM:-}]}\n")
+    assert data["outbound_webhooks"]["targets"] == [{"name": "", "url": ""}]
+    assert data["tools"]["disabled_tools"] == []
 
 
 def test_quoted_env_file_secret_is_not_written_back(tmp_path, monkeypatch):

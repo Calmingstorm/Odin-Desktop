@@ -18,9 +18,8 @@ This module generalizes the correct one:
   unrelated rows or allowing shared anchors;
 * only the leaves a caller actually changed are patched — an untouched
   placeholder is never rewritten, because it is never visited;
-* the commit is atomic: stage on the same filesystem, preserve mode (tighten
-  public files on mail password writes), fsync, ``os.replace``, then a
-  best-effort directory fsync;
+* the commit is atomic: temp file in the same directory, original mode restored,
+  fsync, ``os.replace``, then a best-effort directory fsync;
 * failure raises ``ConfigPersistError`` so a mutation endpoint fails loudly
   rather than claiming a phantom save.
 
@@ -100,10 +99,6 @@ class _DeleteConfigPath:
 
 
 DELETE_CONFIG_PATH = _DeleteConfigPath()
-
-
-class LiteralPassword(str):
-    """A write-only password, never a submitted environment template."""
 
 
 def _field_lookup(model_cls: Any) -> dict[str, tuple[str, Any, tuple[str, ...]]]:
@@ -330,6 +325,60 @@ def _assert_not_shared(node: Any, path: tuple[str, ...]) -> None:
         )
 
 
+def _quote_flow_bindings(text: str, restore: dict[str, str] | None = None) -> str:
+    """Read bare flow templates as data; keep splices bare on a round-trip dump."""
+    import json
+
+    import yaml
+
+    masked = _ENV_PLACEHOLDER.sub(lambda m: "x" * len(m[0]), text)
+    depth = 0
+    edits = []
+    for token in yaml.scan(masked, Loader=yaml.SafeLoader):
+        if token.id in ("[", "{"):
+            depth += 1
+        elif token.id in ("]", "}"):
+            depth -= 1
+        elif depth and isinstance(token, yaml.ScalarToken) and not token.style:
+            start, end = token.start_mark.index, token.end_mark.index
+            if text[start:end] != masked[start:end]:
+                if restore is None:
+                    # A Desktop editor needs the actual template, not a dump marker.
+                    marker = json.dumps(text[start:end], ensure_ascii=False)
+                else:
+                    marker = f"odin-env-{uuid.uuid4().hex}"
+                    restore[marker] = text[start:end]
+                edits.append((start, end, marker))
+    for start, end, marker in reversed(edits):
+        text = text[:start] + marker + text[end:]
+    return text
+
+
+def _retain_flow_items(old, new, bindings, staged_env):
+    """Keep an existing bare list splice when a page resubmits its members."""
+    result = list(new)
+    offset = 0
+    for marker in old:
+        if not isinstance(marker, str) or marker not in bindings:
+            continue
+        spelling = bindings[marker]
+        if not _has_placeholder(spelling):
+            continue
+        # Use the startup reader's list semantics, including trailing commas,
+        # quoted names and a binding which contributes several entries.
+        items = _startup_view("tools: {disabled_tools: [" + spelling + "]}", staged_env)[
+            "tools"]["disabled_tools"]
+        if not items:
+            continue
+        for i in range(offset, len(result)):
+            if result[i] == spelling or result[i:i + len(items)] == items:
+                width = 1 if result[i] == spelling else len(items)
+                result[i:i + width] = [marker]
+                offset = i + 1
+                break
+    return result
+
+
 def _load_document(config_path: Path, *, for_dump: bool = False) -> tuple[Any, int]:
     """Round-trip load the config file. Returns (document, original mode)."""
     from ruamel.yaml import YAML
@@ -347,26 +396,7 @@ def _load_document(config_path: Path, *, for_dump: bool = False) -> tuple[Any, i
         try:
             existing = ry.load(text)
         except Exception:
-            # Bare placeholders in flow collections are only YAML after
-            # expansion. Keep their exact spelling, including bare list splices.
-            import yaml
-
-            masked = _ENV_PLACEHOLDER.sub(lambda m: "x" * len(m[0]), text)
-            depth = 0
-            edits = []
-            for token in yaml.scan(masked, Loader=yaml.SafeLoader):
-                if token.id in ("[", "{"):
-                    depth += 1
-                elif token.id in ("]", "}"):
-                    depth -= 1
-                elif depth and isinstance(token, yaml.ScalarToken) and not token.style:
-                    start, end = token.start_mark.index, token.end_mark.index
-                    if text[start:end] != masked[start:end]:
-                        marker = f"odin-env-{uuid.uuid4().hex}"
-                        restore[marker] = text[start:end]
-                        edits.append((start, end, marker))
-            for start, end, marker in reversed(edits):
-                text = text[:start] + marker + text[end:]
+            text = _quote_flow_bindings(text, restore if for_dump else None)
             ry = YAML()
             ry.preserve_quotes = True
             existing = ry.load(text)
@@ -389,14 +419,13 @@ def _dump_atomic(
     config_path: Path,
     orig_mode: int,
     *,
-    private: bool = False,
     raw_text: str | None = None,
     sequence_indent: int | None = None,
     guard: tuple[str, list[tuple], list[tuple[tuple, Any]]] | None = None,
     staged_env: Mapping[str, str] | None = None,
     offline: bool = False,
 ) -> None:
-    """Serialize *document* over *config_path* atomically, preserving mode unless private.
+    """Serialize *document* over *config_path* atomically, preserving mode.
 
     *guard* is ``(old_text, edited_paths, expected)`` for ``_assert_lossless``:
     the write is refused unless the file loads at startup as the save
@@ -413,8 +442,6 @@ def _dump_atomic(
     buf = io.StringIO()
     if raw_text is None:
         ry.dump(document, buf)
-        for marker, spelling in getattr(document, "_odin_bindings", {}).items():
-            buf = io.StringIO(buf.getvalue().replace(marker, spelling))
     else:
         buf.write(raw_text)
     if guard is not None:
@@ -422,24 +449,12 @@ def _dump_atomic(
                          staged_env=staged_env, offline=offline)
     else:
         _assert_startup_reader_loads(buf.getvalue())
-    _publish_config(config_path, buf.getvalue(), orig_mode, private)
 
-
-def _publish_config(config_path: Path, text: str, orig_mode: int, private: bool) -> None:
-    # copystat briefly restores the old public permissions, including ACLs.
-    # Keep the new password inaccessible until chmod and the atomic rename.
-    if private:
-        with tempfile.TemporaryDirectory(dir=config_path.parent, ignore_cleanup_errors=True) as tmp:
-            _replace_config(config_path, text, 0o600, tmp)
-    else:
-        _replace_config(config_path, text, orig_mode, str(config_path.parent))
-
-
-def _replace_config(config_path: Path, text: str, mode: int, staging: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=staging, suffix=".yml.tmp")
+    parent = str(config_path.parent or ".")
+    fd, tmp = tempfile.mkstemp(dir=parent, suffix=".yml.tmp")
     try:
         with os.fdopen(fd, "w") as f:
-            f.write(text)
+            f.write(buf.getvalue())
             f.flush()
             os.fsync(f.fileno())
         # Atomic replacement creates a new inode. Preserve security-relevant
@@ -459,7 +474,7 @@ def _replace_config(config_path: Path, text: str, mode: int, staging: str) -> No
                     "cannot preserve config file ownership during atomic write"
                 ) from None
         shutil.copystat(config_path, tmp, follow_symlinks=False)
-        os.chmod(tmp, mode)
+        os.chmod(tmp, orig_mode)
         # This is a new config revision; watchers must see a fresh mtime.
         os.utime(tmp, None, follow_symlinks=False)
         os.replace(tmp, config_path)
@@ -471,7 +486,7 @@ def _replace_config(config_path: Path, text: str, mode: int, staging: str) -> No
     # The directory fsync is a durability nicety only; letting its failure raise
     # would make callers roll back runtime state that disk already reflects.
     with contextlib.suppress(OSError):
-        dir_fd = os.open(config_path.parent, os.O_RDONLY)
+        dir_fd = os.open(parent, os.O_RDONLY)
         try:
             os.fsync(dir_fd)
         finally:
@@ -515,7 +530,7 @@ _NEUTRAL = "odin-placeholder-0b8f"
 
 def _has_placeholder(text: str) -> bool:
     """True when startup would substitute part of *text* (its own grammar)."""
-    return not isinstance(text, LiteralPassword) and _ENV_PLACEHOLDER.search(text) is not None
+    return _ENV_PLACEHOLDER.search(text) is not None
 
 
 def resolve_submitted(value: Any) -> Any:
@@ -817,6 +832,9 @@ def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
             # number through verbatim. Strings must never be folded/unescaped.
             if any(
                 now != resolved and not (
+                    path[:2] == ("tools", "tool_timeouts") and type(now) is int
+                    and _lookup(old, path) == now and str(now) == resolved
+                ) and not (
                     path == ("openai_compatible", "stream_stall_timeout_seconds")
                     and type(now) is int
                 )
@@ -1273,8 +1291,9 @@ def _patch_config_paths(
     changed = False
     replacements: dict[tuple, Any] = {}
     deletions = []
-    collection_edit = False
-    private = False
+    # A full dump can drop comments from an untouched multiline flow list,
+    # even when this save changes only a scalar elsewhere in the profile.
+    collection_edit = "#" in old_text
 
     # An explicit map replaces the entire schema default on load. Seed only
     # an absent map on its first partial edit, never a live/resolved sibling.
@@ -1315,12 +1334,13 @@ def _patch_config_paths(
         spellings = tuple((*segments[:-1], name) for name in (segments[-1], *aliases))
         if value is DELETE_CONFIG_PATH:
             expected.append((spellings, DELETE_CONFIG_PATH))
-        if value is DELETE_CONFIG_PATH and not present_leaf:
+        if value is DELETE_CONFIG_PATH and not present_leaf and not (
+            isinstance(existing_node, dict) and any(key in existing_node for key in aliases)
+        ):
             continue
         if (
             not explicit_pin
             and not aliases
-            and not isinstance(value, LiteralPassword)
             and (
                 (
                     present_leaf
@@ -1389,9 +1409,12 @@ def _patch_config_paths(
                 changed = True
             continue
         for target in present or [_yaml11_safe(leaf)]:
+            original = node.get(target)
+            if isinstance(original, str):
+                original = bindings.get(original, original)
             if (
-                not explicit_pin and not isinstance(value, LiteralPassword)
-                and _placeholder_still_accurate(node.get(target), value)
+                not explicit_pin
+                and _placeholder_still_accurate(original, value)
             ):
                 # The file holds ${VAR} and the submitted value is just what that
                 # placeholder already resolves to — a client that PUT back a whole
@@ -1455,29 +1478,22 @@ def _patch_config_paths(
                     and value == node.get("timeout")
                 )
                 written = (*segments[:-1], str(target))
-                if written in (("email", "imap", "password"), ("email", "smtp", "password")):
-                    private = bool(orig_mode & 0o007)
                 old = node.get(target)
                 replacements[written] = old
                 collection_edit |= isinstance(old, (list, dict)) or getattr(
                     old, "style", None
                 ) in ("|", ">")
-                if isinstance(value, LiteralPassword):
-                    from ruamel.yaml.scalarstring import DoubleQuotedScalarString
-
-                    _assert_not_shared(old, written)
-                    collection_edit = True
-                    dollar = f"odin-literal-{uuid.uuid4().hex}"
-                    node[target] = DoubleQuotedScalarString(value.replace("${", dollar + "{"))
-                    bindings[dollar] = r"\x24"
-                    document._odin_bindings = bindings  # also restore in the round-trip fallback
-                else:
-                    node[target] = value if migrating else _yaml11_safe(value)
+                rendered = value if migrating else _yaml11_safe(value)
+                if (bindings and isinstance(old, list) and isinstance(rendered, list)
+                        and written == ("tools", "disabled_tools")):
+                    rendered = _retain_flow_items(old, rendered, bindings, staged_env)
+                node[target] = rendered
                 for sub, leaf_value in _flatten(value):
                     expected.append((((*written, *sub),), leaf_value))
             changed = True
 
     if changed:
+        raw_text = None
         if collection_edit:
             from .collection_text import CollectionText
 
@@ -1502,11 +1518,22 @@ def _patch_config_paths(
             except Exception:
                 # Source spans can be misleading (aliases, tags). Fall back to
                 # the independently checked round-trip dump, never retry I/O.
-                pass
-            else:
-                _publish_config(config_path, raw_text, orig_mode, private)
-                return
-        _dump_atomic(document, config_path, orig_mode, private=private,
+                raw_text = None
+        if raw_text is None and bindings:
+            # Restore before entering the platform-specific atomic writer.
+            import io
+
+            from ruamel.yaml import YAML
+
+            ry = YAML()
+            ry.preserve_quotes = True
+            ry.width = 1000000
+            buf = io.StringIO()
+            ry.dump(document, buf)
+            raw_text = buf.getvalue()
+            for marker, spelling in bindings.items():
+                raw_text = raw_text.replace(marker, spelling)
+        _dump_atomic(document, config_path, orig_mode, raw_text=raw_text,
                      guard=(old_text, edited, expected),
                      staged_env=staged_env, offline=offline)
     elif expected or edited:

@@ -1919,6 +1919,10 @@ def _substitute_config_env_vars(text: str, *, staged_env: Mapping[str, str] | No
     def replacer(match: re.Match) -> str:
         name = match.group(1)
         value = (staged_env or {}).get(name, os.environ.get(name))
+        # A missing optional text binding is an empty string, not YAML null.
+        # Keep nonempty defaults as source, including structural YAML fragments.
+        if value is None and match.group(2) == "":
+            value = ""
         if value is not None:
             marker = f"odin-env-{uuid.uuid4().hex}"
             bindings[marker] = value

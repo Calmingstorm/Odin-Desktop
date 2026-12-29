@@ -208,12 +208,13 @@ def test_tagged_block_list_and_sibling_in_one_save(tmp_path):
 
 
 def test_fallback_preserves_literal_password_and_staged_splice(tmp_path):
-    from src.config.persistence import LiteralPassword, _startup_view
+    from src.config.persistence import _startup_view
 
     path = tmp_path / "config.yml"
-    path.write_text("discord:\n  channels: !!seq\n    - old\n")
-    patch_config_paths([(("email", "imap", "password"), LiteralPassword("${LITERAL}")),
-                        (("discord", "channels"), ["new"])], path=path)
+    # Desktop keeps new passwords in the keyring. An existing literal is still data.
+    path.write_text('email: {imap: {password: "\\x24{LITERAL}"}}\n'
+                    'discord:\n  channels: !!seq\n    - old\n')
+    patch_config_paths([(("discord", "channels"), ["new"])], path=path)
     with path.open("a") as config:
         config.write("tools: {disabled_tools: [${DISABLED}]}\nshared: &ids [first]\nother: *ids\n")
     env = {"DISABLED": "run_command,", "LITERAL": "not-the-password"}
@@ -225,12 +226,16 @@ def test_fallback_preserves_literal_password_and_staged_splice(tmp_path):
         "tools": {"disabled_tools": ["run_command"]}, "shared": ["first"], "other": ["second"]}
 
 
-def test_fallback_refuses_a_lossy_rewrite_without_touching_file(tmp_path):
+def test_fallback_refuses_a_lossy_rewrite_without_touching_file(tmp_path, monkeypatch):
+    from src.config.collection_text import CollectionText
     from src.config.persistence import ConfigPersistError
 
     path = tmp_path / "config.yml"
     original = "untouched: -08\nitems: !!seq\n  - old\n"
     path.write_text(original)
+    # Desktop can now edit the tagged list in place. Exercise the independent
+    # round-trip fallback with an unusable source-span candidate instead.
+    monkeypatch.setattr(CollectionText, "result", lambda self: "items: [new]\n")
     with pytest.raises(ConfigPersistError, match="untouched"):
         patch_config_paths([(("items",), ["new"])], path=path)
     assert path.read_text() == original
