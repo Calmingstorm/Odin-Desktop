@@ -497,7 +497,10 @@ class ScheduledEventHandlers:
             try:
                 req_name = schedule.get("requester") or schedule.get("created_by") or "scheduler"
                 run = order_evidence.get()
-                if run and run.mark_retry and tool_name not in {"generate_audio", "audio_library"}:
+                orders_directly = tool_name == "generate_audio" or (
+                    tool_name == "audio_library" and tool_input.get("action") == "save_voice"
+                )
+                if run and run.mark_retry and not orders_directly:
                     # A prior refusal may have disarmed this retry. Restore its
                     # guard before another step can act, even with on_failure=continue.
                     run.other_step_started = True

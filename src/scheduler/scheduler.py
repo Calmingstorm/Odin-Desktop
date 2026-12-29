@@ -439,6 +439,11 @@ class Scheduler:
             return True
         started = schedule.pop("run_started_at", None)
         retimed = schedule.pop("_retimed_run", False)
+        if (self.desktop_recovery and not started and schedule.get("settlement") == "running"
+                and schedule.get("run_binding") and schedule.get("last_run")):
+            # 1.13.1 removed only the start stamp when replacing timing. Keep
+            # the new appointment and reconcile the old binding exactly once.
+            started, retimed = schedule["last_run"], True
         if not started or not self._tracks_run_start(schedule):
             return False
         if self.desktop_recovery:

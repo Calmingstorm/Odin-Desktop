@@ -174,7 +174,7 @@ async def test_edit_cannot_rearm_an_unknown_effect(boot, clock, edit, retry):
     scheduler._callback.assert_not_awaited()
 
 
-@pytest.mark.parametrize("crash", [True, False])
+@pytest.mark.parametrize("crash", [True, False, "legacy"])
 async def test_interruption_after_retiming_settles_the_old_binding_only(boot, clock, crash):
     scheduler = boot()
     await scheduler.add("once", "workflow", "chat", steps=[{"tool_name": "get_time"}],
@@ -185,6 +185,12 @@ async def test_interruption_after_retiming_settles_the_old_binding_only(boot, cl
     async def replace(run):
         nonlocal snapshot
         await scheduler.update(run["id"], run_at=later.isoformat())
+        if crash == "legacy":
+            # Desktop 1.13.1 dropped the start stamp but kept the binding.
+            rows = scheduler.list_all()
+            rows[0].pop("run_started_at")
+            rows[0].pop("_retimed_run")
+            await scheduler._publish(rows)
         snapshot = scheduler.data_path.read_bytes()
         raise asyncio.CancelledError
 

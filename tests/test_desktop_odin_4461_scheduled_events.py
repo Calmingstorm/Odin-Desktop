@@ -33,6 +33,8 @@ async def test_refusal_never_leaves_a_different_step_unguarded(order_tool, refus
         return ToolResult("sent")
 
     order = {"tool_name": order_tool, "on_failure": "continue"}
+    if order_tool == "audio_library":
+        order["tool_input"] = {"action": "save_voice"}
     other = {"tool_name": "run_command"}
     steps = [order, other] if refused_first else [other, order]
     evidence = OrderEvidence(mark_retry=mark)
@@ -45,6 +47,26 @@ async def test_refusal_never_leaves_a_different_step_unguarded(order_tool, refus
         assert transitions == [(1, False), (0, False), (0, True), ("run_command", True)]
     else:
         assert transitions == [("run_command", True), (1, True), (0, True)]
+
+
+@pytest.mark.parametrize("action", ["get_clip", "try_voice"])
+async def test_posting_audio_after_a_refusal_rearms_before_dispatch(action):
+    mark = AsyncMock()
+    evidence = OrderEvidence(mark_retry=mark, refused=True)
+
+    async def post(_message, name, fields):
+        mark.assert_awaited_once_with(evidence)
+        assert evidence.other_step_started and fields["action"] == action
+        return ToolResult("posted")
+
+    token = order_evidence.set(evidence)
+    try:
+        await scheduled_events(post, AsyncMock())._on_scheduled_task(workflow({
+            "tool_name": "audio_library", "tool_input": {"action": action, "post": True},
+        }))
+    finally:
+        order_evidence.reset(token)
+    mark.assert_awaited_once_with(evidence)
 
 
 async def test_skipped_step_does_not_rearm_but_failed_guard_prevents_dispatch():
