@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -51,7 +52,7 @@ async def tools(tmp_path, monkeypatch):
 
     try:
         yield SimpleNamespace(make=make, library=library, backend=backend, config=config,
-                              posted=posted, store=store, workspace=workspace)
+                              studio=studio, posted=posted, store=store, workspace=workspace)
     finally:
         await studio.close()
         journal.close()
@@ -92,6 +93,25 @@ async def test_full_length_wav_survives_artifact_delivery(tools, monkeypatch, ex
     assert path.parent == tools.workspace / "sound"
     assert path.stat().st_size == 34_560_044
     assert tools.posted[0]["name"] == "soft-rain.wav"
+    assert_posted(tools, path)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes and unprivileged symlinks")
+async def test_existing_folder_linked_workspace_and_restored_clip(tools, tmp_path, monkeypatch):
+    folder = tools.workspace / "sound"
+    folder.mkdir()
+    folder.chmod(0o755)
+    linked = tmp_path / "linked-workspace"
+    linked.symlink_to(tools.workspace, target_is_directory=True)
+    monkeypatch.setattr(tools.studio, "_get_workspace", lambda: str(linked))
+    made = await tools.make(post=False)
+    clip = made.output.split()[1].rstrip(":")
+    path = Path(made.output.split(": home:")[1])
+    assert path.parent == linked / "sound" and path.is_file()
+    path.chmod(0o644)
+    (tmp_path / "restored.wav").hardlink_to(path)
+    fetched = await tools.library(action="get_clip", clip=clip, post=True)
+    assert fetched.ok and len(tools.backend.orders()) == 1
     assert_posted(tools, path)
 
 

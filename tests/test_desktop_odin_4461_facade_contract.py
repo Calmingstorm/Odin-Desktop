@@ -52,4 +52,4 @@ async def test_each_tool_can_be_disabled_independently(graph, disabled):  # noqa
     answer, _ = await engine.deps.native_tools.dispatch(
         disabled, {"action": "voices"}, message=object(), user_id=requests.authority.owner_id,
         skill_file_delivery="send")
-    assert not answer.ok and "disabled" in answer.output.lower()
+    assert not answer.ok and answer.error == "tool_unavailable"

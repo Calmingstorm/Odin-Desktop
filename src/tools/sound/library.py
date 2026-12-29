@@ -12,6 +12,7 @@ import json
 import os
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -66,7 +67,14 @@ class ClipLibrary:
     def _db(self) -> Iterator[sqlite3.Connection]:
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.directory / "clips.sqlite3"
-        os.close(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+        if sys.platform == "win32":
+            # Windows has no O_NOFOLLOW. Use the same no-reparse opener as
+            # the profile's audio upload index, not the workspace WAVs.
+            from ...desktop.platform.windows_audio_store import prepare_sound_index
+
+            prepare_sound_index(self.directory, path.name)
+        else:
+            os.close(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600))
         with self._lock:
             with closing(sqlite3.connect(path, timeout=_BUSY_SECONDS)) as db, db:
                 db.execute(

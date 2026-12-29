@@ -335,6 +335,15 @@ def test_run_uses_only_the_packaged_build(monkeypatch, tmp_path):
         file.close()
 
 
+def test_generated_sound_index_reopens_on_windows(tmp_path):
+    from src.tools.sound import Clip, ClipLibrary
+
+    directory = tmp_path / "sound"
+    clip = Clip("snd_sample", time.time(), "login", ("task",), "Rain", str(tmp_path / "a.wav"))
+    ClipLibrary(directory).add(clip)
+    assert ClipLibrary(directory).get(clip.id) == clip
+
+
 def test_the_clip_store_keeps_its_folder_private(tmp_path):
     from src.audio import store
 

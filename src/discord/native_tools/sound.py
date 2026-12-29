@@ -22,7 +22,6 @@ from ...tools.sound import (
     file_name,
     find_voices,
 )
-from ...tools.sound.files import read_copy
 
 log = get_logger("discord")
 
@@ -147,7 +146,7 @@ class SoundTools:
                               audit_metadata=meta)
         try:
             posted = f"{file_name(clip.description)}.wav"
-            data = await to_thread_settled(read_copy, Path(clip.path), clip.digest)
+            data = await to_thread_settled(Path(clip.path).read_bytes)
             await self._publish(message, data, posted, tool)
         except Exception as error:  # whatever it was, the clip exists
             meta["delivery_status"] = "upload_failed"

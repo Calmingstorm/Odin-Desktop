@@ -20,6 +20,12 @@ from .windows_files import OWN_NAMESPACE, held, open_file
 _DATABASE = "clips.sqlite3"
 
 
+def prepare_sound_index(directory, name: str) -> None:
+    """Create or check the Sound library index without following a reparse point."""
+    with held(directory, namespace=OWN_NAMESPACE, private_leaf=True) as chain:
+        win32.close(open_file(chain, name, write=True, create=True))
+
+
 def transaction(self, *, write: bool = True, initialize: bool = False
                 ) -> Iterator[sqlite3.Connection]:
     try:
