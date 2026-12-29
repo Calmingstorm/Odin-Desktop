@@ -3713,8 +3713,7 @@ class ToolLoopRunner:
         _cap_msg = (
             f"Hit the chat tool-iteration cap ({st.chat_cap}) after "
             f"{len(st.tools_used_in_loop)} tool calls. Task may be partially "
-            f"complete. Raise `tools.max_tool_iterations_chat` in config "
-            f"(or via the web UI) if this happens often."
+            f"complete. Raise `tools.max_tool_iterations_chat` in settings if this happens often."
         )
         await self._turn_recorder._save_turn_trajectory(
             st._trajectory,
@@ -4587,8 +4586,7 @@ class ToolLoopRunner:
             reason = (
                 f"Iteration hit the loop tool-iteration cap ({st.loop_cap}) "
                 f"after {st.tool_calls_made} tool calls without a final summary. "
-                f"Raise `tools.max_tool_iterations_loop` in config (or via the "
-                f"web UI) if this happens repeatedly."
+                f"Raise `tools.max_tool_iterations_loop` in settings if this happens repeatedly."
             )
             return await self._finish_loop(
                 st,

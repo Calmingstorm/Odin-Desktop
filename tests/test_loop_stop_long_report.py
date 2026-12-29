@@ -55,6 +55,17 @@ async def test_a_long_report_reaches_the_manager_intact():
 
 
 @pytest.mark.asyncio
+async def test_loop_cap_notice_points_to_settings_without_the_partial_result():
+    runner = object.__new__(ToolLoopRunner)
+    runner._turn_recorder = N(_maybe_loop_reflect=lambda **kw: None)
+    st = N(final_text="partial", completed_naturally=False, _trajectory=None, _loop_details=[],
+           _loop_id="t", prompt="p", user_id="1", loop_cap=4, tool_calls_made=5)
+    text = await runner._finalize_loop(st)
+    assert "partial" in text and "partial" not in text.reason
+    assert "tools.max_tool_iterations_loop` in settings" in text.reason
+
+
+@pytest.mark.asyncio
 async def test_a_marker_in_a_long_report_is_not_posted():
     text = "a" * 1945 + "\n" + LOOP_STOP_SENTINEL + "\n" + "b" * 100
     posts = await _run_loop(text)
