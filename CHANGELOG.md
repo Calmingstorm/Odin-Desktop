@@ -1,5 +1,87 @@
 # Changelog
 
+## [1.14.0]
+
+**Odin makes music, effects and speech, works on Windows PCs over SSH and reads HTML mail.** Linux, Windows and macOS
+(Odin 4.42.0 through 4.46.1).
+
+- **Sound.** Ask Odin for instrumental music, ambience, sound effects or speech, up to 180 seconds a clip
+  (`generate_audio`, `audio_library`).
+  - Play the WAV file right in the chat or save it with **Save as…**. Other audio files Odin posts get the same player
+    up to 50 MiB.
+  - OpenAI Sound uses your ChatGPT login and the Sound allowance on your plan. There is no extra key to add. With Codex
+    on and an account signed in, both tools work whichever model you chat with. Switch either off in Settings → Tools.
+  - Describe a voice to find one, or ask Odin to make one. You can hear samples of the ready-made voices. To hear a voice
+    you saved, ask for a short line of speech. New voices stay in your ChatGPT account and can't be deleted from Odin.
+  - You can continue an earlier clip, including speech in the same voice. The 180 seconds include the original clip.
+    Odin keeps his copies for 30 days in the `sound` folder of his workspace. Files posted in chat stay there separately.
+  - If a download breaks off, ask Odin to fetch the clip again, even after a restart. Once OpenAI accepts an order, Odin
+    won't automatically place it again, even if you edit the schedule or restart the app during a retry.
+- **Windows PCs as hosts.** In Settings → Hosts, choose **Windows** to add a PC with Windows' own OpenSSH Server.
+  Odin runs commands and scripts in Windows PowerShell 5.1, starts background jobs, reads, edits and sends files, and
+  checks services and ports. The page shows how to add Odin's key. The connection test tells you whether it found
+  Python 3.9 or newer. Without it, only short commands and file reads work. Odin installs nothing on the PC.
+- **When OpenAI is busy.** Odin used to treat "too many requests" as a spent allowance and switch to another ChatGPT
+  account. Now a chat borrows another ready account for just that request, or waits if none is ready.
+  Agents and loops try to wait and use the same account first. The time available for retries is five minutes by default.
+  The chat and the agent's card show how long is left to wait. You can stop the wait.
+- **Fewer pauses.** Other chats and pages keep working while Odin looks up a web address, webhook or Ollama server,
+  installs a skill's packages, writes the audit log or updates the usage summary. The five-minute cleanup finds old
+  turns faster, especially in a large history.
+- **Mail.**
+  - When a message has no readable plain-text version, Odin reads text instead of raw HTML. Table cells stay separate,
+    form fields keep their values and crossed-out prices are marked as such.
+  - Search finds words such as "für" and "café". You can open folders with accented letters or an `&` in the name.
+    Mail lists mark messages with attachments. Sending over port 465 no longer waits until it times out.
+  - In Settings → Tools → Email, choose **Configure** to test the login for reading or sending mail. You can try a
+    password before saving it. The test uses the saved server and username and neither reads nor sends mail.
+- **Settings and `config.yml`.**
+  - A text setting supplied by a variable such as `${TEAM}` keeps values like `#alerts`, `Ops: East`, `0123` and `a\b`
+    as text. They could change meaning or stop the app from starting.
+  - Editing lists, time limits, hosts and servers keeps the comments around them. New profiles use `search_db_path` for
+    the search index folder. A save updates the name already in your file.
+  - Settings → Tools groups the tools by what they do. Quick changes save in click order instead of one being refused
+    because the settings had "changed elsewhere".
+- **Schedules, loops and background tasks.**
+  - Changing where a running one-time schedule sends its result no longer makes it run twice. Restarting during a retry
+    no longer repeats work that may already have taken effect. Reminders and digests can still catch up.
+  - New recurring schedules in Settings → Work start with the time zone in Settings → General, or this computer's time
+    zone if none is set. The preview shows the offset for each run. The page and `list_schedules` show waiting retries
+    and the times of recurring schedules in their own time zones.
+  - A cron expression with an end year in the seventh field runs on its last date and then stops. The preview flags
+    impossible dates such as 30 February as invalid.
+  - Choose **Digest** in Settings → Work for a disk and memory report. Odin now uses the right commands for each host's
+    operating system. Background tasks show the current step on their cards.
+  - A loop whose runs all failed says why and shows as failed instead of completed. A silent loop no longer announces
+    that it is slowing down.
+- **Skills and MCP servers.**
+  - A skill that opens a SQLite database as it loads can now use that connection when it runs. If downloaded packages
+    can't replace the ones in use, Odin tells you to restart the app and try again.
+  - An MCP server Odin starts himself now has 60 seconds instead of 20 to start, allowing time for a first download
+    by Docker, `uvx` or `npx`. The page shows the elapsed time. **Cancel** stops the attempt without disabling the server.
+- **Hosts and commands.**
+  - Login banners no longer spoil file reads, checks or background jobs. A command that never started can't pass a
+    check that expects a nonzero exit code. If a remote Linux or Mac host restarts, Work shows why the job failed
+    instead of listing it as running.
+  - On Windows, Odin also rates the commands behind `if`, `start` and similar words in `cmd`. On Windows 10,
+    `apply_patch` can add or move files into a folder the same patch creates.
+- **Images and recordings.** Like Sound, `generate_image` and `analyze_audio` need Codex on and a ChatGPT account
+  signed in. Settings → Tools explains when they're unavailable. After sign-in, enabled tools return on the next message.
+  - A voice note you finish while the app reconnects stays in the message box. You can play it there. Once Odin knows
+    the upload failed, **Retry voice note upload** lets you try again without recording it again. You choose when to send it.
+- **Smaller fixes.** A paused turn on a custom endpoint with reasoning can resume after its context was shortened.
+  A filtered or refused stream stays an error. Personal and shared lists can have the same name, and Settings tells
+  them apart. On X11, Odin can switch windows or open an app when no window has keyboard focus. If the keyboard
+  library is missing, Settings names the package to install.
+
+Upgrade notes:
+
+- Your settings and conversations carry over. With Codex on and a ChatGPT account signed in, the two Sound tools are
+  available right after the update.
+- `generate_audio` and `audio_library` are now built-in names. If you have a skill with either name, rename it and
+  update any workflows that call it. The skill won't load under its old name, even with Sound switched off.
+- A host you entered by hand with `os: windows` was treated like Linux until now. It now gets PowerShell.
+
 ## [1.13.1]
 
 **Background tasks can use skills and MCP tools with a Codex model, and a setting you change right after switching a tool
