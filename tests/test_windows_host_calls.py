@@ -28,6 +28,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.tools import process_manager
+from src.tools.apply_patch import PatchRollbackError, parse_patch
 from src.tools.http_probe_ops import build_http_probe_command
 from src.tools.post_validation import Check
 from src.tools.windows_host import calls, transport, windows_validate
@@ -130,7 +131,29 @@ def test_a_program_suits_any_python_from_3_9_on(path):
         exec(compile(source, path.name, "exec"), {"__name__": path.stem})
 
 
-def _load_programs(monkeypatch, sources):
+def test_on_pc_programs_match_their_natively_tested_twins():
+    native = ON_PC.parents[2] / "desktop" / "platform"
+    assert (ON_PC / "win32.py").read_bytes() == (native / "win32.py").read_bytes()
+
+    guard = ('if sys.platform != "win32":\n'
+             '    raise ImportError("this program runs on the Windows PC, not in Odin")\n\n')
+    ignore = "  # type: ignore[import-not-found]"
+    for name, after in (("windows_files", "secrets"), ("windows_dirfd", "stat")):
+        expected = (native / f"{name}.py").read_text(encoding="utf-8")
+        edits = [(f"import {after}\n", f"import {after}\nimport sys\n", 1),
+                 ("from . import win32\n", guard + "from . import win32\n", 1)]
+        if name == "windows_dirfd":
+            runner = "    from ...tools import apply_patch"
+            error = "    from ...tools.apply_patch import PatchError"
+            edits.extend([(runner + "\n", runner + ignore + "  # see patch_call\n", 3),
+                          (error + "\n", error + ignore + "\n", 1)])
+        for old, new, count in edits:
+            assert expected.count(old) == count
+            expected = expected.replace(old, new)
+        assert calls.program(name) == expected, name
+
+
+def _load_programs(monkeypatch, sources, *, folder=ON_PC):
     """Load the programs by module name as on the PC, with Windows stubbed."""
     windows = MagicMock()
     monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_k: windows, raising=False)
@@ -148,7 +171,8 @@ def _load_programs(monkeypatch, sources):
             module.__package__ = "odin"
             monkeypatch.setitem(sys.modules, module.__name__, module)
             setattr(package, name, module)
-            exec(compile(source, name, "exec"), module.__dict__)
+            filename = name if name == "scrub" else str(folder / f"{name}.py")
+            exec(compile(source, filename, "exec"), module.__dict__)
     return package
 
 
@@ -157,6 +181,45 @@ def on_pc(monkeypatch):
     return _load_programs(monkeypatch, {
         "scrub": process_manager._REMOTE_SCRUBBER,
         **{name: calls.program(name) for name in ("run_once", "apart", "run_jobs")}})
+
+
+@pytest.mark.parametrize("outcome", ["success", "refused", "rollback"])
+def test_patch_child_answers_the_sent_plan(monkeypatch, capfd, outcome):
+    root = r"C:\project"
+    plan = parse_patch("*** Begin Patch\n*** Add File: α.txt\n+hello\n*** End Patch\n")
+    call = calls.patch_call(root, json.dumps(plan))
+    prefix = "src.desktop.platform."
+    pc = _load_programs(monkeypatch, {
+        name.removeprefix(prefix): text for name, text in call.modules if name.startswith(prefix)})
+    # Keep install() away from the real runner and its directory registry.
+    runner = types.SimpleNamespace(_DirectoryRegistry=type("Registry", (), {}),
+                                   PatchRollbackError=PatchRollbackError)
+    monkeypatch.setitem(sys.modules, "odin.tools", types.SimpleNamespace(apply_patch=runner))
+    monkeypatch.setitem(sys.modules, "odin.desktop.platform", pc)
+    monkeypatch.setattr(pc.windows_patch, "__package__", "odin.desktop.platform")
+
+    def apply(_root, _plan, *, rename_noreplace):
+        if outcome == "refused":
+            raise PermissionError("busy")
+        if outcome == "rollback":
+            runner.os.unverified.append(("stage", "unreadable"))
+            raise PatchRollbackError(OSError("busy"), ["restore failed"], ["backup"])
+        return ["α.txt"]
+
+    runner.apply_plan = MagicMock(side_effect=apply)
+    pc.windows_patch.main({**call.request, "apart": True}, None)
+    runner.apply_plan.assert_called_once_with(
+        root, plan, rename_noreplace=pc.windows_dirfd.rename_noreplace)
+    answer = json.loads(capfd.readouterr().out)
+    if outcome == "success":
+        assert answer == {"ok": True, "changed": ["α.txt"]}
+    elif outcome == "refused":
+        assert answer == {"ok": False, "error": "PermissionError: busy", "rollback_failed": False}
+    else:
+        assert answer["ok"] is False and answer["rollback_failed"] is True
+        assert "retained without verified privacy: stage (unreadable)" in answer["error"]
+        assert answer["rollback_failures"] == ["restore failed", "stage (unreadable)"]
+        assert answer["recovery_artifacts"] == ["backup"]
 
 
 @pytest.fixture

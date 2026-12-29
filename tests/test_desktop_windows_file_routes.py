@@ -87,7 +87,7 @@ def local_patch(monkeypatch):
     modules = _load_programs(monkeypatch, {
         name: (folder / f"{name}.py").read_text(encoding="utf-8")
         for name in ("win32", "windows_files", "windows_dirfd")
-    })
+    }, folder=folder)
     shim = modules.windows_dirfd.WindowsOs()
     shim._folders[1] = PureWindowsPath("C:/project")
     shim._folders[2] = shim.folder(1) / "new"
