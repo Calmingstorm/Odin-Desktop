@@ -129,10 +129,11 @@ describe('Exit behind requests the core is still answering', () => {
     const save = broker.request('skills.save')
     await new Promise((resolve) => setTimeout(resolve, 200))
     const status = broker.request('status.get')
-    const record = await exit(broker, 300, 500, 50)
+    const exiting = exit(broker, 300, 500, 50)
     expect(await save).toMatchObject({ ok: false, error: { code: 'no_receipt' } })
     expect(await status).toMatchObject({ ok: true })
-    expect(record).toMatchObject({ state: 'process-exited', shutdownAccepted: true, unreceipted: 0 })
+    expect(core.received).toEqual(['skills.save', 'status.get'])
+    expect(await exiting).toMatchObject({ state: 'process-exited', shutdownAccepted: true, unreceipted: 0 })
   })
 
   it('does not let an install bypass another unanswered command', async () => {
