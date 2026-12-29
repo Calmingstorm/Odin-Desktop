@@ -195,8 +195,10 @@ async def test_an_edited_copy_is_never_posted_as_the_clip(tools, monkeypatch):
         later = await tools.library(action="get_clip", clip=clip, post=True)
     assert "still being made" in later.output and not tools.posted
     again = await tools.library(action="get_clip", clip=clip, post=True)
-    assert again.ok and b"somebody" not in path.read_bytes()
-    assert_posted(tools, path)
+    assert again.ok and path.read_bytes() == b"RIFF somebody else's audio"
+    restored = Path(again.output.split(": home:")[1])
+    assert restored.parent == path.parent and restored != path
+    assert_posted(tools, restored)
     assert len(tools.backend.orders()) == 1
 
 
