@@ -96,6 +96,60 @@ describe('work names, associations and controls', () => {
     expect((await import('../../src/renderer/src/dialog')).dialog.current).toBeNull()
   })
 
+  it('keeps a waiting agent actionable, with a quiet countdown and one named announcement', async () => {
+    vi.useFakeTimers()
+    await mountList()
+    const button = namedButton('Stop agent: Check disks')
+    const detail = { retry_at: Date.now() / 1000 + 12 }
+    listed = [{ ...agent(), detail }]
+    store.applyEvent({ seq: 1, cursor: '1', type: 'work.updated', at: new Date().toISOString(),
+      entity: { kind: 'agent', id: 'a1' }, payload: { id: 'a1', kind: 'agent', detail } })
+    await flush()
+    const timer = view!.root.findAll((node) => node.props.role === 'timer')[0]!
+    expect(timer.props['aria-live']).toBe('off')
+    expect(timer.textContent()).toBe('OpenAI is busy. Trying again in 12 seconds.')
+    const status = view!.root.findAll((node) => node.props.role === 'status')
+    expect(status).toHaveLength(1)
+    const badge = view!.root.findAll((node) => node.props.id === button.props['aria-describedby'])[0]!
+    expect(badge.textContent()).toBe('Waiting')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(timer.textContent()).toContain('in 9 seconds.')
+    expect(status[0]!.textContent()).toBe('agent: Check disks. OpenAI is busy. Trying again in 12 seconds.')
+    expect(namedButton('Stop agent: Check disks')).toBe(button)
+    const stopping = button.fire('click', { currentTarget: button })
+    expect(controls).toHaveLength(1)
+    expect(controls[0]).toMatchObject({ id: 'a1', kind: 'agent', action: 'stop' })
+    listed = [{ ...agent(), state: 'killed', actions: [], detail }]
+    land!({ ok: true, result: { disposition: 'done' } })
+    await stopping
+    await flush()
+    await vi.advanceTimersByTimeAsync(150)
+    expect(view!.root.find('article')!.textContent()).not.toContain('OpenAI is busy')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('shows only running agents’ future waits, expires without polling, and releases the clock on unmount', async () => {
+    vi.useFakeTimers()
+    const now = Date.now() / 1000
+    const detail = { retry_at: now + 4 }
+    listed = [
+      { ...agent(), detail }, { ...agent(), id: 'a2', detail: { retry_at: now + 10 } },
+      { ...agent(), kind: 'schedule', id: 's', detail }, { ...agent(), id: 'old', state: 'completed', detail },
+      { ...agent(), id: 'bad', detail: { retry_at: 'not a date' } }, { ...agent(), id: 'past', detail: { retry_at: now - 1 } }
+    ]
+    await workStore.loadWork()
+    await mountList()
+    const timers = () => view!.root.findAll((node) => node.props.role === 'timer').map((node) => node.textContent())
+    expect(timers()).toHaveLength(2)
+    expect(vi.getTimerCount()).toBe(1)
+    await vi.advanceTimersByTimeAsync(4150)
+    expect(timers()).toEqual(['OpenAI is busy. Trying again in 6 seconds.'])
+    expect(view!.root.findAll((node) => node.props.role === 'status')[0]!.textContent()).toBe('agent: Check disks. Running.')
+    view!.unmount()
+    view = undefined
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('keeps one quiet live region, ignores detail churn, and announces lifecycle changes', async () => {
     vi.useFakeTimers()
     await mountList()

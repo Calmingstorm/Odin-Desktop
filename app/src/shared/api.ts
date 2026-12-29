@@ -287,6 +287,8 @@ export interface RequestRef {
 
 export interface RunningRequest extends RequestRef {
   started_at: string
+  /** OpenAI's temporary wait, as a Unix timestamp in seconds. Absent or null when not waiting. */
+  retry_at?: number | null
 }
 
 export interface QueuedRequest extends RequestRef {

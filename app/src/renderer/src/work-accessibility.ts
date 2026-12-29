@@ -1,4 +1,5 @@
 import type { WorkItem } from '../../shared/api'
+import { retryLabel } from './retry-wait'
 
 /** Qualify repeated controls and notices without replacing the visible action's name. */
 export function workName(item: Pick<WorkItem, 'kind' | 'title'>): string {
@@ -9,6 +10,7 @@ export interface WorkNotice {
   key: string
   name: string
   state: string
+  retrySeconds?: number
   busy: boolean
   note: string
 }
@@ -22,7 +24,8 @@ export function changedWorkNotices(current: WorkNotice[], previous: WorkNotice[]
     const old = before.get(item.key)
     if (item.note && (item.note !== old?.note || (old?.busy && !item.busy))) return [{ key: item.key, text: `${item.name}. ${item.note}` }]
     if (item.busy && !old?.busy) return [{ key: item.key, text: `${item.name}. Control pending.` }]
-    if (old && old.state !== item.state && ANNOUNCED_STATES.has(item.state)) {
+    if (item.retrySeconds && !old?.retrySeconds) return [{ key: item.key, text: `${item.name}. ${retryLabel(item.retrySeconds)}` }]
+    if (old && (old.state !== item.state || (old.retrySeconds && !item.retrySeconds)) && ANNOUNCED_STATES.has(item.state)) {
       return [{ key: item.key, text: `${item.name}. ${item.state}.` }]
     }
     return []
