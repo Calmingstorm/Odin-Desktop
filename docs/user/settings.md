@@ -191,26 +191,43 @@ trust or execution safety.
 
 ## Tools
 
-Use **Filter tools**, each tool's switch, and **Parameters** to inspect its inputs.
+Under **Built-in tools**, browse by group or use **Find a tool** to filter by
+name or description. Each tool has its own switch. **Parameters** shows its inputs.
 
 | Label | Meaning |
 |---|---|
 | **Available** | Offered under current readiness and policy. |
 | **Off** | Switched off and not offered. |
 | **Tools are off** | The global tools setting is off. |
-| **Hidden: not configured here** | A required runtime/configuration dependency is missing. |
+| **Unavailable: …** or **Not configured here** | The switch is on but something the tool needs is missing. |
 
-Switching a hidden tool on does not install its dependency. Edit **Default, in
+To change how long Odin waits for a tool, edit **Default, in
 seconds**, optionally **Add a tool's own timeout**, then **Save timeouts**.
 Timeouts are positive whole seconds and affect new calls, not calls already running.
 
-Browser/computer/email fields can be visible without a working service. Read the
-saved/running warnings and returned status, not just an enabled switch. Under
-**Email → Mail account → Configure**, setup remains editable while email tools
-are off. Non-secret account fields use explicit **Save/Cancel**. Passwords use
-separate write-only **Store**, **Replace** and confirmed **Remove** actions;
-**Password stored** is presence, not a tested mail connection. Enable email tools
-separately when ready to use them.
+### Images and sound
+
+Look under **AI & Generation**. All four tools below need **Codex** switched on
+and a ChatGPT account signed in under **Settings → Models and providers**. Read
+**Unavailable** next to the tool for the reason. After signing in, try the next message.
+
+- `generate_image` makes images. Native image generation must also be on.
+- `analyze_audio` listens to recordings. It needs a Codex chat and the FFmpeg audio worker.
+- `generate_audio` makes instrumental music, ambience, effects and speech, or
+  continues a clip. `audio_library` finds voices and earlier clips. Both use
+  OpenAI Sound, even when you chat with another model. A voice you ask Odin to
+  save stays in your account and can't be deleted from Odin.
+
+### Test a mail login
+
+1. Open **Settings → Tools → Email → Mail account → Configure**. You can leave
+   email tools off. Save the server, port and username for each account first.
+2. Beside **Incoming mail password** (IMAP) or **Outgoing mail password** (SMTP),
+   check the saved destination. Enter a password or leave the box blank to use
+   the stored one. Choose **Test login** separately for each.
+3. **Login accepted** means the server accepted the login. The test doesn't read
+   or send mail or save the password. Choose **Store** or **Replace** to keep a
+   new password, then enable email tools when ready.
 
 ### Set up browser tools
 
@@ -283,6 +300,8 @@ service problem, not an empty library or a connected server.
 Skills are Python code loaded into Odin. Use only code you trust; validation is
 not a safety review or a successful execution test. Loading can also install the
 skill's declared package dependencies. Read its diagnostics before proceeding.
+If a package conflicts with Odin's own copy, the skill can't replace it. Check
+the version in the message and use a range that includes it if the skill supports it.
 
 1. Open **Settings → Skills**. Read each skill's **Loaded**, **Off** or **Failed to
    load** state and diagnostics. Choose **Open** for a loaded/off skill, or **New
@@ -316,15 +335,18 @@ to a URL can make network requests. Use servers and credentials you trust.
 
 1. Open **Settings → MCP servers → Add server**. Enter **Name** and **Transport**.
    For **stdio: a program on this computer**, supply **Executable**, arguments
-   (one per line) and the working directory as needed. For **http: a server at a
-   URL**, supply **URL**. Set a positive whole-number **Timeout, in seconds**.
-2. Use **Only these tools, one per line** to restrict offered tools; blank on a new
+   (one per line) and, under **More options**, a working directory if needed.
+   For **http: a server at a URL**, supply **URL**.
+2. Under **More options**, set **Timeout, in seconds** and use **Only these
+   tools, one per line** to restrict offered tools; blank on a new
    server means all. Add required headers or environment variables through
-   **Headers and environment**, then choose **Add**. Read the receipt, server
-   state, errors and connected/tool counts. Saving is not connection success.
-3. Check **MCP on** and the server's **Turn on/Turn off** state. For an enabled
-   server, **Reconnect** requests a new connection and **Refresh tools** refreshes
-   its inventory. **Tools** shows offered names and exclusion reasons.
+   **Headers and environment**, then choose **Add server**.
+3. Check that **MCP servers** and the server's own switch are on. A local
+   **stdio** server has up to **60 seconds** to start, including any first
+   download. **Starting…** shows elapsed time. **Cancel** stops this attempt
+   without switching the server off. Use **More → Reconnect** to try again.
+   In the same menu, **Refresh tools** updates the list and **Tools** shows
+   which tools Odin can offer in chat and why others are excluded.
 4. Use **Edit → Save** for changes. Blank fields keep existing values; use the
    explicit clear/remove choices to remove arguments, headers or variables, or
    **Offer all its tools again** to clear a tool restriction. Stored header and
@@ -341,11 +363,6 @@ Turning off, removing, reconnecting or refreshing does not undo or settle earlie
 tool calls. For an unknown result, preserve the original record and use
 [Recovery](recovery.md).
 
-A connected server and its **Tools** list establish management state, not that
-chat can call those tools. The current default core does not connect this managed
-MCP inventory to chat requests. Do not treat a working settings panel as a
-successful tool execution.
-
 <a id="hosts-and-trust"></a>
 
 ## Hosts and access
@@ -359,8 +376,8 @@ another installation's private keys.
 1. Choose **Add host**. Enter **Alias**, **Address**, **Port**, **SSH user**,
    **System**, optional **Description**, and **Trust its key by**. Use a target
    you are authorized to manage.
-2. Choose **Next**. Use **Odin's key → Copy the key** or **Copy the command** to
-   install its public key for that account through the target's authorized session.
+2. Choose **Next**. Use **Copy the command** for the selected system. Run it
+   on the host as the SSH user to install Odin's public key.
 3. Choose **Next**. For pinning, enter an independently checked host fingerprint
    in **Expected fingerprints**. For a CA, use the signing-CA fingerprint, not the
    host key. Choose **Scan and compare**.
@@ -383,6 +400,31 @@ it does not undo previous effects. **Delete…** may refuse while references rem
 **Force revoke…** attempts to stop existing uses and can leave unknown outcomes.
 Key changes marked pending take effect on the next start. Use [Recovery](recovery.md)
 before retrying an unknown host change.
+
+### Add a Windows PC
+
+On the PC, if OpenSSH Server isn't set up, open Windows PowerShell as
+administrator and run these two lines once:
+
+```powershell
+Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+Set-Service sshd -StartupType Automatic; Start-Service sshd
+```
+
+Install Python 3.9 or newer from python.org or with
+`winget install -e --id Python.Python.3.14`. The Microsoft Store version won't work.
+
+In **Settings → Hosts and access → Add host**, choose **System → Windows**.
+Follow the [SSH steps](#add-an-ssh-host) above. Run the copied key command on
+the PC in Windows PowerShell as the **SSH user**. For an administrator, choose
+**Run as administrator**: Windows shares the key file among administrators.
+For pinning, get the PC's fingerprint there with
+`ssh-keygen -lf C:\ProgramData\ssh\ssh_host_ed25519_key.pub`.
+
+**Test the connection** reports the PowerShell and Python versions. Commands
+run in Windows PowerShell 5.1. If Odin finds no usable Python, you can still
+add the PC, but only short commands and file reads work. A cancelled or timed-out
+command can keep running on that PC.
 
 ## Scheduled and running work
 
