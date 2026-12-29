@@ -3,7 +3,6 @@
 Real executor, host leases, handlers and SSH retry code; only the subprocess
 boundary is faked. No command, SSH connection or service reaches a live host.
 """
-import re
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -27,20 +26,15 @@ class _SSHClient:
         self.failure = failure
         self.code = code
         self.output = output
-        self.boundary = b""
         self.communications = 0
         self.cleaned = False
 
-    async def _settle(self):
+    async def communicate(self):
         self.communications += 1
         if self.failure is not None:
             raise self.failure
         self.returncode = self.code
-        return self.output.encode()
-
-    async def communicate(self):
-        stdout = await self._settle()
-        return self.boundary + stdout, b""
+        return self.output.encode(), None
 
     async def cleanup(self):
         assert self.returncode is None
@@ -70,13 +64,7 @@ def _fake_clients(monkeypatch, *clients):
         assert kwargs["stdout"] is ssh.asyncio.subprocess.PIPE
         if clients[0] is not clients[-1] and clients[0].communications:
             assert clients[0].cleaned, "retry must follow timeout cleanup"
-        client = next(pending)
-        if kwargs["stderr"] is ssh.asyncio.subprocess.PIPE:
-            # The remote shell prints this invocation's boundary before the file text.
-            marker = re.search(r"printf '\\n(odin-reply-[0-9a-f]+)\\n'", args[-1])
-            assert marker is not None
-            client.boundary = f"\n{marker[1]}\n".encode()
-        return client
+        return next(pending)
 
     async def cleanup(proc, **kwargs):
         assert proc in clients
