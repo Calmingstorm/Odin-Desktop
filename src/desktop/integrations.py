@@ -17,13 +17,15 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
-from ruamel.yaml.scalarstring import SingleQuotedScalarString
+from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
 from ..config.persistence import (
     _config_file_lock,
     _dump_atomic,
     _flatten,
+    _has_placeholder,
     _load_document,
+    _startup_view,
     _yaml11_safe,
     keep_placeholders,
     resolve_submitted,
@@ -86,57 +88,47 @@ def _name_for(url: str) -> str:
     return urlparse(_public_url(url))._replace(query="", fragment="").geturl()
 
 
-class _RowText(WebhookTextPatch):
-    """Odin's text editor, for two layouts more."""
+def _row_values(fields):
+    """Quote text templates by spelling, never by today's expansion.
 
-    def _replace_value(self, key, value, replacement):
-        """Also a list that starts in its key's own column, as every ordinary settings save
-        writes one: the new list, on one line, cannot start there."""
-        super()._replace_value(key, value, replacement)
-        if value.start_mark.column == key.start_mark.column:
-            self._splice(value.start_mark.index, value.start_mark.index, "  ")
-
-    def _indented(self, value, indent):
-        """Also a new row for a list indented by one space: less than the row has by itself."""
-        lines = super()._indented(value, max(indent, 0))
-        return lines if indent >= 0 else "".join(
-            line[-indent:] for line in lines.splitlines(keepends=True))
+    Braces need quotes in flow rows. In any layout a quoted template keeps
+    whitespace and literal quotes in the binding, even when it changes later.
+    """
+    return _yaml11_safe({
+        key: DoubleQuotedScalarString(value)
+        if key in ("name", "url") and isinstance(value, str) and _has_placeholder(value)
+        else value
+        for key, value in fields.items()
+    })
 
 
 def write_rows(path, edits, added=None, removed=None):
     """Change webhooks in the file by their place there, and nothing else. The caller has its lock.
 
-    As in Odin the text itself is edited: the writer of the other settings would take along the
-    comments after a list or a row it replaces. And YAML anchors are refused: through one, a
-    change would reach another row. Odin's own patch_webhook_targets looks for a row by its ID,
-    which a second row can have too.
+    Odin's patch_webhook_targets looks for a row by ID, which a second row can have too.
+    Use its source editor by index instead, retaining untouched rows and their comments.
     """
     path = path.resolve()  # a linked settings file stays a link
     document, mode = _load_document(path)
     with path.open(newline="") as stream:
         text = stream.read()
-    source = _RowText(text)
-    edits = {place: _yaml11_safe(edit) for place, edit in edits.items()}
+    source = WebhookTextPatch(text)
+    edits = {place: _row_values(edit) for place, edit in edits.items()}
     if document.get("outbound_webhooks") is None:
         document["outbound_webhooks"] = CommentedMap()
     if document["outbound_webhooks"].get("targets") is None:
         document["outbound_webhooks"]["targets"] = CommentedSeq()
     rows = document["outbound_webhooks"]["targets"]
     for place, edit in edits.items():
-        for field, value in edit.items():
-            if rows[place].fa.flow_style() and isinstance(value, str) and "${" in value:
-                # In a row on one line the brace would start a map. Elsewhere no quotes: with
-                # them, an apostrophe in a later value would stop the next start.
-                edit[field] = SingleQuotedScalarString(value)
-            rows[place][field] = edit[field]
-        source.update(place, edit)
+        source.update(place, edit, old_events=rows[place].get("events"))
+        rows[place].update(edit)
     written = {place - (removed is not None and place > removed): edit
                for place, edit in edits.items()}
     if removed is not None:
         del rows[removed]
         source.delete(removed)
     if added is not None:
-        added = written[len(rows)] = _yaml11_safe(added)
+        added = written[len(rows)] = _row_values(added)
         rows.append(CommentedMap(added))
         source.append(added)
     source.validate(document)
@@ -400,15 +392,20 @@ class IntegrationsService:
             live = deepcopy(self.settings.config.outbound_webhooks.targets)
             return live, [{}] * len(live)
         try:
-            document, _ = _load_document(self.settings.paths.config_file)
+            path = self.settings.paths.config_file
+            document, _ = _load_document(path)
             section = document.get("outbound_webhooks", {})
             if not isinstance(section, dict):
                 raise ValueError("invalid outbound webhook section")
             values = section.get("targets", [])
             if not isinstance(values, list):
                 raise ValueError("invalid outbound webhook targets")
-            rows = [OutboundWebhookTarget.model_validate(resolve_submitted(value))
-                    for value in values]
+            # A bare binding can itself contain YAML quotes. Derive identity from
+            # the address startup actually read, not a second string substitution.
+            saved = _startup_view(path.read_text()).get("outbound_webhooks", {}).get("targets", [])
+            if len(saved) != len(values):
+                raise ValueError("webhook positions changed during expansion")
+            rows = [OutboundWebhookTarget.model_validate(value) for value in saved]
             if any(row.secret or urlparse(row.url).username is not None for row in rows):
                 raise ValueError("saved credentials require keyring storage")
             return rows, values
