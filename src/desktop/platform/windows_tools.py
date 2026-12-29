@@ -250,21 +250,23 @@ def check_host_inventory_compat(tools_config: Any) -> DiagnosticResult:
 def validate_host_details(alias: Any, body: Mapping[str, Any]) -> dict[str, Any]:
     from ...tools.hosts.control import validate_host_details as validate
 
-    if not is_local_address(str(body.get("address", "")).strip()):
+    raw_address = body.get("address", "")
+    if not is_local_address(str(raw_address).strip()):
         return getattr(validate, "linux_original", validate)(alias, body)
-    # Keep the local account spellings accepted by the Windows app before SSH PCs.
-    from src.tools.hosts.control import HostTrustError, _ALIAS_RE, _HOSTNAME_RE, _USER_RE, _clean_line, ipaddress, scrub_output_secrets  # noqa: E501, I001
+    # Only localhost and the two loopback literals reach here. Keep the local
+    # account spellings accepted by the Windows app before SSH PCs.
+    from src.tools.hosts.control import (
+        _ALIAS_RE,
+        _USER_RE,
+        HostTrustError,
+        _clean_line,
+        scrub_output_secrets,
+    )
+
     name = _clean_line(alias, "alias", 64, required=True)
     if not _ALIAS_RE.fullmatch(name) or name.startswith("-"):
         raise HostTrustError("alias must start with a letter and use letters, digits, . _ or -")
-    address = _clean_line(body.get("address", ""), "address", 253, required=True)
-    if address.startswith("-") or any(char in address for char in "[]/@ "):
-        raise HostTrustError("address is not a plain hostname or IP address")
-    try:
-        ipaddress.ip_address(address)
-    except ValueError:
-        if not _HOSTNAME_RE.fullmatch(address):
-            raise HostTrustError("address is not a valid hostname or IP address")
+    address = _clean_line(raw_address, "address", 253, required=True)
     ssh_user = _clean_line(body.get("ssh_user", "root"), "ssh_user", 64, required=True)
     if not _USER_RE.fullmatch(ssh_user) or ssh_user.startswith("-"):
         raise HostTrustError("ssh_user is invalid")

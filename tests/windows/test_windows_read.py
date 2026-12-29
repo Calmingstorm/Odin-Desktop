@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import codecs
 import hashlib
 import json
 from pathlib import Path
@@ -60,6 +61,34 @@ async def test_a_local_windows_path_reads_numbered_lines(tmp_path):
     result = await handle_read_file(fake, {"path": str(path), "host": "localhost"})
     assert result == ("1: alpha\r\n2: beta\r\n\n[returned 1-2]", 0)
     assert calls == []  # no shell for a local read
+
+
+@pytest.mark.parametrize(("mark", "encoding"), [
+    (codecs.BOM_UTF16_LE, "utf-16-le"),
+    (codecs.BOM_UTF16_BE, "utf-16-be"),
+    (codecs.BOM_UTF32_LE, "utf-32-le"),
+], ids=["utf16le", "utf16be", "utf32le"])
+async def test_numbered_read_decodes_marked_text_before_selecting_lines(tmp_path, mark, encoding):
+    path = tmp_path / "report.txt"
+    path.write_bytes(mark + "heading\r\n雪 𝄞\r\nend".encode(encoding))
+    fake, calls = tool()
+    result = await handle_read_file(fake, {
+        "host": "localhost", "path": str(path), "start_line": 2, "lines": 1,
+    })
+    assert result == ("2: 雪 𝄞\r\n\n[returned 2-2, continue at start_line=3]", 0)
+    assert calls == []
+
+
+async def test_local_read_stops_if_alias_now_leases_a_remote_host(tmp_path, monkeypatch):
+    path = tmp_path / "local.txt"
+    path.write_text("local contents")
+    fake, calls = tool()
+    fake._acquire_host = lambda alias: Lease("192.0.2.10")
+    monkeypatch.setattr(windows_read, "read_local", lambda *a, **kw: pytest.fail("opened locally"))
+    assert await handle_read_file(fake, {"host": "desk", "path": str(path)}) == (
+        "Host changed before read_file: desk", 1,
+    )
+    assert calls == []
 
 
 async def test_raw_mode_frames_the_exact_utf8_content(tmp_path):

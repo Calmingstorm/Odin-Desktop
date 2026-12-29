@@ -334,6 +334,34 @@ async def rendered(envelope, monkeypatch):
                                            "patch_text": patch("*** Add File: a", "+a")})
 
 
+async def test_disk_full_publishing_inside_a_new_folder_rolls_back_the_patch(
+        tmp_path, transaction, monkeypatch):
+    from src.desktop.platform import windows_patch
+
+    original = tmp_path / "keep.txt"
+    original.write_bytes(b"before\r\n")
+    plan = patch("*** Update File: keep.txt", "@@", "-before", "+after",
+                 "*** Add File: fresh/new.txt", "+new")
+
+    # Only the second publication is inside a patch-created parent. A real
+    # refusal must not be retried as if Windows didn't know the rename class.
+    published = []
+
+    def disk_full(*args):
+        published.append(original.read_bytes())
+        return ctypes.c_int32(0xC000007F).value  # STATUS_DISK_FULL
+
+    monkeypatch.setattr(win32, "NtSetInformationFile", disk_full)
+    result = windows_patch.envelope(transaction.apply_patch, transaction.shim, str(tmp_path),
+                                    json.dumps(transaction.apply_patch.parse_patch(plan)))
+    text, code = await rendered(result, monkeypatch)
+    assert published == [b"after\r\n"]
+    assert code == 1 and "commit failed; rollback completed" in text, text
+    assert "WinError 112" in text and "new.txt" in text
+    assert list(tmp_path.iterdir()) == [original]
+    assert original.read_bytes() == b"before\r\n"
+
+
 @pytest.mark.parametrize("deny, reason", [("privacy", "could not be made private"),
                                           ("inspection", "could not be inspected")])
 async def test_an_unverified_artifact_never_hides_an_incomplete_rollback(
