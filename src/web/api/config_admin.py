@@ -2,6 +2,8 @@
 
 Require scoped settings/setup, secure durable publication, desired-versus-live
 truth, consent revisions and supervised restart. No transport configuration.
+Desktop's settings owner stores mail credentials in the profile keyring;
+there is no HTTP password writer or login route here.
 """
 import hashlib
 import json
