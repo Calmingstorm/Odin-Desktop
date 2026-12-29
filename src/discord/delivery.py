@@ -64,6 +64,8 @@ TOOL_STATUS_LABELS: dict[str, str] = {
     "skill_status": "Checking a skill",
     "read_conversation": "Reading the conversation",
     "generate_image": "Bothering the GPU",
+    "generate_audio": "Making some noise",
+    "audio_library": "Auditioning voices",
     "manage_list": "Managing a list",
 }
 

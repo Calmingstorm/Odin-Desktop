@@ -512,35 +512,6 @@ def audit_logger_init(self, path=None, *, hmac_key="", classify_failures=True,
         self.durability_degraded = True
 
 
-def _audit_lines(path, flush: bool) -> list[str]:
-    """Read the log through its verified handle; with ``flush``, flush that handle too."""
-    path = Path(path)
-    with held(path.parent) as chain, open_stream(
-            chain, path.name, "r+" if flush else "r", encoding="utf-8") as stream:
-        lines = stream.readlines()
-        if flush:
-            os.fsync(stream.fileno())
-        return lines
-
-
-def _verify_audit(path, key: str) -> dict:
-    """``verify_log``, reading through the verified handle."""
-    from src.audit.signer import verify_segment
-
-    path = Path(path)
-    if not os.path.lexists(path):
-        return {"valid": True, "total": 0, "verified": 0, "unsigned_prefix": 0,
-                "first_bad": None, "error": None}
-    try:
-        with held(path.parent) as chain, open_stream(chain, path.name, "rb") as handle:
-            result = verify_segment(handle, os.fstat(handle.fileno()).st_size, key)
-    except Exception as exc:
-        return {"valid": False, "total": 0, "verified": 0, "unsigned_prefix": 0,
-                "first_bad": None, "error": str(exc)}
-    result.pop("reason", None)
-    return result
-
-
 def _hold_or_error(folder):
     """The held folder, or the error that stops holding it (reported per generation)."""
     try:
@@ -555,7 +526,7 @@ def _verified_generation(chain, path):
     return open_stream(chain, path.name, "rb")
 
 
-async def audit_append_durable(self, line: str) -> None:
+def audit_append_durable(self, line: str) -> None:
     """Linux's durable append, with its I/O under the held folder.
 
     The log is opened (created if missing) and verified through its handle before
@@ -575,11 +546,11 @@ async def audit_append_durable(self, line: str) -> None:
                 self.repair_required = True
                 raise OSError("Audit intent durability unproven")
             intent = True
-            written = await asyncio.to_thread(f.write, line)
+            written = f.write(line)
             if written != len(line):
                 raise OSError("Short audit append")
-            await asyncio.to_thread(f.flush)
-            await asyncio.to_thread(os.fsync, f.fileno())
+            f.flush()
+            os.fsync(f.fileno())
         # Durable retirement (rename by handle, flush), not unlink + folder fsync.
         _retire_marker(self._repair_marker)
     except BaseException:
@@ -859,74 +830,68 @@ def _windows_resolve_workspace(*args, **kwargs):
 
 
 # Lifted from the Linux original.
-async def audit_initialize_chain(self) -> None:
-    """Report historical breaks, but resume from the actual settled tail.
+def audit_initialize_chain(self) -> None:
+    """Read, settle and verify one held generation in the locked disk worker."""
+    from src.audit.logger import GENESIS_HASH, json, log, os, verify_segment  # noqa: I001
 
-    Integrity and append settlement are independent: old tamper evidence
-    must not stop recording new actions. Only an uncertain tail fences
-    writes. A restart can settle a stale intent without rewriting history.
-    """
-    from src.audit.logger import GENESIS_HASH, json, log, os  # noqa: I001
-    async with self._persist_lock:
-        if self._chain_initialized:
-            return
-        if not os.path.lexists(self.path):
-            self._chain_initialized = True
-            return
-        try:
-            # Windows: read, and flush when a repair is due, through the verified handle.
-            lines = await asyncio.to_thread(_audit_lines, self.path, self.repair_required)
-        except Exception as exc:
-            # An unreadable file proves neither a broken chain nor a torn
-            # append. Retry initialization before the next persist.
-            self.durability_degraded = True
-            log.error("Audit tail unavailable (%s); durability=degraded", type(exc).__name__)
-            return
-
-        if self._signer:
-            result = await asyncio.to_thread(
-                _verify_audit, self.path, self._signer._key.decode())
-            self._historical_break = not result["valid"]
-            if self._historical_break:
-                log.error(
-                    "Audit historical chain break at line %s; durability=degraded; "
-                    "resuming from the actual tail", result["first_bad"],
-                )
-        self.durability_degraded = self._historical_break
-        try:
-            predecessor = GENESIS_HASH
-            # Do not stop at the first historical verification failure: the
-            # next append links to the tail actually present on disk.
-            for line in reversed(lines):
-                if not line.strip():
-                    continue
-                if not line.endswith("\n"):
-                    raise ValueError("Unsettled audit tail")
-                entry = json.loads(line)
-                tail_hmac = entry.get("_hmac") if isinstance(entry, dict) else None
-                if isinstance(tail_hmac, str) and tail_hmac:
-                    predecessor = tail_hmac
-                break
-            if self._signer:
-                self._signer.prev_hmac = predecessor
-        except Exception as exc:
-            log.error(
-                "Audit tail unsettled (%s); durability=repair_required", type(exc).__name__,
-            )
-            self._quarantine_uncertain_append()
-        else:
-            if self.repair_required:
-                try:
-                    # Windows settlement: marker ensured, retired, every tombstone flushed.
-                    _settle_repair(self._repair_marker)
-                except OSError:
-                    self._quarantine_uncertain_append()
-                else:
-                    self.repair_required = False
-                    log.info(
-                        "Cleared stale audit append marker; tail is complete and parseable",
-                    )
+    if not os.path.lexists(self.path):
         self._chain_initialized = True
+        return
+    try:
+        mode = "r+" if self.repair_required else "r"
+        with held(self.path.parent) as chain, open_stream(
+                chain, self.path.name, mode, encoding="utf-8") as f:
+            lines = f.readlines()
+            if self.repair_required:
+                os.fsync(f.fileno())
+            if self._signer:
+                f.seek(0)
+                result = verify_segment(
+                    f.buffer, os.fstat(f.fileno()).st_size, self._signer._key,
+                )
+                self._historical_break = not result["valid"]
+                if self._historical_break:
+                    log.error(
+                        "Audit historical chain break at line %s; durability=degraded; "
+                        "resuming from the actual tail", result["first_bad"],
+                    )
+    except Exception as exc:
+        # Retry initialization before the next append.
+        self.durability_degraded = True
+        log.error("Audit tail unavailable (%s); durability=degraded", type(exc).__name__)
+        return
+    self.durability_degraded = self._historical_break
+    try:
+        predecessor = GENESIS_HASH
+        # Resume from the actual tail even after a historical break.
+        for line in reversed(lines):
+            if not line.strip():
+                continue
+            if not line.endswith("\n"):
+                raise ValueError("Unsettled audit tail")
+            entry = json.loads(line)
+            tail_hmac = entry.get("_hmac") if isinstance(entry, dict) else None
+            if isinstance(tail_hmac, str) and tail_hmac:
+                predecessor = tail_hmac
+            break
+        if self._signer:
+            self._signer.prev_hmac = predecessor
+    except Exception as exc:
+        log.error(
+            "Audit tail unsettled (%s); durability=repair_required", type(exc).__name__,
+        )
+        self._quarantine_uncertain_append()
+    else:
+        if self.repair_required:
+            try:
+                # Windows settlement: marker ensured, retired, every tombstone flushed.
+                _settle_repair(self._repair_marker)
+            except OSError:
+                self._quarantine_uncertain_append()
+            else:
+                self.repair_required = False
+                log.info("Cleared stale audit append marker; tail is complete and parseable")
+    self._chain_initialized = True
 
 
 # Lifted from the Linux original.

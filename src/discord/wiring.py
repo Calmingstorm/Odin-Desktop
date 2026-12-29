@@ -202,6 +202,12 @@ async def shutdown_services(bot) -> None:
             await _image_backend.close()
         except Exception:
             log.exception("Error closing image backend")
+    _sound = getattr(_components, "sound_tools", None)
+    if _sound is not None:
+        try:
+            await _sound.studio.close()
+        except Exception:
+            log.exception("Error closing sound backend")
 
     browser = getattr(bot, "browser_manager", None)
     if browser is not None:
