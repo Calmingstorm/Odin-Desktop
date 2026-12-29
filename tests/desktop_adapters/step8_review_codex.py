@@ -74,8 +74,13 @@ HUNK_AUTHORITY = ("Odin v4.16.0, v4.27.0 and v4.38.0 test edits mirrored for Des
 AUDIO_INPUT_SOURCE = '{"url": URL, "start_s": 0, "end_s": 2, "question": "Describe the sound"}'
 REMOVED = frozenset({"purge_messages", "set_permission", "read_channel", "add_reaction", "create_poll"})
 NEW_INPUT = {"limit": 10}
+SOUND_INPUTS = {
+    "generate_audio": {"description": "fixture", "seconds": 1.5, "post": False,
+                       "sections": [{"description": "fixture", "start": 0, "end": 1.5}]},
+    "audio_library": {"action": "voices", "search": "fixture"},
+}
 MATRIX_BEFORE_SHA256 = "96af24f8e2b4f7d499fa0c8c7f0b8fa77600552871bc1109b85169e8ae736c43"
-MATRIX_AFTER_SHA256 = "181d2298c16b4e5b0996e8030cdf5787a1785b50124666343b3649e2acb06cee"
+MATRIX_AFTER_SHA256 = "cb40d035476b9b293517e3f915a12830a00b288ce1828237721578333acd728a"
 CORPUS_SELECTIONS = {"test_codex_replay_matrix": None}
 CORPUS_EXCLUSIONS = {}
 PARAMETER_RETIREMENTS = {
@@ -132,6 +137,9 @@ def _desktop_matrix(original):
     at = [ast.literal_eval(k) for k in after.value.keys].index("analyze_image") + 1
     after.value.keys.insert(at, ast.Constant("analyze_audio"))
     after.value.values.insert(at, ast.parse(AUDIO_INPUT_SOURCE, mode="eval").body)
+    at = [ast.literal_eval(k) for k in after.value.keys].index("generate_image") + 1
+    after.value.keys[at:at] = [ast.Constant(name) for name in SOUND_INPUTS]
+    after.value.values[at:at] = [ast.parse(repr(v), mode="eval").body for v in SOUND_INPUTS.values()]
     if digest(dump(after).encode()) != MATRIX_AFTER_SHA256:
         raise ValueError("Codex exact approved input matrix hash mismatch")
     return after
@@ -252,6 +260,13 @@ def evidence(module, original, tree):
         "supplied": audio_input, "expected": audio_input, "error": False, "literal": None,
         "parameters": [{"path": path, "disposition": "added"} for path in ("chat", "agent")],
     })
+    for name, value in SOUND_INPUTS.items():
+        dispositions.append({
+            "label": "builtin-" + name, "tool": name, "disposition": "added",
+            "reason": "Odin 4.44 Sound matrix row",
+            "supplied": value, "expected": value, "error": False, "literal": None,
+            "parameters": [{"path": path, "disposition": "added"} for path in ("chat", "agent")],
+        })
     return {
         "path": PATH,
         "source_sha256": SOURCE_SHA256,
@@ -266,7 +281,7 @@ def evidence(module, original, tree):
         "original_executions": 2 * len(original_cases) + 3,
         "retained_original_executions": 2 * (len(original_cases) - len(REMOVED)) + 3,
         "retired_original_executions": 2 * len(REMOVED),
-        "added_executions": 4,
+        "added_executions": 8,
         "documentation_catalog_names": sorted(documentation),
         "case_dispositions": dispositions,
         "non_matrix_parameter_dispositions": [
@@ -277,10 +292,12 @@ def evidence(module, original, tree):
         "approved_matrix_delta": {
             "before_sha256": MATRIX_BEFORE_SHA256, "after_sha256": MATRIX_AFTER_SHA256,
             "retired_labels": ["builtin-" + name for name in sorted(REMOVED)],
-            "added_labels": ["builtin-read_conversation", "builtin-analyze_audio"],
-            "added_inputs": {"read_conversation": NEW_INPUT, "analyze_audio": audio_input},
+            "added_labels": ["builtin-read_conversation", "builtin-analyze_audio",
+                             "builtin-generate_audio", "builtin-audio_library"],
+            "added_inputs": {"read_conversation": NEW_INPUT, "analyze_audio": audio_input,
+                             **SOUND_INPUTS},
             "equality_assertion_changed": False,
-            "contract": "unchanged equality assertion compares 64 fixture names to real Desktop documentation catalog",
+            "contract": "unchanged equality assertion compares 66 fixture names to real Desktop documentation catalog",
         },
         "matrix_cases": len(cases),
         "matrix_executions": 2 * len(cases),
