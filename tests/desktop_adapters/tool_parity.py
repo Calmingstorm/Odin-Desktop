@@ -25,6 +25,8 @@ RENAMED = {"read_channel": "read_conversation"}
 DESKTOP_ORDER = [RENAMED.get(n, n) for n in EXPECTED_TOOL_ORDER if n not in REMOVED]
 # Odin 4.33.0 (PR #835): analyze_audio, the new built-in, follows analyze_image.
 DESKTOP_ORDER.insert(DESKTOP_ORDER.index("analyze_image") + 1, "analyze_audio")
+sound_index = DESKTOP_ORDER.index("generate_image") + 1
+DESKTOP_ORDER[sound_index:sound_index] = ["generate_audio", "audio_library"]
 REPINNED_TOOL_HASHES = {
     "post_file": "13e3821eb39f5d76",  # C: post_file row; Odin 4.24.0 (#737): attachment source
     "generate_file": "11fc964044da81c5",  # C: generate_file row
@@ -37,8 +39,11 @@ REPINNED_TOOL_HASHES = {
     "generate_image": "52ce55c45ed09b71",  # C: generate_image row
     "get_tool_output": "a609788647e5c081",  # C: get_tool_output row; Odin 4.19.1: up to 24 hours; 4.33.0: audio pages
     "read_conversation": "8b9fa51606740965",  # C: read_channel rename + interface
-    "manage_list": "2142fd3e97fa29c0",  # Odin 4.14 #641: delete removes a list; clear only empties it
-    "apply_patch": "ef2d5df0f3e3b668",  # Odin 4.15 #655/#657: Linux/macOS no-replace, case-only moves
+    "manage_list": "d1691ca24100640f",  # #903: shared_only
+    "apply_patch": "62e4d5a6b3f0b13f",  # Windows hosts
+    "generate_audio": "d91ae834aeff7810",  # #936, #944
+    "audio_library": "829b9dacc8556c46",
+    "email_read": "dca9d08fd2c418b6",  # #910: HTML mail as text, optional links
     "validate_action": "30730425312ab5f3",  # Odin 4.15 #655: launchd targets and states
     "send_to_agent": "2a52cd55271a3b46",  # Odin 4.19: interim reports use report_to_parent; 4.41.0 (#771): an ID, not a label
     "search_audit": "8d5b6526775ad71f",  # Odin 4.20.0 (PR #671): one result per call; 4.37.0 (#819): two limits
@@ -57,7 +62,8 @@ assert set(REPINNED_TOOL_HASHES) == {
     "get_tool_output", "read_conversation", "manage_list", "apply_patch", "validate_action",
     "send_to_agent", "search_audit", "kill_agent", "wait_for_agents", "analyze_audio",
     "parse_time", "browser_read_page", "fetch_url", "analyze_pdf",
-}, "Only the reviewed twenty-three definitions may be re-pinned"
+    "generate_audio", "audio_library", "email_read",
+}, "Only the reviewed twenty-six definitions may be re-pinned"
 DESKTOP_TOOL_HASHES = {
     RENAMED.get(n, n): h for n, h in EXPECTED_TOOL_HASHES.items() if n not in REMOVED
 }
@@ -94,7 +100,7 @@ REVIEWED_SUBSTITUTIONS = (
         return catalog_names(**config_kwargs)'''),
     ("len(names) == len(EXPECTED_TOOL_ORDER) - len(self.GATED)", "len(names) == len(DESKTOP_ORDER) - len(self.GATED)"),
     # Odin 4.33.0 (PR #835): analyze_audio is offered only with a listening provider, like email.
-    ('GATED = {"email_send", "email_search", "email_read",', 'GATED = {"email_send", "email_search", "email_read", "analyze_audio",'),
+    ('GATED = {"email_send", "email_search", "email_read",', 'GATED = {"email_send", "email_search", "email_read", "analyze_audio", "generate_audio", "audio_library",'),
     ("assert get_tool_definitions() is baseline", "assert get_tool_definitions() == baseline"),
     ('''        first = get_tool_definitions()
         assert get_tool_definitions() is first, "cache must return the same object"''',
