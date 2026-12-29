@@ -2243,6 +2243,7 @@ class ToolLoopRunner:
                             ),
                             cancel_event=st._cancel,
                             on_wait=_on_wait,
+                            throttle_observer=self._chat_throttle_observer(st),
                         )
                         from ..usage.provenance import apply_accepted_usage
 
@@ -3403,6 +3404,10 @@ class ToolLoopRunner:
         except Exception as audit_err:
             log.warning("Audit log failed for %s: %s", tool_name, audit_err)
 
+    def _chat_throttle_observer(self, st):
+        publish = getattr(self, "_record_throttle", None)
+        return (lambda event: publish(st.message, event)) if publish is not None else None
+
     async def _run_one_tool_with_timeout(
         self,
         st: _ChatTurn,
@@ -3423,7 +3428,8 @@ class ToolLoopRunner:
             )
         if block.name == "generate_image":
             route = ThrottleRoute(self._llm_gateway.recovery_policy().deadline_seconds,
-                                  step_deadline=time.monotonic() + t, cancel_event=st._cancel)
+                                  step_deadline=time.monotonic() + t, cancel_event=st._cancel,
+                                  observer=self._chat_throttle_observer(st))
             with throttle_scope(route):
                 tool_task = asyncio.create_task(self._run_one_tool(st, block))
         else:

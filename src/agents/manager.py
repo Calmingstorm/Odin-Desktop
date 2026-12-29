@@ -398,6 +398,8 @@ class AgentInfo:
     generation_last_wire_at: float | None = None
     generation_last_substantive_at: float | None = None
     generation_throttle_until: float | None = None  # monotonic, never serialized
+    throttle_changed: Callable[[], None] | None = field(default=None, repr=False, compare=False)
+    retry_at: float | None = None  # fixed wall-clock estimate for Desktop Work
     generation_attempt: int = 0
     generation_discarded_text_chars: int = 0
     generation_discarded_tool_argument_chars: int = 0
@@ -513,13 +515,24 @@ class AgentInfo:
         self.phase = phase
         self.phase_started_at = self.last_activity = time.time()
         self.phase_deadline = deadline
-        self.generation_throttle_until = None
+        self._set_throttle(None)
         if phase == "generating":
             self.generation_last_wire_at = None
             self.generation_last_substantive_at = None
             self.generation_attempt = 0
             self.generation_discarded_text_chars = 0
             self.generation_discarded_tool_argument_chars = 0
+
+    def _set_throttle(self, seconds: float | None) -> None:
+        if seconds is None and self.generation_throttle_until is None:
+            return
+        self.generation_throttle_until = None if seconds is None else time.monotonic() + seconds
+        self.retry_at = None if seconds is None else time.time() + seconds
+        if self.throttle_changed is not None:
+            try:
+                self.throttle_changed()
+            except Exception:
+                log.debug("Could not publish agent wait", exc_info=True)
 
     def observe_generation_progress(self, event) -> None:
         """Record transport telemetry without mutating model-visible state."""
@@ -530,10 +543,12 @@ class AgentInfo:
             self.generation_last_wire_at = now
             self.generation_last_substantive_at = now
         elif event.kind == "throttle":
-            self.generation_throttle_until = time.monotonic() + event.wait_seconds
+            self._set_throttle(event.wait_seconds)
+        elif event.kind == "throttle_end":
+            self._set_throttle(None)
         elif event.kind == "retry":
             # Count actual physical attempts across outer recovery calls too.
-            self.generation_throttle_until = None
+            self._set_throttle(None)
             self.generation_attempt += 1
         elif event.kind == "discarded":
             self.generation_discarded_text_chars += event.discarded_text_chars

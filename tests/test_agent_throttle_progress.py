@@ -3,7 +3,7 @@
 import asyncio
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -12,7 +12,8 @@ from src.discord.native_tools import agents_tasks
 from src.llm.progress import GenerationProgress
 from tests.test_agent_context_overflow import _messages, _overflow_error
 from tests.test_agent_transcript_contract import agent
-from tests.test_native_agents_tasks import _cfg, _fake_gateway, _message, _tools
+from tests.test_desktop_agent_reports import _Admission
+from tests.test_native_agents_tasks import _cfg, _fake_gateway, _tools
 
 
 def test_throttle_countdown_does_not_count_as_generation_progress(monkeypatch):
@@ -72,8 +73,16 @@ async def test_spawned_wait_visible_until_cancelled(monkeypatch, stop):
     tools = _tools(
         get_config=lambda: cfg, llm_gateway=_fake_gateway(client), agent_manager=registry,
     )
-    message = _message()
-    message.id = 123
+    tools._background_admission = _Admission()
+    tools._background_admission.queue_background_finish = MagicMock()
+    tools._publish_background = AsyncMock()
+    tools._work_service = MagicMock()
+    tools._work_service.control_native = AsyncMock(
+        side_effect=lambda _msg, _kind, aid, _action, **kw: registry.kill(aid),
+    )
+    message = SimpleNamespace(id="123", request_id="123", conversation_id="42", owner_id="7",
+                              owner_name="Owner", channel=SimpleNamespace(id="42"),
+                              author=SimpleNamespace(id="7"))
     receipt = await tools._handle_spawn_agent(message, {"label": "worker", "goal": "work"})
     assert "spawned" in receipt
     worker = next(iter(registry._agents.values()))
@@ -93,7 +102,7 @@ async def test_spawned_wait_visible_until_cancelled(monkeypatch, stop):
         assert worker.status == "running" and worker.iteration_count == 1
         assert worker.messages == [{"role": "user", "content": "work"}]
         if stop == "kill_agent":
-            await tools._handle_kill_agent({"agent_id": worker.id})
+            await tools._handle_kill_agent(message, {"agent_id": worker.id})
         elif stop == "stop_turn":
             assert registry.kill_for_turn("123") == [worker.id]
         else:

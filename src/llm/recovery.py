@@ -184,13 +184,14 @@ async def generate_with_recovery(
     generation_client=None,
     wait_on_throttle: bool = False,
     step_deadline: float | None = None,
+    throttle_observer=None,
 ) -> T:
     """Hold one concrete client generation through all attempts and backoff."""
     lease = getattr(generation_client, "generation_lease", None)
     async with lease() if lease else contextlib.nullcontext():
         budget = policy.deadline_seconds if deadline_seconds is None else deadline_seconds
         with throttle_scope(ThrottleRoute(budget, wait_first=wait_on_throttle,
-                                          step_deadline=step_deadline)):
+                                          step_deadline=step_deadline, observer=throttle_observer)):
             return await _generate_with_recovery(
                 attempt, policy=policy, breaker=breaker, deadline_seconds=deadline_seconds,
                 cancel_event=cancel_event, on_wait=on_wait, retry_circuit_open=retry_circuit_open,

@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
-ProgressKind = Literal["wire", "substantive", "retry", "discarded", "throttle"]
+ProgressKind = Literal["wire", "substantive", "retry", "discarded", "throttle", "throttle_end"]
 
 
 @dataclass(frozen=True, slots=True)

@@ -44,17 +44,22 @@ class ThrottleRoute:
             self.model.abandon(self.admission)
         emit_progress(observer or self.observer,
                       GenerationProgress("throttle", "codex", wait_seconds=seconds))
-        if self.cancel_event is None:
-            await sleep(seconds)
-        else:
-            # Image tools must not be cancelled during an ambiguous delivery.
-            # A clear refusal, on the other hand, is safe to stop immediately.
-            try:
-                await wait_for(self.cancel_event.wait(), seconds)
-            except TimeoutError:
-                pass
+        try:
+            if self.cancel_event is None:
+                await sleep(seconds)
             else:
-                raise CodexThrottleError("Stopped during Codex throttle", provider="codex")
+                # Image tools must not be cancelled during an ambiguous delivery.
+                # A clear refusal, on the other hand, is safe to stop immediately.
+                try:
+                    await wait_for(self.cancel_event.wait(), seconds)
+                except TimeoutError:
+                    pass
+                else:
+                    raise CodexThrottleError("Stopped during Codex throttle", provider="codex")
+        finally:
+            # Images have no stream retry event. Always retire the displayed wait,
+            # including on Stop, a retired pool or a failed half-open admission.
+            emit_progress(observer or self.observer, GenerationProgress("throttle_end", "codex"))
         self.remaining -= seconds
         del self.retry_at[key]
         if self.model is not None:
