@@ -100,10 +100,10 @@ describe('attachment manager against the fixture core', () => {
 
 describe('recording reconnect', () => {
   // The development fixture does not implement the real core's client_attachment_id binding or tombstones.
-  function recording(lose: 'check' | 'begin' | 'commit' = 'commit') {
+  function recording(lose: 'check' | 'begin' | 'commit' | 'throw' = 'commit') {
     const calls: Array<{ method: string; params: Record<string, unknown>; id?: string }> = []
     const events = new EventEmitter()
-    let active = true
+    let active: string | null = 'u1'
     const core = {
       on: events.on.bind(events),
       async request(method: string, params: Record<string, unknown> = {}, id?: string): Promise<Settled> {
@@ -112,10 +112,11 @@ describe('recording reconnect', () => {
           return { ok: false, error: { code: 'no_receipt', message: 'Lost again', disposition: 'outcome_unknown' } }
         }
         if (method === 'attachments.begin') return active
-          ? { ok: true, result: { upload_id: 'u1', chunk_bytes: 8 } }
+          ? { ok: true, result: { upload_id: active, chunk_bytes: 8 } }
           : { ok: false, error: { code: 'expired', message: 'Upload is no longer available', disposition: 'rejected' } }
+        if (method === 'attachments.commit' && lose === 'throw') throw new Error('Transport closed')
         if (method === 'attachments.commit') return { ok: false, error: { code: 'no_receipt', message: 'Pending', disposition: 'outcome_unknown' } }
-        if (method === 'attachments.cancel') active = false
+        if (method === 'attachments.cancel' && params.upload_id === active) active = null
         return { ok: true, result: {} }
       }
     }
@@ -128,8 +129,44 @@ describe('recording reconnect', () => {
     const receipt = (commandId = commit()?.id, settled: Settled = {
       ok: true, result: { attachment: { ref: 'original', name: 'note.webm', mime: 'audio/webm', size: 4 } }
     }) => events.emit('receipt', { id: commandId, settled })
-    return { manager, id, upload, calls, commit, receipt, expire: () => { active = false } }
+    return { manager, id, upload, calls, commit, receipt, expire: (replacement: string | null = null) => { active = replacement } }
   }
+
+  it('offers a new attempt rather than sending an expired recording under a replacement upload ID', async () => {
+    const { upload, calls, commit, receipt, expire } = recording()
+    await waitFor(() => !!commit())
+    expire('u2')
+    receipt()
+    await expect(upload).resolves.toMatchObject({ ok: false, error: {
+      code: 'expired', message: 'The original upload is no longer available.', disposition: 'not_dispatched'
+    } })
+    expect(calls.map(({ method }) => method)).toEqual([
+      'attachments.begin', 'attachments.chunk', 'attachments.commit', 'attachments.begin', 'attachments.cancel'
+    ])
+    expect(calls.at(-1)?.params).toEqual({ upload_id: 'u1' })
+  })
+
+  it('reports the failed voice note and cancels the begun upload if committing throws', async () => {
+    const { manager, id, upload, calls } = recording('throw')
+    await expect(upload).resolves.toMatchObject({ ok: false, error: { message: "Couldn't attach note.webm." } })
+    expect(calls.at(-1)).toMatchObject({ method: 'attachments.cancel', params: { upload_id: 'u1' } })
+    await expect(manager.upload(id, 'c1')).resolves.toMatchObject({ ok: false, error: { code: 'not_found' } })
+  })
+
+  it('forgets a voice note removed before its retry starts without sending any bytes', async () => {
+    const calls: string[] = []
+    const manager = new AttachmentManager({ request: async (method) => {
+      calls.push(method)
+      return { ok: true, result: {} }
+    } }, () => ({ attachment_bytes: 1024, chunk_bytes: 8 }))
+    const staged = manager.stageBytes('note.webm', 'audio/webm', Buffer.from('take'))
+    if (!staged.ok) throw new Error('not staged')
+    await manager.cancel(staged.result.id)
+    await expect(manager.upload(staged.result.id, 'c1')).resolves.toMatchObject({
+      ok: false, error: { code: 'not_found', message: 'That attachment is gone; attach it again.' }
+    })
+    expect(calls).toEqual([])
+  })
 
   it('waits for the original commit, checks that exact upload is still active and keeps it removable', async () => {
     const { manager, id, upload, calls, commit, receipt } = recording()
