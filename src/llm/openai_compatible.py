@@ -59,6 +59,33 @@ def _refusal_code(error: object) -> str | None:
             return value.lower()
     return None
 
+
+_REFUSAL_EVENTS = ("response.refusal.delta", "response.refusal.done")
+
+
+def _stream_failure(event: dict) -> bool:
+    """Recognize explicit failure envelopes, not ordinary usage-only chunks."""
+    response = event.get("response")
+    code = event.get("code")
+    return (
+        "error" in event
+        or event.get("type") in ("error", "failed", "response.failed")
+        or event.get("status") == "failed"
+        or (isinstance(response, dict) and (
+            response.get("error") is not None or response.get("status") == "failed"
+        ))
+        or code in (
+            "server_error", "rate_limit_exceeded", "context_length_exceeded",
+            "max_context_length_exceeded",
+            "invalid_request_error", "invalid_api_key", "insufficient_quota",
+        )
+        # A vendor can supply its own code in a flat error object. A bare
+        # usage trailer has no error message; a normal chunk has choices.
+        or (not event.get("choices") and isinstance(code, str) and bool(code.strip())
+            and isinstance(event.get("message"), str) and bool(event["message"].strip()))
+    )
+
+
 _DEEPSEEK_CONTEXT_LIMIT_RE = re.compile(
     r"^This model's maximum context length is (?P<limit>[1-9][0-9]*) tokens\."
 )
@@ -762,6 +789,8 @@ class OpenAICompatibleClient(LLMProvider):
                 async for chunk in iterator:
                     yield chunk
             except (TimeoutError, aiohttp.ClientError) as exc:
+                if finish_reason == "content_filter":
+                    return  # Only optional accounting was still outstanding.
                 chars, args = counts()
                 raise CompatibleStreamError(
                     "stream stalled or connection lost",
@@ -775,6 +804,8 @@ class OpenAICompatibleClient(LLMProvider):
             emit_progress(observer, GenerationProgress("wire", self.provider_name))
             buffer += bytes(raw_chunk)
             if len(buffer) > 4 * 1024 * 1024:
+                if finish_reason == "content_filter":
+                    break
                 chars, args = counts()
                 raise CompatibleStreamError(
                     "SSE frame exceeds bounded parser limit",
@@ -801,69 +832,48 @@ class OpenAICompatibleClient(LLMProvider):
                         data_lines.append(
                             data_value[1:] if data_value.startswith(" ") else data_value
                         )
-                if event_name in {"error", "response.failed"}:
-                    try:
-                        failed = json.loads("\n".join(data_lines))
-                    except (TypeError, ValueError):
-                        failed = None
-                    refused = _refusal_code(_error_object(failed))
-                    if refused:
-                        raise LLMRequestError(
-                            f"{self.provider_name} refused the request ({refused})",
-                            provider=self.provider_name, model=self.model, code=refused,
-                        )
-                    chars, args = counts()
-                    raise CompatibleStreamError(
-                        "terminal provider error event in SSE stream",
-                        discarded_text_chars=chars, discarded_tool_argument_chars=args,
+                if finish_reason != "content_filter" and event_name in _REFUSAL_EVENTS:
+                    raise LLMRequestError(
+                        f"{self.provider_name} refused the request",
+                        provider=self.provider_name, model=self.model, code="refusal",
                     )
-                if not data_lines:
+                named_error = event_name in {"error", "response.failed", "failed"}
+                if not data_lines and not named_error:
                     continue
                 payload = "\n".join(data_lines)
-                if payload == "[DONE]":
+                if payload == "[DONE]" and not named_error:
                     done = True
                     break
                 try:
                     event = json.loads(payload)
                 except json.JSONDecodeError as exc:
+                    if finish_reason == "content_filter":
+                        continue
                     chars, args = counts()
                     raise CompatibleStreamError(
                         "malformed SSE data event",
                         discarded_text_chars=chars,
                         discarded_tool_argument_chars=args,
                     ) from exc
-                found = _error_object(event) if isinstance(event, dict) else {}
-                if (
-                    isinstance(event, dict) and not isinstance(event.get("error"), dict)
-                    and (
-                        found is not event  # a nested response.error
-                        or event.get("type") in ("error", "response.failed")
-                        or not isinstance(event.get("choices"), list)  # not a completion chunk
+                if finish_reason == "content_filter":
+                    # The text is final. Only the optional usage trailer matters.
+                    if isinstance(event, dict) and isinstance(event.get("usage"), dict):
+                        usage = event["usage"]
+                    continue
+                # An explicit refusal code is evidence even beside choices: [].
+                error = _error_object(event)
+                refused = _refusal_code(error) or _refusal_code(event)
+                if isinstance(event, dict) and event.get("type") in _REFUSAL_EVENTS:
+                    refused = "refusal"
+                if refused:
+                    raise LLMRequestError(
+                        f"{self.provider_name} refused the request ({refused})",
+                        provider=self.provider_name, model=self.model, code=refused,
                     )
-                ):
-                    # An error object in any shape (flat, typed or not, or a Responses-style
-                    # response.error) ends the stream when it is a refusal, wherever it
-                    # arrives; otherwise the stream is read on as before. A plain completion
-                    # chunk (choices, possibly empty, and usage) is never read as one.
-                    refused = _refusal_code(found)
-                    if refused:
-                        raise LLMRequestError(
-                            f"{self.provider_name} refused the request ({refused})",
-                            provider=self.provider_name, model=self.model, code=refused,
-                        )
-                if not isinstance(event, dict) or "error" in event:
+                if named_error or not isinstance(event, dict) or _stream_failure(event):
                     chars, args = counts()
-                    error = event.get("error") if isinstance(event, dict) else None
-                    if error is None:
-                        error = found  # a null error field: classify by what the event names
-                    raw_code = error.get("code") if isinstance(error, dict) else None
+                    raw_code = error.get("code")
                     code = raw_code if isinstance(raw_code, str) else None
-                    refused = _refusal_code(error)
-                    if refused:
-                        raise LLMRequestError(
-                            f"{self.provider_name} refused the request ({refused})",
-                            provider=self.provider_name, model=self.model, code=refused,
-                        )
                     if code in {"context_length_exceeded", "max_context_length_exceeded"}:
                         raise LLMContextLengthError(
                             f"{self.provider_name} context length exceeded in SSE stream",
@@ -894,6 +904,7 @@ class OpenAICompatibleClient(LLMProvider):
                         continue
                     if choice.get("index", 0) != 0:
                         continue
+                    reason = choice.get("finish_reason")
                     delta = choice.get("delta")
                     substantive = False
                     delta_text_chars = delta_argument_chars = 0
@@ -914,9 +925,16 @@ class OpenAICompatibleClient(LLMProvider):
                         value = delta.get("refusal")
                         if isinstance(value, str) and value:
                             refusal_parts.append(value)
+                            if value.strip():
+                                calls.clear()
+                                finish_reason = "refusal"
+                                done = True
+                                break
                         elif value is not None and not isinstance(value, str):
                             malformed_content = True
-                        tool_deltas = delta.get("tool_calls")
+                        tool_deltas = (
+                            None if reason == "content_filter" else delta.get("tool_calls")
+                        )
                         if tool_deltas is None:
                             tool_deltas = []
                         elif not isinstance(tool_deltas, list):
@@ -953,18 +971,31 @@ class OpenAICompatibleClient(LLMProvider):
                                 tool_argument_chars=delta_argument_chars,
                             )
                         )
-                    reason = choice.get("finish_reason")
                     if isinstance(reason, str) and reason:
-                        if reason == "error":
+                        if reason in ("error", "failed"):
                             chars, args = counts()
                             raise CompatibleStreamError(
                                 "terminal provider error in SSE stream",
                                 discarded_text_chars=chars, discarded_tool_argument_chars=args,
                             )
+                        if reason != "content_filter" and is_refusal_code(reason):
+                            raise LLMRequestError(
+                                f"{self.provider_name} refused the request ({reason})",
+                                provider=self.provider_name, model=self.model, code=reason.lower(),
+                            )
                         finish_reason = reason
+                        if reason == "content_filter":
+                            calls.clear()
+                            # Only readable partial text needs usage accounting.
+                            done = not "".join(text_parts).strip()
+                            break
+                if done:
+                    break
             if done:
                 break
 
+        if finish_reason == "content_filter":
+            done = True  # No [DONE] is required after a terminal filter decision.
         if not done and buffer.strip():
             chars, args = counts()
             raise CompatibleStreamError(
@@ -1161,6 +1192,14 @@ class OpenAICompatibleClient(LLMProvider):
         if not isinstance(text, str):
             text = ""
         finish_reason = choices[0].get("finish_reason", "stop")
+        provider = "openai_compatible" if legacy_seam else self.provider_name
+        model = None if legacy_seam else self.model
+        refusal = message.get("refusal")
+        if isinstance(refusal, str) and refusal.strip():
+            raise LLMRequestError(
+                f"{provider} refused the request",
+                provider=provider, model=model, code="refusal",
+            )
         if finish_reason == "length":
             raise LLMRequestError(
                 "openai-compatible output truncated (finish_reason=length)",
@@ -1189,14 +1228,6 @@ class OpenAICompatibleClient(LLMProvider):
                 )
             )
 
-        provider = "openai_compatible" if legacy_seam else self.provider_name
-        model = None if legacy_seam else self.model
-        refusal = message.get("refusal")
-        if not text.strip() and not tool_calls and isinstance(refusal, str) and refusal.strip():
-            raise LLMRequestError(
-                f"{provider} returned only a refusal",
-                provider=provider, model=model, code="refusal",
-            )
         if finish_reason == "content_filter" and not text.strip():
             # Nothing the user can read survived the filter (calls in a filtered
             # reply never run): a refusal, as the Codex client treats it.
