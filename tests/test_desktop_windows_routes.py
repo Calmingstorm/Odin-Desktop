@@ -69,6 +69,20 @@ async def test_enrollment_uses_the_same_pc_probe(client, routes, tmp_path, monke
     routes.local_host_test.assert_not_awaited()
 
 
+async def test_local_windows_enrollment_uses_the_local_probe(routes, tmp_path, monkeypatch):
+    monkeypatch.setattr("src.tools.hosts.control.validate_host_details",
+                        routes.validate_host_details)
+    monkeypatch.setattr(HostEnrollmentManager, "_test", routes.host_test)
+    routes.local_host_test.return_value = (0, "odin-host-test windows\r\n")
+    manager = HostEnrollmentManager(HostRegistry({}, trust_dir=tmp_path))
+    candidate = await manager.prepare("here", {
+        "address": "localhost", "os": "windows", "confirm_local": True,
+    }, allow_tofu=False)
+    result = (await manager.test(candidate.token)).test_result
+    routes.local_host_test.assert_awaited_once_with(15)
+    assert result["ok"] and result["platform"] == "windows"
+
+
 def test_previous_local_windows_accounts_and_new_pc_accounts(routes):
     for user in ("build-", "build."):
         details = routes.validate_host_details(

@@ -209,6 +209,8 @@ async def test_crash_at_dispatch_after_a_refusal_cannot_replay_the_new_order(
     scheduler, openai, clock,
 ):
     timer = scheduler()
+    await timer.add("Unrelated", "workflow", "778", steps=[RAIN], trigger=TRIGGER)
+    [other] = timer.list_all()
     row = await timer.add("Mixed", "workflow", "777", steps=[VOICE], max_retries=1,
                           trigger=TRIGGER)
     openai.fail["create_voice"] = [SoundError("Refused"), SoundError("Refused")]
@@ -224,7 +226,8 @@ async def test_crash_at_dispatch_after_a_refusal_cannot_replay_the_new_order(
     await timer._tick()
     # No report or settlement had run yet when the backend received the second request.
     restarted = scheduler("dispatch.json")
-    [kept] = restarted.list_all()
+    unrelated, kept = restarted.list_all()
+    assert unrelated == other
     assert kept["settlement"] == "unknown" and "retry_at" not in kept
     await restarted._tick()
     assert [name for name, *_ in openai.asked] == ["create_voice", "create_voice", "generate_audio"]
@@ -534,6 +537,46 @@ async def test_agent_already_ordering_at_timeout_is_not_retried(scheduler, studi
     [kept] = timer.list_all()
     assert "already ordered something" in kept["last_error"] and "retry_at" not in kept
     assert len(openai.saved["one"]) == 1
+
+
+async def test_stopping_retry_while_agent_waits_to_mark_it_prevents_dispatch(
+    scheduler, studio, openai, clock,
+):
+    timer = scheduler()
+    row = await timer.add("Voice", "workflow", "777", steps=[VOICE], max_retries=1,
+                          trigger=TRIGGER)
+    openai.fail["create_voice"] = [SoundError("Refused")]
+    await timer.run_now(row["id"])
+    clock.now_utc = datetime.fromisoformat(timer.list_all()[0]["retry_at"])
+    asked = len(openai.asked)
+    started, stopping = asyncio.Event(), asyncio.Event()
+    workers = []
+
+    async def order():
+        await stopping.wait()
+        # The scheduler holds its lock while it writes the interrupted run.
+        assert timer._lock.locked() and not order_evidence.get().repeated
+        await save(studio)
+
+    async def dispatch(_row):
+        workers.append((order_evidence.get(), asyncio.create_task(order())))
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopping.set()
+
+    timer._callback = dispatch
+    await timer._tick(wait=False)
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+    finally:
+        await timer.stop()
+    [(run, agent)] = workers
+    with pytest.raises(SoundError, match="nothing was ordered here"):
+        await agent
+    assert run.orders == 0 and len(openai.asked) == asked
+    assert "_ordering_retry_at" not in timer.list_all()[0]
 
 
 async def test_no_dispatch_before_the_retry_guard_is_durable(studio, openai):

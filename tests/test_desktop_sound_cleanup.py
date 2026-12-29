@@ -4,13 +4,29 @@ import asyncio
 import hashlib
 import time
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
+
+import pytest
 
 from src.discord.housekeeping import Housekeeping
-from src.tools.sound import Clip, ClipLibrary
+from src.discord.wiring import shutdown_services
+from src.tools.sound import Clip, ClipLibrary, sweep_clips
 
 
-async def test_housekeeping_keeps_edits_and_files_at_unwritten_paths(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failure", [None, OSError("studio unavailable")])
+async def test_shutdown_closes_studio_and_browser_even_on_failure(failure):
+    studio = SimpleNamespace(close=AsyncMock(side_effect=failure))
+    browser = SimpleNamespace(shutdown=AsyncMock())
+    components = SimpleNamespace(sound_tools=SimpleNamespace(studio=studio))
+    await shutdown_services(SimpleNamespace(components=components, browser_manager=browser))
+    studio.close.assert_awaited_once_with()
+    browser.shutdown.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize("fail_first", [False, True])
+async def test_housekeeping_keeps_edits_and_files_at_unwritten_paths(
+    tmp_path, monkeypatch, fail_first,
+):
     index = tmp_path / "profile" / "sound"
     work = tmp_path / "workspace" / "sound"
     work.mkdir(parents=True)
@@ -31,6 +47,14 @@ async def test_housekeeping_keeps_edits_and_files_at_unwritten_paths(tmp_path, m
         (work / name).write_bytes(data)
     audio = Mock(return_value=None)
     monkeypatch.setattr("src.audio.store.sweep_audio_store", audio)
+    if fail_first:
+        # A failed clip sweep must not stop either cleanup on the next tick.
+        def sweep(path):
+            if audio.call_count == 1:
+                raise OSError("index unavailable")
+            return sweep_clips(path)
+
+        monkeypatch.setattr("src.tools.sound.sweep_clips", sweep)
     keeper = Housekeeping(get_config=SimpleNamespace, sessions=None, sound_dir=index,
                           channel_state=SimpleNamespace(last_cleanup=now, cleanup_interval=600),
                           prompt_builder=None, agent_manager=None, channel_logger=None,
@@ -38,7 +62,7 @@ async def test_housekeeping_keeps_edits_and_files_at_unwritten_paths(tmp_path, m
     keeper.start(tick_seconds=0.01)
     try:
         async with asyncio.timeout(4):
-            while audio.call_count < 2:
+            while audio.call_count < 2 + fail_first:
                 await asyncio.sleep(0.005)
     finally:
         await keeper.stop()

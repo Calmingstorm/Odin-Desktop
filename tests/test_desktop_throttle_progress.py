@@ -180,7 +180,7 @@ async def test_chat_stop_clears_wait_and_snapshot(service, image):
     assert not requests._retry_at
 
 
-@pytest.mark.parametrize("end", ["retry", "throttle_end", "killed"])
+@pytest.mark.parametrize("end", ["retry", "throttle_end", "killed", "evicted"])
 def test_work_agent_transitions_not_ticks(work, end):
     service, message, _ = work
     item = test_desktop_work.agent(service, message)
@@ -189,7 +189,11 @@ def test_work_agent_transitions_not_ticks(work, end):
     card, = service.list()["items"]
     assert 55 < card["detail"]["retry_at"] - time.time() <= 60
     assert service.list()["items"] == [card]
-    if end == "killed":
+    if end == "evicted":
+        del service.agents._agents[item.id]
+        ended, = service.list()["items"]
+        assert ended["state"] == "interrupted" and "retry_at" not in ended["detail"]
+    elif end == "killed":
         item.transition(AgentState.KILLED)
     else:
         item.observe_generation_progress(GenerationProgress(end, "codex"))

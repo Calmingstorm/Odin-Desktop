@@ -14,6 +14,7 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -205,6 +206,22 @@ async def test_an_expired_link_is_renewed_once(studio, openai):
     assert len(set(openai.fetched)) == 2 and len(openai.orders()) == 1
 
 
+async def test_a_reply_without_a_task_does_not_repeat_the_order(studio, openai):
+    openai._generate_audio = lambda login, args: service.Reply(login, [], {})
+    with pytest.raises(SoundError, match="answered without a clip") as error:
+        await studio.make(order())
+    assert error.value.sent and len(openai.orders()) == 1 and await studio.clips() == []
+
+
+async def test_missing_continuation_state_does_not_cost_an_order(studio, openai):
+    clip = await studio.make(order())
+    openai.slow = 1  # The next result names the task but has no continuation link.
+    reason = f"can no longer continue clip {clip.id}.*Nothing was ordered"
+    with pytest.raises(SoundError, match=reason):
+        await studio.make(order(continue_clip=clip.id))
+    assert len(openai.orders()) == 1 and await studio.clip(clip.id) == clip
+
+
 async def test_a_clip_that_cannot_be_fetched_is_not_lost(studio, openai):
     openai.fail["fetch"] = [SoundError("The audio could not be fetched (HTTP 500).")] * 2
     lost = r"HTTP 500.*Clip snd_\w+ could not be fetched. It is ordered: try audio_library"
@@ -343,6 +360,14 @@ async def test_a_clip_ordered_while_the_list_was_busy_is_in_it_afterwards(
     assert (await studio.clip(clip.id)).seconds == 2.0 and len(openai.orders()) == 2
     # The next program run reads it from the file.
     assert ClipLibrary(studio._library.directory).get(clip.id).ready
+
+
+async def test_shutdown_closes_the_backend_even_if_the_list_is_locked(studio, openai, monkeypatch):
+    locked = Mock(side_effect=sqlite3.OperationalError("database is locked"))
+    monkeypatch.setattr(studio._library, "catch_up", locked)
+    await studio.close()
+    locked.assert_called_once_with()
+    assert openai.closed
 
 
 @pytest.mark.parametrize("shutdown", [False, True], ids=["a little later", "at the shutdown"])

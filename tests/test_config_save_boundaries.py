@@ -8,6 +8,7 @@ from src.config.persistence import (
     ConfigPersistError,
     _dump_atomic,
     _load_document,
+    _retain_flow_items,
     patch_config_paths,
 )
 from src.config.webhook_text import WebhookTextPatch
@@ -72,6 +73,15 @@ def test_fill_delete_and_append_by_path_around_empty_entries(tmp_path):
     assert path.read_text().endswith("# trailer\nother: 2\n")
 
 
+def test_flow_splice_keeps_unbound_and_escaped_items_literal():
+    bindings = {"escaped": r"\x24", "splice": "${DISABLED}"}
+    submitted = ["read_file", r"\x24", "run_command", "run_script"]
+    assert _retain_flow_items(
+        ["read_file", "escaped", "splice"], submitted, bindings,
+        {"DISABLED": "run_command, run_script"},
+    ) == ["read_file", r"\x24", "splice"]
+
+
 def test_event_edit_does_not_consume_empty_item_or_next_field():
     text = ("outbound_webhooks:\r\n  targets:\r\n  - id: one\r\n    events:\r\n"
             "    - # optional\r\n    - health\r\n    name: kept\r\n")
@@ -79,3 +89,18 @@ def test_event_edit_does_not_consume_empty_item_or_next_field():
     patch.update(0, {"events": ["health", "alert"]}, old_events=[None, "health"])
     assert patch.text == text.replace("- # optional", " # optional").replace(
         "- health\r\n", "- health\r\n    - alert\r\n")
+
+
+def test_event_fallback_indents_replacement_below_key(monkeypatch):
+    def unsupported_layout(*args):
+        raise ValueError("cannot preserve event layout")
+
+    monkeypatch.setattr(CollectionText, "replace_events", unsupported_layout)
+    text = ("outbound_webhooks:\n  targets:\n  - id: one\n    events: # keep\n"
+            "    - health\n    name: kept\n")
+    patch = WebhookTextPatch(text)
+    patch.update(0, {"events": ["alert"]}, old_events=["health"])
+    assert patch.text == text.replace("    - health", "      [alert]")
+    patch.validate({"outbound_webhooks": {"targets": [
+        {"id": "one", "events": ["alert"], "name": "kept"},
+    ]}})

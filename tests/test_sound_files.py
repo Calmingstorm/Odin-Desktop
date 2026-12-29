@@ -11,6 +11,7 @@ import threading
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
@@ -105,6 +106,70 @@ def test_an_edited_or_missing_copy_is_not_ours(tmp_path):
     target.write_bytes(b"a local edit")
     assert read_unchanged(target, digest) is None
     assert read_unchanged(tmp_path / "none.wav", digest) is None
+
+
+@pytest.fixture
+def sound_os(monkeypatch):
+    # Keep simulated filesystem behavior local to Sound, not pathlib or pytest.
+    local = SimpleNamespace(**vars(os))
+    monkeypatch.setattr(files, "os", local)
+    return local
+
+
+def test_cleanup_skips_missing_paths_directories_and_swapped_files(tmp_path, sound_os):
+    target = tmp_path / "clip.wav"
+    audio = tone(0.4)
+    digest = write_wav(target, audio)
+    files.remove_unchanged(tmp_path / "gone.wav", digest)
+    files.remove_unchanged(tmp_path, digest)
+    assert tmp_path.is_dir() and read_unchanged(tmp_path, digest) is None
+
+    # Even identical audio must survive if the open handle belongs to another file.
+    other = tmp_path / "other.wav"
+    other.write_bytes(target.read_bytes())
+    sound_os.fstat = Mock(return_value=other.stat())
+    files.remove_unchanged(target, digest)
+    assert read_unchanged(target, digest) == audio
+
+
+def test_failed_inspection_closes_the_new_file(tmp_path, sound_os):
+    sound_os.fstat = Mock(side_effect=OSError("cannot inspect"))
+    sound_os.close = Mock(wraps=os.close)
+    with pytest.raises(OSError, match="cannot inspect"):
+        write_wav(tmp_path / "clip.wav", tone(0.4))
+    sound_os.close.assert_called_once_with(*sound_os.fstat.call_args.args)
+
+
+def test_vanished_file_does_not_hide_the_write_error(tmp_path, monkeypatch):
+    @contextmanager
+    def failed_flush(fd, mode):
+        with open(fd, mode) as out:
+            yield out
+        # Close first so the name can vanish on Windows too.
+        [part] = tmp_path.iterdir()
+        part.unlink()
+        raise OSError(errno.ENOSPC, "disk full")
+
+    monkeypatch.setattr(files, "open", failed_flush, raising=False)
+    with pytest.raises(OSError) as error:
+        write_wav(tmp_path / "clip.wav", tone(0.4))
+    assert error.value.errno == errno.ENOSPC and not list(tmp_path.iterdir())
+
+
+def test_windows_publish_preserves_the_first_copy(tmp_path, sound_os):
+    def rename(source, destination):
+        if destination.exists():
+            raise FileExistsError
+        os.rename(source, destination)
+
+    sound_os.name, sound_os.rename = "nt", Mock(side_effect=rename)
+    target = tmp_path / "clip.wav"
+    digest = write_wav(target, tone(0.4))
+    with pytest.raises(FileExistsError):
+        write_wav(target, tone(0.3))
+    assert sound_os.rename.call_count == 2
+    assert read_unchanged(target, digest) == tone(0.4)
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_two_writers_of_one_clip_do_not_disturb_each_other(tmp_path, monkeypatch):
