@@ -77,7 +77,7 @@ _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
 def _seconds_until(deadline: float) -> float:
-    return round(max(0.0, deadline - asyncio.get_running_loop().time()), 1)
+    return max(0.0, deadline - asyncio.get_running_loop().time())
 
 
 def _clean_text(text: str, cap: int) -> str:
@@ -273,12 +273,22 @@ class MCPServerConnection:
         )
         return transport
 
+    async def _start_stdio_transport(self, transport: StdioTransport, deadline: float) -> None:
+        # A launch (notably a platform executable lookup) can itself stall.
+        # Charge both the initial process and a compatibility respawn to the
+        # same handshake budget. Cleanup must still run outside the deadline.
+        try:
+            async with asyncio.timeout_at(deadline):
+                await transport.start()
+        except TimeoutError:
+            raise MCPTimeoutError(f"{self.name}: timed out starting stdio server") from None
+
     async def _connect_stdio(self) -> None:
         deadline = asyncio.get_running_loop().time() + STDIO_START_TIMEOUT
         transport = self._new_stdio_transport()
         self._stdio = transport
         try:
-            await transport.start()
+            await self._start_stdio_transport(transport, deadline)
             try:
                 reply = await self._probe_stdio_era(deadline)
             except MCPStdioEOFError:
@@ -338,7 +348,7 @@ class MCPServerConnection:
         fresh = self._new_stdio_transport()
         self._stdio = fresh
         try:
-            await fresh.start()
+            await self._start_stdio_transport(fresh, deadline)
             await self._initialize_legacy_stdio(deadline)
             # The replacement can return a valid initialize response and then
             # immediately close stdout. Give the reader a short, bounded
@@ -445,7 +455,11 @@ class MCPServerConnection:
         self.negotiated_version = version
         self._adopt_server_identity(result)
         assert self._stdio is not None
-        await self._stdio.send(proto.build_notification("notifications/initialized"))
+        try:
+            async with asyncio.timeout_at(deadline):
+                await self._stdio.send(proto.build_notification("notifications/initialized"))
+        except TimeoutError:
+            raise MCPTimeoutError(f"{self.name}: timed out sending initialized") from None
 
     async def _stdio_roundtrip(self, req_id: Any, request: dict, timeout: float) -> dict:
         assert self._stdio is not None
@@ -462,7 +476,7 @@ class MCPServerConnection:
                 return await asyncio.wait_for(exchange(), timeout=timeout)
             except TimeoutError:
                 raise MCPTimeoutError(
-                    f"{self.name}: no reply to {request.get('method')} within {timeout}s"
+                    f"{self.name}: no reply to {request.get('method')} within {timeout:g}s"
                 ) from None
         finally:
             self._pending.pop(req_id, None)
