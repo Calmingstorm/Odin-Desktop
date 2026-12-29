@@ -823,20 +823,29 @@ def _write_skill_source(path: Path, code: str, *, exclusive: bool = False) -> No
 _loading_skill = contextvars.ContextVar("loading_skill", default=False)
 
 
-def _skill_connect(connect):
-    """Let a skill use connections opened during setup on its execution thread (#177)."""
-    @functools.wraps(connect)
-    def opened(*args, **kwargs):
-        if _loading_skill.get() and len(args) < 5:  # check_same_thread is argument five
-            kwargs.setdefault("check_same_thread", False)
-        return connect(*args, **kwargs)
+class _SkillConnect:
+    """Let a skill use connections opened during setup on its execution thread (#177).
 
-    return opened
+    Like the original sqlite3.connect, a callable object does not bind to instances
+    when stored on a class.
+    """
+
+    def __init__(self, connect):
+        functools.update_wrapper(self, connect)
+
+    def __call__(self, *args, **kwargs):
+        if _loading_skill.get() and len(args) < 5:  # check_same_thread is argument five
+            # A factory with its own constructor gets exactly what the skill passed.
+            factory = kwargs.get("factory", sqlite3.Connection)
+            if all(getattr(factory, name, None) is getattr(sqlite3.Connection, name)
+                   for name in ("__new__", "__init__")):
+                kwargs.setdefault("check_same_thread", False)
+        return self.__wrapped__(*args, **kwargs)
 
 
 # The bundled SQLite is serialized. Keep both public aliases stable across
 # concurrent loads; only the loading context changes Python's thread check.
-sqlite3.connect = sqlite3.dbapi2.connect = _skill_connect(sqlite3.connect)
+sqlite3.connect = sqlite3.dbapi2.connect = _SkillConnect(sqlite3.connect)
 
 
 class SkillManager:

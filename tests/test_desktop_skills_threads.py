@@ -152,6 +152,47 @@ async def test_sqlite_setup_connection_inside_pool(graph, setup):
             "result": "7", "is_error": False}
 
 
+@pytest.mark.parametrize("entry", ["startup", "saved"])
+async def test_sqlite_class_connector_does_not_bind_self(graph, entry):
+    source = """import sqlite3
+from contextlib import closing
+class Catalog:
+    connect = sqlite3.connect
+    def read(self):
+        with closing(self.connect(':memory:')) as db:
+            return str(db.execute('select 7').fetchone()[0])
+"""
+    if entry == "startup":
+        folder = graph.settings.paths.data_dir / "skills"
+        folder.mkdir()
+        (folder / "demo.py").write_text(
+            source + "value = Catalog().read()\n" + code(body="return value"))
+    with signed_in(graph) as service:
+        await service.start()
+        if entry == "saved":
+            source += code(body="return Catalog().read()")
+            await service.handle("skills.save", {"name": "demo", "code": source})
+        assert await service.handle("skills.test", {"name": "demo"}) == {
+            "result": "7", "is_error": False}
+
+
+async def test_sqlite_setup_preserves_custom_factory_arguments(graph):
+    source = """import sqlite3
+from contextlib import closing
+class CatalogConnection(sqlite3.Connection):
+    def __init__(self, database, *, factory):
+        super().__init__(database)
+        self.row_factory = sqlite3.Row
+with closing(sqlite3.connect(':memory:', factory=CatalogConnection)) as db:
+    color = db.execute("select 'blue' as color").fetchone()['color']
+""" + code(body="return color")
+    with signed_in(graph) as service:
+        await service.start()
+        await service.handle("skills.save", {"name": "demo", "code": source})
+        assert await service.handle("skills.test", {"name": "demo"}) == {
+            "result": "blue", "is_error": False}
+
+
 async def test_sqlite_explicit_thread_check_and_normal_default_outside_setup(graph):
     source = "import sqlite3\ndb = sqlite3.connect(':memory:', check_same_thread=True)\n" + code(
         body="return str(db.execute('select 7').fetchone()[0])")
