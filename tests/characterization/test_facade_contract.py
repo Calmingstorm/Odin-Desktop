@@ -76,7 +76,6 @@ COMPONENT_HANDLES = [
     "knowledge_tools",
     "channel_ops_tools",
     "media_tools",
-    "sound_tools",
     "delivery",
     "completion_classifier",
     "tool_loop",
