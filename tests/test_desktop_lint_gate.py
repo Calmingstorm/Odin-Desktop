@@ -18,3 +18,11 @@ def test_lint_exceptions_do_not_hide_new_codes_or_symbols():
     inherited, new = classify(findings, root)
     assert inherited == findings[:1]
     assert new == findings[1:]
+
+
+def test_upstream_dns_exception_is_limited_to_the_carried_generic():
+    finding = {"filename": "/fixture/src/dns.py", "code": "UP047",
+               "message": "Generic function `run_dns` should use type parameters"}
+    others = [dict(finding, message="Generic function `other` should use type parameters"),
+              dict(finding, code="F401"), dict(finding, filename="/fixture/src/other.py")]
+    assert classify([finding, *others], Path("/fixture")) == ([finding], others)
