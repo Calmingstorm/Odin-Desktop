@@ -592,8 +592,8 @@ async def _execute_tool_captured(
     if isinstance(policy, BuiltinToolPolicy) and policy.is_disabled(tool_name):
         return disabled_rejection(tool_name)
 
-    # The request that started the task may be limited to certain tools. MCP and the knowledge
-    # tools below have no other check of it.
+    # The request that started the task may be limited to certain tools.
+    # The knowledge tools below have no other check of it.
     if not tool_scope_allows(tool_name):
         return ToolResult(
             output="Permission denied: tool scope revoked or unavailable.",

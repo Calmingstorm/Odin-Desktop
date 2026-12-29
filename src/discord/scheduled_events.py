@@ -23,9 +23,12 @@ from typing import TYPE_CHECKING
 from ..odin_log import get_logger
 from ..scheduler.scheduler import FailureNotReplayedError, NonRetryableScheduleError
 from ..tools import ToolResult
+from ..tools.execution_outcome import order_evidence
 from ..tools.nested_payload import validate_nested_payload
+from ..tools.output_authorization import tool_scope_allows
 from ..tools.output_delivery import DeliveredOutput
 from ..tools.runtime_delivery import complete_output_text
+from ..tools.windows_host import runs_windows
 from .background_task import _check_condition, _is_error_output
 from .mcp_dispatch import uncertain_outcome as mcp_uncertain_outcome
 from .response_guards import scrub_response_secrets
@@ -89,6 +92,14 @@ _DIGEST_PROBES = {
     "macos": (
         "df -h -I -l -T nodevfs,autofs",
         "t=$(top -l 1 -n 0) && printf '%s\\n' \"$t\" | grep '^PhysMem' && sysctl vm.swapusage",
+    ),
+    "windows": (
+        "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop | "
+        "ForEach-Object { '{0} {1:N0} GB, {2:N0} GB free' -f "
+        "$_.DeviceID, ($_.Size / 1GB), ($_.FreeSpace / 1GB) }",
+        "$o = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop; "
+        "'Memory {0:N1} GB, {1:N1} GB free' -f "
+        "($o.TotalVisibleMemorySize / 1MB), ($o.FreePhysicalMemory / 1MB)",
     ),
 }
 
@@ -282,9 +293,10 @@ class ScheduledEventHandlers:
         if self._host_registry is not None:
             get = getattr(self._host_registry, "get", None)
             target = get(alias) if callable(get) else None
-            return getattr(target, "os", None)
-        entry = legacy_hosts.get(alias) if isinstance(legacy_hosts, dict) else None
-        return getattr(entry, "os", None)
+        else:
+            target = legacy_hosts.get(alias) if isinstance(legacy_hosts, dict) else None
+        host_os = getattr(target, "os", None)
+        return host_os if host_os != "windows" or runs_windows(target) else None
 
     async def _execute_scheduled_tool(
         self,
@@ -308,6 +320,8 @@ class ScheduledEventHandlers:
         scheduled_token = scheduled_dispatch.set(tool_name == "spawn_agent")
         try:
             denial = self._tool_executor.check_permission(tool_name, execution_id)
+            if not tool_scope_allows(tool_name):
+                denial = "Permission denied: restricted tool authority."
             if isinstance(denial, str) and denial:
                 return ToolResult(
                     output=denial, ok=False, error="permission_denied", tool_name=tool_name
@@ -481,6 +495,13 @@ class ScheduledEventHandlers:
 
             try:
                 req_name = schedule.get("requester") or schedule.get("created_by") or "scheduler"
+                run = order_evidence.get()
+                if run and run.mark_retry and tool_name not in {"generate_audio", "audio_library"}:
+                    # A prior refusal may have disarmed this retry. Restore its
+                    # guard before another step can act, even with on_failure=continue.
+                    run.other_step_started = True
+                    if run.refused:
+                        await run.mark_retry(run)
                 result = await self._execute_scheduled_tool(
                     tool_name,
                     tool_input,

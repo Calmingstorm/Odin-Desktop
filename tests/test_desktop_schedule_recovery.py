@@ -176,6 +176,20 @@ async def test_cron_preview_uses_the_forms_time_zone(graph):
             await preview(timezone=bad)
 
 
+@pytest.mark.asyncio
+async def test_finite_preview_returns_local_dates_and_rejects_impossible(graph, monkeypatch):
+    _, service, owner, _ = graph
+    _freeze(monkeypatch, datetime(2026, 12, 30, tzinfo=UTC))
+
+    async def preview(expression):
+        return await service.invoke("schedules.validate_cron", {
+            "expression": expression, "timezone": "Asia/Tokyo"}, owner=owner)
+
+    assert await preview("0 9 31 12 * 0 2026") == {
+        "valid": True, "next_runs": ["2026-12-31T09:00:00+09:00"]}
+    assert await preview("0 9 30 2 *") == {"valid": False, "next_runs": []}
+
+
 class _FrozenClock(datetime):
     """``datetime`` whose ``now`` is one fixed instant (both modules share it)."""
 

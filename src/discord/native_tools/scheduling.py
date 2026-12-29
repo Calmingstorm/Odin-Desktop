@@ -66,7 +66,8 @@ def _when_it_runs(schedule: dict, *, running: bool = False) -> str:
     if schedule.get("trigger"):
         return f"{retry} Trigger: {_trigger_text(schedule)}".strip()
     if not next_run or (retry and schedule.get("one_time")):
-        return retry or ("It has no next run." if schedule.get("one_time") else "")
+        ended = schedule.get("one_time") or schedule.get("cron")
+        return retry or ("It has no next run." if ended else "")
     zone = f", cron in {schedule.get('timezone') or 'UTC'}" if schedule.get("cron") else ""
     if not retry:
         return f"Next run: {shown(next_run)}{zone}"
@@ -236,7 +237,9 @@ class SchedulingTools:
             else:
                 stype = "one-time"
             next_run = s.get("next_run", "on trigger" if s.get("trigger") else "N/A")
-            if s.get("cron") and not s.get("trigger"):
+            if s.get("retry_at") and not s.get("paused") and not self.scheduler.is_running(s["id"]):
+                next_run = _when_it_runs(s).removeprefix("Next run: ")
+            elif s.get("cron") and not s.get("trigger"):
                 local = _local_time(next_run, s.get("timezone"))
                 if local:
                     next_run = f"{next_run} ({local})"
