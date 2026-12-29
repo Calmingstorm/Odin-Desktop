@@ -1,4 +1,4 @@
-"""One module execution on the skill's thread, even when a worker owns the save."""
+"""SQLite connections live on the skill's thread even when a worker owns the save."""
 from __future__ import annotations
 
 import asyncio
@@ -26,18 +26,16 @@ pytest_plugins = ["tests.test_desktop_skills"]
 
 def database(name="demo", value=42):
     return (
-        "import asyncio, sqlite3\n"
-        "loop = asyncio.get_running_loop()\n"
+        "import sqlite3\n"
         "db = sqlite3.connect(':memory:')\n"
-        + packaged(name, body=("assert asyncio.get_running_loop() is loop\n"
-                                f"    return str(db.execute('select {value}').fetchone()[0])"))
+        + packaged(name, body=f"return str(db.execute('select {value}').fetchone()[0])")
         + "SKILL_DEFINITION['dependencies'] = ['dynamic']\n"
     )
 
 
 @pytest.mark.parametrize("entry", ["start", "composed", "save", "edit", "reload",
                                    "create_skill", "edit_skill", "install_skill"])
-async def test_import_once_on_execution_thread_and_qualify_in_worker(graph, monkeypatch, entry):
+async def test_sqlite_on_execution_thread_and_qualify_in_worker(graph, monkeypatch, entry):
     service = graph.service
     folder = graph.settings.paths.data_dir / "skills"
     folder.mkdir()
@@ -49,7 +47,7 @@ async def test_import_once_on_execution_thread_and_qualify_in_worker(graph, monk
         assert not service.skill_manager.has_skill("demo")
 
     owner_thread = threading.get_ident()
-    workers, imports = [], []
+    workers, imports, closes = [], [], []
     validate = runtime.validate_skill_definition
 
     def resolve(deps, target):
@@ -60,11 +58,16 @@ async def test_import_once_on_execution_thread_and_qualify_in_worker(graph, monk
         workers.append(("schema", threading.get_ident()))
         validate(definition)
 
+    import sqlite3
+
+    class Connection(sqlite3.Connection):
+        def close(self):
+            super().close()
+            closes.append(threading.get_ident())
+
     def record_import(*args):
         imports.append(threading.get_ident())
-        return connect(*args)
-
-    import sqlite3
+        return connect(*args, factory=Connection)
 
     connect = sqlite3.connect
     monkeypatch.setattr(sqlite3, "connect", record_import)
@@ -89,7 +92,9 @@ async def test_import_once_on_execution_thread_and_qualify_in_worker(graph, monk
                 return_value=SimpleNamespace(status=200, body=source.encode())))
             assert "successfully" in await in_chat(service.skill_manager)(
                 entry, url="https://example.com/demo.py")
-        assert imports == [owner_thread]
+        worker_thread, execution_thread = imports
+        assert worker_thread != owner_thread == execution_thread
+        assert closes == [worker_thread]
         expected = ["schema"] if entry == "install_skill" else []  # static URL preflight
         assert [label for label, _ in workers] == [*expected, ["anything"], "schema", ["dynamic"]]
         assert all(thread != owner_thread for _, thread in workers)

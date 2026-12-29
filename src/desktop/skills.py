@@ -115,7 +115,7 @@ class SkillsService:
             )
 
     async def start(self):
-        """Qualify once in a worker; execute module bodies on the skill execution loop."""
+        """Load in a worker; bind the execution loop for publication and SQLite skills."""
         async with self._lock:
             if self._closed:
                 raise MethodError("unavailable", "skills service is closed")

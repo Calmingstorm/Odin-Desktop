@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import re
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -894,7 +895,7 @@ class SkillManager:
             self._deferred = False
 
     def _on_owner(self, callback: Callable[[], None]) -> None:
-        """Run just module execution and catalog changes on the execution loop.
+        """Run catalog changes and SQLite module initialization on the execution loop.
 
         Never hold the activation lock across this handoff. A callback, rather than
         a task, survives cancellation of the chat that submitted the worker. Do not
@@ -1056,24 +1057,14 @@ class SkillManager:
                 log.warning("Cannot create module spec for %s", path)
                 return "LoadError: cannot create module spec"
 
-            module = importlib.util.module_from_spec(spec)
             # Validate the source we just read, not an importlib timestamp/size
             # cache that can still contain a previous same-size edit.
             code = compile(source, str(path), "exec")
-            # Warm only direct, unconditional imports in the qualifying worker.
-            # The real body binds names and reports failures on the owning loop.
-            if self._owner_loop is not None:
-                for node in ast.parse(source).body:
-                    if isinstance(node, ast.Import):
-                        for alias in node.names:
-                            with suppress(Exception):
-                                importlib.import_module(alias.name)
-                    elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
-                        with suppress(Exception):
-                            __import__(node.module, fromlist=[alias.name for alias in node.names])
 
             # Dataclasses need registration during exec; pickle needs the same
             # name after restart. Restore the accepted module until publication.
+            module = importlib.util.module_from_spec(spec)
+
             def execute_module():
                 previous_module = sys.modules.get(module_name)
                 sys.modules[module_name] = module
@@ -1085,7 +1076,22 @@ class SkillManager:
                     else:
                         sys.modules[module_name] = previous_module
 
-            self._on_owner(execute_module)
+            # Run in source order in this worker, without the submitting chat's
+            # authority. Importing sqlite3 is not enough to require a handoff.
+            if self._owner_loop is None:
+                execute_module()
+            else:
+                contextvars.Context().run(execute_module)
+                # SQLite connections kept by the module cannot move to the
+                # thread that calls execute (#177). Close them here and build
+                # a fresh module there, not a second exec over stale globals.
+                connections = {id(v): v for v in vars(module).values()
+                               if issubclass(type(v), sqlite3.Connection)}
+                if connections:
+                    for db in connections.values():
+                        db.close()
+                    module = importlib.util.module_from_spec(spec)
+                    self._on_owner(execute_module)
 
             # Shared startup/create/edit/install publication boundary. Loading
             # remains trusted execution; no mandatory static preflight is added.
