@@ -826,7 +826,7 @@ async def test_webhook_live_failures_honor_retries_and_backoff(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action,payload", [
-    ("reminder", {}),
+    ("workflow", {"steps": [{"tool_name": "get_time"}]}),
     ("check", {"tool_name": "run_command", "tool_input": {"command": "example"}}),
     ("webhook", {"webhook_config": {"url": "https://example.com"}}),
 ])

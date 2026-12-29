@@ -1,0 +1,153 @@
+"""Restart the Desktop scheduler from real, isolated publications, without external effects."""
+import asyncio
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
+
+import pytest
+
+import src.scheduler.scheduler as engine
+from src.desktop.schedule_recovery import recover_due
+from src.scheduler.scheduler import Scheduler
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    class Clock(datetime):
+        instant = datetime(2026, 12, 30, tzinfo=UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz) if tz else cls.instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(engine, "datetime", Clock)
+    return Clock
+
+
+@pytest.fixture
+def boot(tmp_path):
+    def load():
+        return Scheduler(str(tmp_path / "schedules.json"), desktop_recovery=True)
+
+    return load
+
+
+@pytest.mark.parametrize("action", ["reminder", "digest", "workflow"])
+@pytest.mark.parametrize("timing", [{"cron": "0 8 * * *"}, {"trigger": {"source": "github"}}])
+@pytest.mark.parametrize("phase", ["reservation", "admission", "crash", "quit", "settled"])
+async def test_retry_restart(clock, boot, tmp_path, timing, action, phase):
+    scheduler = boot()
+    payload = {"steps": [{"tool_name": "get_time"}]} if action == "workflow" else {}
+    row = await scheduler.add("retry", action, "chat", max_retries=1, **payload, **timing)
+    scheduler._callback = AsyncMock(side_effect=RuntimeError("retry"))
+    await scheduler.run_now(row["id"])
+    [failed] = scheduler.list_all()
+    clock.instant = datetime.fromisoformat(failed["retry_at"])
+    entered = asyncio.Event()
+    saved = tmp_path / "crash.json"
+    publish = scheduler._publish
+
+    async def intercept(candidate):
+        await publish(candidate)
+        if phase == "reservation" and not saved.exists():
+            saved.write_bytes(scheduler.data_path.read_bytes())
+        if phase == "admission" and candidate[0].get("run_started_at"):
+            raise asyncio.CancelledError
+
+    async def callback(run):
+        scheduler.assert_run_binding(run)
+        entered.set()
+        if phase in {"quit", "crash"}:
+            if phase == "crash":
+                saved.write_bytes(scheduler.data_path.read_bytes())
+            await asyncio.Event().wait()
+
+    scheduler._publish = intercept
+    scheduler._callback = callback
+    if phase in {"quit", "crash"}:
+        await scheduler._tick(wait=False)
+        await asyncio.wait_for(entered.wait(), 2)
+        await scheduler.stop()
+    else:
+        await scheduler._tick()
+    assert entered.is_set() == (phase != "admission")
+    if phase in {"reservation", "crash"}:
+        scheduler.data_path.write_bytes(saved.read_bytes())
+    restarted = boot()
+    [current] = restarted.list_all()
+    replay = phase in {"admission", "reservation"} or (
+        phase in {"quit", "crash"} and action != "workflow"
+    )
+    assert ("retry_at" in current) is replay
+    assert not {"run_started_at", "run_binding", "_ordering_retry_at"} & current.keys()
+    if phase == "admission":
+        assert current == failed
+    if phase in {"quit", "crash"}:
+        assert current["settlement"] == "unknown"
+    restarted._callback = AsyncMock()
+    await restarted._tick()
+    assert restarted._callback.await_count == int(replay)
+    again = boot()
+    [final] = again.list_all()
+    assert final.get("next_run") == row.get("next_run")
+    assert final.get("trigger") == row.get("trigger")
+    assert "retry_at" not in final
+    again._callback = AsyncMock()
+    await again._tick()
+    again._callback.assert_not_awaited()
+
+
+@pytest.mark.parametrize("edit", [{"channel_id": "new"}, {"max_retries": 4},
+                                  {"run_at": "2028-01-01T00:00:00+00:00"}])
+async def test_edit_during_one_time_run_consumes_only_its_original_slot(clock, boot, edit):
+    scheduler = boot()
+    row = await scheduler.add("once", "workflow", "chat", steps=[{"tool_name": "get_time"}],
+                              run_at=clock.instant.isoformat())
+
+    async def move(run):
+        await scheduler.update(run["id"], **edit)
+
+    scheduler._callback = move
+    await scheduler._tick()
+    [current] = scheduler.list_all()
+    assert "run_binding" not in current and current["settlement"] == "success"
+    assert current["last_run_binding"]["generation"] == row["_generation"]
+    assert current.get("next_run") == edit.get("run_at")
+    if "channel_id" in edit:
+        assert current["_generation"] != row["_generation"]
+    scheduler._callback = AsyncMock()
+    await scheduler._tick()
+    scheduler._callback.assert_not_awaited()
+    restarted = boot()
+    assert restarted.list_all() == [current]
+
+
+@pytest.mark.parametrize("action", ["reminder", "digest", "workflow"])
+@pytest.mark.parametrize("downtime", [False, True])
+async def test_last_zoned_date_is_not_corrupt_after_downtime(boot, clock, action, downtime):
+    scheduler = boot()
+    payload = {"steps": [{"tool_name": "get_time"}]} if action == "workflow" else {}
+    row = await scheduler.add("last", action, "chat", cron="0 9 31 12 * 0 2026",
+                              cron_timezone="Asia/Tokyo", **payload)
+    clock.instant = datetime.fromisoformat(row["next_run"]) + timedelta(minutes=5 * downtime)
+    scheduler = boot()
+    scheduler._callback = AsyncMock()
+    await scheduler._publish(scheduler.list_all())
+    await scheduler._tick()
+    manual = downtime and action == "workflow"
+    assert scheduler._callback.await_count == int(not manual)
+    [current] = scheduler.list_all()
+    assert not {"next_run", "inert_reason"} & current.keys()
+    assert bool(current.get("recovery_required")) == manual
+    if downtime:
+        assert current["missed_run"]["missed_count"] == 1
+    again = boot()
+    again._callback = AsyncMock()
+    await again._tick()
+    again._callback.assert_not_awaited()
+
+
+def test_recovery_counts_repeated_wall_hour_as_preview_does():
+    row = {"action": "reminder", "cron": "30 1 * * *", "timezone": "America/New_York",
+           "next_run": "2026-11-01T05:30:00+00:00"}
+    recover_due(row, datetime(2026, 11, 1, 7, tzinfo=UTC))
+    assert row["missed_run"]["missed_count"] == 1

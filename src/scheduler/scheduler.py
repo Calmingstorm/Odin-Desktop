@@ -428,6 +428,7 @@ class Scheduler:
 
     def _resolve_interrupted_run(self, schedule: dict) -> bool:
         ordering = schedule.pop("_ordering_retry_at", None)
+        refused = schedule.pop("_refused_retry_at", None)
         if ordering and ordering == schedule.get("retry_at") and not schedule.get("run_started_at"):
             # The retry may have had effects. Keep the next cron slot or trigger.
             schedule.pop("retry_at")
@@ -438,8 +439,14 @@ class Scheduler:
         if self.desktop_recovery:
             schedule["settlement"] = "unknown"
             schedule["last_run_binding"] = schedule.pop("run_binding", None)
-            schedule.pop("retry_at", None)
-            schedule["retry_count"] = 0
+            # Desktop binds even replay-safe attempts for Work and history.
+            # A missing guard alone is not refusal evidence on older profiles.
+            replay = schedule.get("action") in self.REPLAY_SAFE_ONE_TIME_ACTIONS or (
+                not ordering and refused and refused == schedule.get("retry_at")
+            )
+            if not (replay and schedule.get("retry_at")):
+                schedule.pop("retry_at", None)
+                schedule["retry_count"] = 0
             pending = schedule.get("_interrupted_run_history", [])
             if isinstance(pending, dict):  # Compatibility with the scalar outbox.
                 pending = [pending]
@@ -515,8 +522,14 @@ class Scheduler:
                 guard = bool(orders.orders) or (
                     sid in self._scheduled_runs and orders.other_step_started
                 )
-                if guard == (current.get("_ordering_retry_at") == retry_at):
+                refused = self.desktop_recovery and orders.refused and not guard
+                if (guard == (current.get("_ordering_retry_at") == retry_at)
+                        and refused == (current.get("_refused_retry_at") == retry_at)):
                     return
+                if refused:
+                    current["_refused_retry_at"] = retry_at
+                else:
+                    current.pop("_refused_retry_at", None)
                 if guard:
                     current["_ordering_retry_at"] = retry_at
                 else:
@@ -1432,6 +1445,7 @@ class Scheduler:
                     s["last_error"] = None
                     s["last_error_at"] = None
                     s.pop("_ordering_retry_at", None)
+                    s.pop("_refused_retry_at", None)
                     if s.pop("retry_at", None) and s.get("one_time"):
                         # The retry masked the original due slot. Don't expose
                         # it to the tick again, or cancel a future slot after
@@ -1609,6 +1623,7 @@ class Scheduler:
                 # retry_at that caused this schedule to be quarantined.
                 target.pop("retry_at", None)
                 target.pop("_ordering_retry_at", None)
+                target.pop("_refused_retry_at", None)
                 target.pop("inert_reason", None)
                 target.pop("run_started_at", None)
                 target.pop("recovery_required", None)
@@ -1675,6 +1690,7 @@ class Scheduler:
             if resumed and not target.get("one_time"):
                 target.pop("retry_at", None)
                 target.pop("_ordering_retry_at", None)
+                target.pop("_refused_retry_at", None)
 
             target["_revision"] = original.get("_revision", 0) + 1
             if (self.desktop_recovery and
@@ -1697,7 +1713,7 @@ class Scheduler:
             candidate[target_index] = target
             await self._publish(candidate)
             if (
-                changed <= {"channel_id", "report_format"}
+                changed <= {"channel_id", "report_format", "_generation"}
                 and self._delivery_identity.get(schedule_id) == self._execution_identity(original)
             ):
                 self._delivery_identity[schedule_id] = self._execution_identity(target)
@@ -2000,13 +2016,18 @@ class Scheduler:
                 for current in candidate:
                     if current["id"] != sid:
                         continue
-                    if current.get("run_started_at") == schedule.get("run_started_at"):
+                    same_run = self.desktop_recovery and current.get("run_binding") == schedule.get(
+                        "run_binding"
+                    )
+                    if same_run or current.get("run_started_at") == schedule.get("run_started_at"):
                         current.pop("run_started_at", None)
                         if self.desktop_recovery:
                             current.pop("run_binding", None)
                             current["last_run_binding"] = copy.deepcopy(schedule.get("run_binding"))
                             current["settlement"] = schedule.get("settlement", "unknown")
-                    if not self._settle_orders(current, schedule, identity, orders, retry_at, due):
+                    if not self._settle_orders(
+                        current, schedule, identity, orders, retry_at, due, same_run=same_run,
+                    ):
                         await self._publish(candidate)
                         break
                     for key in ("last_run", "consecutive_failures", "retry_count",
@@ -2066,12 +2087,15 @@ class Scheduler:
 
     def _settle_orders(
         self, current: dict, result: dict, identity: tuple, orders: OrderEvidence,
-        retry_at: str | None, due: str | None,
+        retry_at: str | None, due: str | None, *, same_run: bool = False,
     ) -> bool:
         """Under _lock, decide who may order. Return whether to apply the run's result."""
         revision = self._execution_identity(current)
-        if revision[0] != identity[0]:
+        # Moving a Desktop schedule rotates its Work generation, but the
+        # durable run binding still identifies the same in-flight attempt.
+        if revision[0] != identity[0] and not same_run:
             return False  # deleted and replaced
+        current.pop("_refused_retry_at", None)
         if retry_at and current.get("_ordering_retry_at") == retry_at:
             current.pop("_ordering_retry_at")
         # A timed-out agent may have ordered during failure reporting. Even an
@@ -2185,7 +2209,7 @@ class Scheduler:
             duration_ms = int((time.monotonic() - start) * 1000)
             orders = order_evidence.get()
             if orders and orders.orders and not isinstance(e, NonRetryableScheduleError):
-                e = NonRetryableScheduleError(
+                e = FailureNotReplayedError(
                     f"{str(e).rstrip('. ')}. This run had already ordered something from an "
                     "outside service, so it is not repeated automatically."
                 )
