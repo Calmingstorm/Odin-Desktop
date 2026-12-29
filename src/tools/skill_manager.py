@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextvars
+import functools
 import importlib.util
 import json
 import os
@@ -819,6 +820,25 @@ def _write_skill_source(path: Path, code: str, *, exclusive: bool = False) -> No
         temporary.unlink(missing_ok=True)
 
 
+_loading_skill = contextvars.ContextVar("loading_skill", default=False)
+
+
+def _skill_connect(connect):
+    """Let a skill use connections opened during setup on its execution thread (#177)."""
+    @functools.wraps(connect)
+    def opened(*args, **kwargs):
+        if _loading_skill.get() and len(args) < 5:  # check_same_thread is argument five
+            kwargs.setdefault("check_same_thread", False)
+        return connect(*args, **kwargs)
+
+    return opened
+
+
+# The bundled SQLite is serialized. Keep both public aliases stable across
+# concurrent loads; only the loading context changes Python's thread check.
+sqlite3.connect = sqlite3.dbapi2.connect = _skill_connect(sqlite3.connect)
+
+
 class SkillManager:
     """Manages user-created Python skill files in data/skills/."""
 
@@ -895,11 +915,11 @@ class SkillManager:
             self._deferred = False
 
     def _on_owner(self, callback: Callable[[], None]) -> None:
-        """Run catalog changes and SQLite module initialization on the execution loop.
+        """Run catalog changes on the execution loop.
 
         Never hold the activation lock across this handoff. A callback, rather than
         a task, survives cancellation of the chat that submitted the worker. Do not
-        pass that chat's request authority to module-level code.
+        pass that chat's request authority to the callback.
         """
         loop = self._owner_loop
         if loop is None:
@@ -1076,22 +1096,14 @@ class SkillManager:
                     else:
                         sys.modules[module_name] = previous_module
 
-            # Run in source order in this worker, without the submitting chat's
-            # authority. Importing sqlite3 is not enough to require a handoff.
+            # Run once in source order in this worker, without the submitting
+            # chat's authority. Only publication moves to the execution loop.
             if self._owner_loop is None:
                 execute_module()
             else:
-                contextvars.Context().run(execute_module)
-                # SQLite connections kept by the module cannot move to the
-                # thread that calls execute (#177). Close them here and build
-                # a fresh module there, not a second exec over stale globals.
-                connections = {id(v): v for v in vars(module).values()
-                               if issubclass(type(v), sqlite3.Connection)}
-                if connections:
-                    for db in connections.values():
-                        db.close()
-                    module = importlib.util.module_from_spec(spec)
-                    self._on_owner(execute_module)
+                context = contextvars.Context()
+                context.run(_loading_skill.set, True)
+                context.run(execute_module)
 
             # Shared startup/create/edit/install publication boundary. Loading
             # remains trusted execution; no mandatory static preflight is added.

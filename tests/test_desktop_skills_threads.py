@@ -1,10 +1,12 @@
-"""SQLite connections live on the skill's thread even when a worker owns the save."""
+"""Skill setup runs once in a worker; its SQLite connections survive publication."""
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import sys
 import threading
-from types import SimpleNamespace
+from contextlib import closing
+from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -57,8 +59,6 @@ async def test_sqlite_on_execution_thread_and_qualify_in_worker(graph, monkeypat
         workers.append(("schema", threading.get_ident()))
         validate(definition)
 
-    import sqlite3
-
     class Connection(sqlite3.Connection):
         def close(self):
             super().close()
@@ -91,9 +91,8 @@ async def test_sqlite_on_execution_thread_and_qualify_in_worker(graph, monkeypat
                 return_value=SimpleNamespace(status=200, body=source.encode())))
             assert "successfully" in await in_chat(service.skill_manager)(
                 entry, url="https://example.com/demo.py")
-        worker_thread, execution_thread = imports
-        assert worker_thread != owner_thread == execution_thread
-        assert closes == [worker_thread]
+        assert len(imports) == 1 and imports[0] != owner_thread
+        assert not closes
         expected = ["schema"] if entry == "install_skill" else []  # static URL preflight
         assert [label for label, _ in workers] == [*expected, ["anything"], "schema", ["dynamic"]]
         assert all(thread != owner_thread for _, thread in workers)
@@ -101,6 +100,69 @@ async def test_sqlite_on_execution_thread_and_qualify_in_worker(graph, monkeypat
             "result": "42", "is_error": False}
         module = sys.modules[service.skill_manager._skills["demo"].module_name]
         module.db.close()
+
+
+async def test_sqlite_startup_records_one_entry(graph, tmp_path):
+    path = tmp_path / "history.sqlite"
+    folder = graph.settings.paths.data_dir / "skills"
+    folder.mkdir()
+    (folder / "demo.py").write_text(
+        f"import sqlite3\ndb = sqlite3.connect({str(path)!r})\n"
+        "db.execute('create table if not exists history(event)')\n"
+        "db.execute(\"insert into history values ('startup')\")\ndb.commit()\ndb.close()\n"
+        + code())
+    with signed_in(graph) as service:
+        await service.start()
+        assert await service.handle("skills.test", {"name": "demo"}) == {
+            "result": "ok", "is_error": False}
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("select event from history").fetchall() == [("startup",)]
+
+
+async def test_sqlite_startup_preserves_cached_helper_connection(graph, monkeypatch):
+    helper = ModuleType("skill_cache_helper")
+    monkeypatch.setitem(sys.modules, helper.__name__, helper)
+    folder = graph.settings.paths.data_dir / "skills"
+    folder.mkdir()
+    (folder / "demo.py").write_text("from skill_cache_helper import db\n" + code(
+        body="return db.execute('select color from colors').fetchone()[0]"))
+    with closing(sqlite3.connect(":memory:", check_same_thread=False)) as db:
+        db.execute("create table colors as select 'blue' as color")
+        helper.db = db
+        with signed_in(graph) as service:
+            await service.start()
+            assert await service.handle("skills.test", {"name": "demo"}) == {
+                "result": "blue", "is_error": False}
+
+
+@pytest.mark.parametrize("setup", [
+    "from sqlite3 import dbapi2\npool = {'db': dbapi2.connect(':memory:')}",
+    "import asyncio\nfrom sqlite3 import connect\nasync def open_db():\n"
+    "    return connect(':memory:')\npool = {'db': asyncio.run(open_db())}",
+    "import sqlite3\npool = {'db': sqlite3.connect(':memory:', 5.0, 0, '', False)}",
+], ids=["dbapi2", "asyncio-run", "positional"])
+async def test_sqlite_setup_connection_inside_pool(graph, setup):
+    source = setup + "\nfrom contextlib import closing\n" + code(
+        body="with closing(pool['db']) as db:\n"
+             "        return str(db.execute('select 7').fetchone()[0])")
+    with signed_in(graph) as service:
+        await service.start()
+        await service.handle("skills.save", {"name": "demo", "code": source})
+        assert await service.handle("skills.test", {"name": "demo"}) == {
+            "result": "7", "is_error": False}
+
+
+async def test_sqlite_explicit_thread_check_and_normal_default_outside_setup(graph):
+    source = "import sqlite3\ndb = sqlite3.connect(':memory:', check_same_thread=True)\n" + code(
+        body="return str(db.execute('select 7').fetchone()[0])")
+    with signed_in(graph) as service:
+        await service.start()
+        await service.handle("skills.save", {"name": "demo", "code": source})
+        reply = await service.handle("skills.test", {"name": "demo"})
+        assert reply["is_error"] and "thread" in reply["result"]
+        with closing(sqlite3.connect(":memory:")) as db:
+            with pytest.raises(sqlite3.ProgrammingError, match="thread"):
+                await asyncio.to_thread(db.execute, "select 7")
 
 
 @pytest.mark.parametrize("existing", [False, True], ids=["create", "edit"])
