@@ -50,11 +50,13 @@ def executor():
 def test_catalog_live_gate_and_reservation_even_with_warm_cache():
     # Odin's case, with Desktop's Config (no discord section) and the readiness Desktop's catalog
     # always supplies (a bare catalog publishes no unready built-in).
-    config = Config()
+    config = Config(openai_codex={"enabled": True})
+    logged_in = Mock(return_value=False)
     get_route = Mock(return_value="compat")
     collision = {"name": odin.TOOL, "description": "shadow"}
     catalog = ToolCatalog(
         get_config=lambda: config,
+        codex_logged_in=logged_in,
         skill_manager=Mock(get_tool_definitions=Mock(return_value=[collision])),
         get_mcp_definitions=lambda: [collision], get_audio_provider=get_route,
         get_builtin_definitions=lambda: get_tool_definitions(readiness={odin.TOOL: True}),
@@ -65,6 +67,8 @@ def test_catalog_live_gate_and_reservation_even_with_warm_cache():
 
     assert entries() == [] and odin.TOOL in catalog.backend_hidden_names()
     get_route.return_value = "codex"
+    assert entries() == []
+    logged_in.return_value = True
     assert len(entries()) == 1 and entries()[0] != collision
     assert odin.TOOL not in catalog.backend_hidden_names()
     with odin.bind(odin.audio.consumer_provider, "compat"):
@@ -76,3 +80,25 @@ def test_catalog_live_gate_and_reservation_even_with_warm_cache():
     config.tools.disabled_tools = [odin.TOOL]
     catalog.invalidate()
     assert entries() == []
+
+
+async def test_windows_desktop_uses_the_managed_windows_reader(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.tools.handlers import binary_regular
+    from src.tools.handlers.audio_source import validate_audio_args
+    from src.tools.windows_host import windows_read
+
+    target = SimpleNamespace(local=False, os="windows", address="192.0.2.1")
+    path = r"C:\audio\clip.wav"
+    assert validate_audio_args({"host": "pc", "path": path}, windows=True) == "host"
+    with pytest.raises(ValueError, match="absolute regular-file path"):
+        validate_audio_args({"host": "pc", "path": "relative.wav"}, windows=True)
+    read = AsyncMock(return_value=(b"RIFF", None))
+    monkeypatch.setattr(windows_read, "read_windows_file", read)
+    assert await binary_regular.read_regular_binary(target, path, max_bytes=42) == b"RIFF"
+    read.assert_awaited_once_with(target, path, max_bytes=42,
+                                  timeout=binary_regular._WINDOWS_READ_SECONDS, unchanged=True)
+    read.return_value = (None, "file changed")
+    with pytest.raises(ValueError, match="file changed"):
+        await binary_regular.read_regular_binary(target, path)

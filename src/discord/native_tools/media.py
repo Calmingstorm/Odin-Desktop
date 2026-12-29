@@ -15,6 +15,7 @@ import stat
 from collections.abc import Callable
 
 from ...async_utils import to_thread_settled
+from ...dns import run_dns
 from ...odin_log import get_logger
 from ...tools.execution_outcome import ToolFailure
 from ...tools.text_content import media_type
@@ -117,9 +118,15 @@ class MediaTools:
             return ToolFailure(
                 "Browser automation is not enabled. Set browser.enabled=true in config."
             )
-        from ...tools.browser import handle_browser_screenshot
+        from ...tools.browser import _validate_url, handle_browser_screenshot
 
         try:
+            if not self._delivery_available():
+                # Keep the browser helper's argument errors ahead of refusal.
+                await run_dns(
+                    _validate_url, inp["url"], allowed_urls=self.browser_manager.allowed_urls
+                )
+                return ToolFailure(_DELIVERY_UNAVAILABLE)
             text, screenshot_bytes = await handle_browser_screenshot(self.browser_manager, inp)
             if screenshot_bytes:
                 await self._publish_attachment(message, screenshot_bytes, "screenshot.png")

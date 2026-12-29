@@ -5,7 +5,7 @@ procfs, or the macOS reader, locally; bare ``ssh`` with a POSIX session remotely
 its path as a POSIX path. On Windows the path rules follow the target and the transport the
 client: the local host reads a drive or UNC path through Desktop's link-refusing opener, and a
 Linux or macOS host is read over the bundled OpenSSH with Odin's own reader script, under
-Odin's byte limit and change checks.
+Odin's byte limit and change checks. Remote Windows PCs use Odin's regular Windows reader.
 """
 from __future__ import annotations
 
@@ -68,9 +68,13 @@ async def read_regular_binary(target, path: str, *, max_bytes: int = HOST_AUDIO_
             return await asyncio.to_thread(_read_local, path, max_bytes)
         except OSError:
             raise ValueError("Could not read regular audio file on managed host.") from None
+    if target.os == "windows":
+        from ...tools.handlers.binary_regular import read_regular_binary as routed
+
+        return await inspect.unwrap(routed)(target, path, max_bytes=max_bytes)
     reader = {"linux": _read_regular, "macos": _read_regular_macos}.get(target.os)
     if reader is None:
-        raise ValueError("Managed audio file reads require a Linux or macOS host.")
+        raise ValueError("Managed audio file reads require a Linux, macOS or Windows host.")
     if not path.startswith("/"):
         raise ValueError("Use an absolute regular-file path on the managed host.")
     # Odin's constant reader program and fixed argv, as the Linux original builds them.
