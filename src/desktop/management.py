@@ -143,6 +143,7 @@ class ManagementService:
         from .integrations import IntegrationsService, ProfileOutboundWebhookDispatcher
         from .knowledge import KnowledgeService
         from .learned_context import LearnedContextService
+        from .mail import MailLoginService
         from .mcp import MCPDispatchBinding, MCPService
         from .model_settings import ModelSettingsService
         from .observability import ObservabilityService
@@ -433,8 +434,9 @@ class ManagementService:
 
         observations.usage_getter = usage_source
         openrouter = OpenRouterAdminService(settings, provider=providers, usage=usage_source)
+        mail = MailLoginService(settings)
         manager = cls(core, services=[settings, codex, hosts, state, knowledge,
-                                     records, runtime, models, integrations,
+                                     records, runtime, models, integrations, mail,
                                      learned, trajectories, observations, openrouter,
                                      skills, mcp, computer],
                       identity_key=_binding_key(core.paths))
