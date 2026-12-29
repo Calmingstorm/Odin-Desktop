@@ -7,7 +7,7 @@ ours). The child gives that module its Windows primitives instead:
 :class:`~.windows_dirfd.WindowsOs` as its ``os``, a Windows root and labels for
 its folder registry, and a rename that never replaces. It then runs
 ``apply_plan`` unchanged and prints the same JSON envelope, which the handler
-parses exactly as on Linux. A remote host still gets the POSIX command.
+parses exactly as on Linux. The common handler serves every remote host.
 """
 from __future__ import annotations
 
@@ -104,7 +104,7 @@ async def run_patch(root: str, plan_json: str, timeout: float) -> tuple[int, str
     return code, output
 
 
-async def apply_on_host(self, alias: str, command: str, *, root: str, plan_json: str):
+async def apply_on_host(self, alias: str, *, root: str, plan_json: str):
     """``_run_on_host`` for ``apply_patch``: the same lease and result; locally, the child."""
     from ...tools.command_shell import raw_command_result
     from ...tools.executor import _current_tool_timeout_ctx
@@ -116,13 +116,10 @@ async def apply_on_host(self, alias: str, command: str, *, root: str, plan_json:
         return f"Unknown or disallowed host: {alias}"
     record_host(lease)
     with lease:
-        target = lease.target
-        if is_local_address(target.address):
-            timeout = _current_tool_timeout_ctx.get() or self.config.command_timeout_seconds
-            code, output = await lease.run(lambda: run_patch(root, plan_json, timeout))
-        else:
-            code, output = await lease.run(lambda: self._exec_command(
-                target.address, command, target.ssh_user, target=target))
+        if not is_local_address(lease.target.address):
+            return f"Host changed before apply_patch: {alias}", 1
+        timeout = _current_tool_timeout_ctx.get() or self.config.command_timeout_seconds
+        code, output = await lease.run(lambda: run_patch(root, plan_json, timeout))
     return raw_command_result(code, output), code
 
 

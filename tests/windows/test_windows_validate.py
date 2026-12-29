@@ -4,6 +4,7 @@ from __future__ import annotations
 import functools
 import http.server
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.desktop.platform import windows_exec as wx
 from src.desktop.platform.windows_tools import exec_command, handle_validate_action
 
 PYTHON = getattr(sys, "_base_executable", "") or sys.executable
@@ -125,7 +127,7 @@ async def test_process_probes_match_command_lines():
     try:
         results, _ = await validate(
             {"type": "process", "target": marker},
-            {"type": "process", "target": marker.upper()},  # pgrep matches case-sensitively
+            {"type": "process", "target": marker.upper()},  # Windows ignores case
             {"type": "process", "target": f"absent-{marker}"},
             # services.exe hides its command line even from admins: matched by image name
             {"type": "process", "target": r"^services\.exe$"},
@@ -134,10 +136,48 @@ async def test_process_probes_match_command_lines():
         sleeper.kill()
         sleeper.wait(10)
     assert results[marker]["status"] == "pass"
-    assert results[marker.upper()]["status"] == "fail"
+    assert results[marker.upper()]["status"] == "pass"
     assert results[f"absent-{marker}"]["status"] == "fail"
     assert results[r"^services\.exe$"]["status"] == "pass"
     assert results["("]["status"] == "error" and "PROCESS_CHECK_ERROR" in results["("]["error"]
+
+
+async def test_process_checks_ignore_foreground_helpers_but_see_jobs():
+    # Both shells have these switches before their encoded text. With only a foreground
+    # command alive the check must fail; add a real job and the same check must pass.
+    command = "Start-Sleep 60"
+    flags = wx.shell_argv(command)
+    target = re.escape(" ".join(flags[1:flags.index("-EncodedCommand")]))
+    check = {"type": "process", "target": target}
+    foreground = await wx.spawn_shell(command)
+    try:
+        results, _ = await validate(check)
+        assert foreground.process.returncode is None
+        assert results[target]["status"] == "fail", results
+        job = await wx.spawn_shell(command, job=True)
+        try:
+            results, _ = await validate(check)
+            assert job.process.returncode is None
+            assert results[target]["status"] == "pass", results
+        finally:
+            await wx.terminate(job)
+            wx.release(job)
+    finally:
+        await wx.terminate(foreground)
+        wx.release(foreground)
+
+
+async def test_an_overlong_windows_command_never_passes_exit_nonzero():
+    from src.tools.post_validation import Check, _evaluate
+
+    # Public targets are capped at 500 characters. Drive the real launcher and evaluator
+    # directly with an oversized line, then compare an actual non-zero exit.
+    for command, expected in [("exit 7", "pass"), ("exit 7 #" + "x" * 33000, "error")]:
+        code, output = await wx.run_local_command(command)
+        check = Check(type="command", target=command, compare="exit_nonzero")
+        assert _evaluate(check, code, output, "windows")[0] == expected, output
+        if expected == "error":
+            assert "too long" in output.lower(), output
 
 
 async def test_log_probes_read_the_event_log():

@@ -35,7 +35,7 @@ OPENING = (
 #   redirected (2>&1). The last error is that warning then.
 # - ssh passes on only the last 8 bits of an exit code (256 would read as success) and means a
 #   lost connection by 255, so those are named and answered as 1.
-RUN = (
+_RUN_START = (
     "try{$__odin_ast=[ScriptBlock]::Create($__odin_text).Ast}"
     "catch{$_.Exception.InnerException.Message;exit 1};"
     "$__odin_last=(@($__odin_ast.EndBlock,$__odin_ast.ProcessBlock,$__odin_ast.BeginBlock)"
@@ -45,10 +45,15 @@ RUN = (
     "[string][char]10+'if(-not $?){$__odin_code=$global:LASTEXITCODE;"
     "if(-not $__odin_code){"
     "if($Error[0].FullyQualifiedErrorId -like ''NativeCommandError*''){exit 0};exit 1};"
-    "if($__odin_code -lt 0 -or $__odin_code -gt 254){"
-    "''[Windows exit code {0} (0x{0:X8})]'' -f $__odin_code;exit 1};exit $__odin_code};exit 0'"
-    "+[char]10)))"
 )
+_SSH_EXIT_RANGE = (
+    "if($__odin_code -lt 0 -or $__odin_code -gt 254){"
+    "''[Windows exit code {0} (0x{0:X8})]'' -f $__odin_code;exit 1};"
+)
+_RUN_END = "exit $__odin_code};exit 0'+[char]10)))"
+RUN = _RUN_START + _SSH_EXIT_RANGE + _RUN_END
+# Desktop can read the full local process exit code, including 255 and 256.
+LOCAL_RUN = _RUN_START + _RUN_END
 
 # A program on PATH that isn't one of the Microsoft Store's stand-ins, as $exe.
 _FIND = (

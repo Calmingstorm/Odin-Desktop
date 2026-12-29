@@ -33,12 +33,19 @@ _LOOK_OPTIONS = LOOK_LINE.partition(" ")[2][:400]  # cmd adds a space behind the
 OURS = ((_BOOT,), ("-NonInteractive", OUR_VARIABLES), (_LOOK_OPTIONS,), (_TRY,))
 
 
-def windows_probe(check) -> str | None:
+def windows_probe(check, *, extra_helpers: tuple[tuple[str, ...], ...] = (),
+                  curl_argv: list[str] | None = None) -> str | None:
+    """Desktop may have additional local helpers and its own packaged curl."""
     t, target, timeout = check.type, check.target, int(check.timeout_seconds)
     if t == "http":
+        curl = "Join-Path $env:SystemRoot 'System32\\curl.exe'"
+        policy = ""
+        if curl_argv:
+            curl = ps_quote(curl_argv[0])
+            policy = "".join(ps_quote(arg) + " " for arg in curl_argv[1:])
         return (
-            "$curl = Join-Path $env:SystemRoot 'System32\\curl.exe'\n"
-            f"$o = & $curl -sS -o NUL -w '%{{http_code}}' --max-time {timeout} -L "
+            f"$curl = {curl}\n"
+            f"$o = & $curl {policy}-sS -o NUL -w '%{{http_code}}' --max-time {timeout} -L "
             f"{ps_quote(target)} 2>&1 | ForEach-Object {{ \"$_\" }}\n"
             "$r = $LASTEXITCODE\n"
             "$o -join \"`n\"\n"
@@ -73,7 +80,7 @@ def windows_probe(check) -> str | None:
     if t == "process":
         ours = " -or ".join(
             "(" + " -and ".join(f"$line.Contains({ps_quote(text)})" for text in texts) + ")"
-            for texts in OURS
+            for texts in OURS + extra_helpers
         )
         # A process that is starting or ending has no command line for a moment, one of ours
         # too. So a name alone counts only when the same process still has none a little later.

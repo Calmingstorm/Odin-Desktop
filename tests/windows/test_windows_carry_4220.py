@@ -135,7 +135,7 @@ async def test_a_long_scripts_leading_cd_is_read_in_full(tmp_path, monkeypatch):
     workspace = Path(route._ensure_local_workspace())  # made private, empty
     stale_clone_into(tmp_path / "remotes", workspace)
     monkeypatch.setattr(route, "_resolve_host", lambda alias: ("127.0.0.1", "owner", None))
-    monkeypatch.setattr(route, "_govern_command", lambda script, host: (True, None, ""))
+    monkeypatch.setattr(route, "_govern_command", lambda script, host, **kw: (True, None, ""))
     python = sys.executable  # this test environment's interpreter, which has pytest
     # A PowerShell script ends with its last native command's status only when told to.
     script = (f"cd '{repo}'; & '{python}' -m pytest -q -p no:cacheprovider test_fail.py; "

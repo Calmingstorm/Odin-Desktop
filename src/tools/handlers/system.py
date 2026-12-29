@@ -17,6 +17,7 @@ import asyncio
 import base64
 import os
 import shlex
+import sys
 
 from ...desktop.platform.variants import windows_variant
 from ..branch_freshness import is_test_command, is_test_failure
@@ -517,7 +518,13 @@ class SystemTools(HandlerBase):
             # process's own locks — so a rebind between the two is still caught.
             record = registry.output_info(int(pid))
             alias = (record.host_alias or record.host) if record else None
-            typed = {"kind": "input"} if alias and runs_windows(self._resolve_host(alias)) else {}
+            from ..ssh import is_local_address
+
+            resolved = self._resolve_host(alias) if alias else None
+            windows_input = runs_windows(resolved) or (
+                sys.platform == "win32" and resolved and is_local_address(resolved[0])
+            )
+            typed = {"kind": "input"} if windows_input else {}
             allowed, denial, _ = self._govern_command(text, alias, **typed)
             if not allowed:
                 return denial, 1

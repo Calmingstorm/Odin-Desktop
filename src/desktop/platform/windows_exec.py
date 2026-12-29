@@ -30,6 +30,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from ...tools.windows_host.calls import LOCAL_RUN, OPENING, ps_quote
 from . import win32
 from .windows_process import job_process_ids
 
@@ -37,23 +38,9 @@ SHELL_NAME = "powershell"
 SHELL_LABEL = "Windows PowerShell 5.1"
 _TERMINATE_SECONDS = 5.0
 
-# UTF-8 both ways. Python writes a pipe in the ANSI code page unless told otherwise, so
-# its output is UTF-8 here as on Linux (a command can still set its own). A .NET constructor,
-# not New-Object: that cmdlet's module loads on first use, and a start that loaded it measured
-# 22 s on GitHub's Server 2025 image (0.17 s without).
-_PRELUDE = """$ProgressPreference = 'SilentlyContinue'
-$__odin_utf8 = [System.Text.UTF8Encoding]::new($false)
-[Console]::OutputEncoding = $__odin_utf8
-$OutputEncoding = $__odin_utf8
-if (-not $env:PYTHONIOENCODING) { $env:PYTHONIOENCODING = 'utf-8' }
-$global:LASTEXITCODE = 0
-"""
-# Bash -c's rule: the status of the last command. $? here is the status of the
-# command's own last statement; a failed native command leaves its exit code.
-_TRAILER = """
-if (-not $?) { if ($global:LASTEXITCODE) { exit $global:LASTEXITCODE } else { exit 1 } }
-exit 0
-"""
+# A whole number of Base64 groups, so a process check can identify our foreground
+# helpers by this prefix without matching arbitrary PowerShell sessions or managed jobs.
+_FOREGROUND = "# Odin Desktop\n"
 
 
 def powershell() -> str:
@@ -62,20 +49,44 @@ def powershell() -> str:
     return os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 
 
-def encode_command(command: str) -> str:
-    """``command`` between the prelude and the trailer, as ``-EncodedCommand`` wants it.
-
-    The command runs at the script's top level, so a terminating error or ``exit``
-    ends it as it would on its own, and the trailer sees its last statement.
-    """
-    script = _PRELUDE + command + "\n" + _TRAILER
-    return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+def _encoded(text: str) -> str:
+    return base64.b64encode(text.encode("utf-16-le")).decode("ascii")
 
 
-def shell_argv(command: str) -> list[str]:
-    # Text output: otherwise PowerShell serializes the error stream as CLIXML.
+FOREGROUND_HELPER = "-EncodedCommand " + _encoded(_FOREGROUND)
+
+
+def _argv(source: str, job: bool) -> list[str]:
+    # Parse the user's text by itself, including param(), using and named blocks.
+    # The same runner as on a remote PC, without SSH's exit-code restrictions.
+    script = ("" if job else _FOREGROUND) + OPENING + source + LOCAL_RUN
     return [powershell(), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
-            "Bypass", "-OutputFormat", "Text", "-EncodedCommand", encode_command(command)]
+            "Bypass", "-OutputFormat", "Text", "-EncodedCommand", _encoded(script)]
+
+
+def shell_argv(command: str, *, job: bool = False) -> list[str]:
+    return _argv(f"$__odin_text={ps_quote(command)};", job)
+
+
+async def spawn_shell(command: str, *, job: bool = False, env=None, **options) -> JobProcess:
+    """Keep the entire range that fit before the script-block wrapper was added.
+
+    CreateProcess counts the path and encoded wrapper too. For a line near its limit,
+    hand off the text through this shell's environment only, removing the temporary
+    entry before the first statement. Never shorten the command or retry a launch.
+    """
+    from .windows_ssh import COMMAND_LINE_LIMIT, command_line_units
+
+    argv = shell_argv(command, job=job)
+    if command_line_units(argv) > COMMAND_LINE_LIMIT:
+        # UTF-16 encoded as Base64 cannot fit even unwrapped above this bound.
+        if len(_encoded(command)) >= COMMAND_LINE_LIMIT:
+            raise ValueError("Command too long to start on Windows; use run_script instead.")
+        name = "ODIN_COMMAND_" + secrets.token_hex(16).upper()
+        env = dict(os.environ if env is None else env)
+        env[name] = command
+        argv = _argv(f"$__odin_text=$env:{name};$env:{name}=$null;", job)
+    return await spawn(argv, env=env, **options)
 
 
 # --- Jobs -------------------------------------------------------------------------------------
@@ -416,7 +427,7 @@ async def run_local_command(command: str, timeout: int = 30, on_output=None,
     choice = None
     try:
         choice = resolve_local_shell(command_shell)
-        running = await spawn(shell_argv(command), cwd=cwd)
+        running = await spawn_shell(command, cwd=cwd)
         if on_output is not None:
             code, output = await _stream(running, timeout, on_output)
             reason = getattr(output, "termination_reason", None)
@@ -454,13 +465,8 @@ async def run_local_command(command: str, timeout: int = 30, on_output=None,
 # --- This computer as a host ----------------------------------------------------------------
 
 def supported_host_os(address: str) -> set[str]:
-    """Linux and macOS for SSH hosts, as in Odin; a local address is this Windows computer."""
-    from ...tools.ssh import is_local_address
-
-    allowed = {"linux", "macos"}
-    if is_local_address(str(address)):
-        allowed.add("windows")
-    return allowed
+    """Local aliases and SSH hosts all accept the same declarations."""
+    return {"linux", "macos", "windows"}
 
 
 async def local_host_test(timeout: float) -> tuple[int, str]:
@@ -482,20 +488,21 @@ class ScriptRefusedError(Exception):
     """This computer can't run the script with the interpreter asked for."""
 
 
-def _local(executor, alias) -> bool:
+def _windows(executor, alias) -> bool:
     from ...tools.ssh import is_local_address
+    from ...tools.windows_host import runs_windows
 
     resolved = executor._resolve_host(alias) if alias else None
-    return bool(resolved) and is_local_address(resolved[0])
+    return bool(resolved) and (is_local_address(resolved[0]) or runs_windows(resolved))
 
 
 def default_interpreter(executor, alias) -> str:
-    """powershell for this computer; bash for a remote host, as in Odin."""
-    return "powershell" if _local(executor, alias) else "bash"
+    """PowerShell here or on another Windows PC, bash on POSIX hosts."""
+    return "powershell" if _windows(executor, alias) else "bash"
 
 
 def interpreters_for(executor, alias) -> set[str]:
-    return set(SCRIPT_EXTENSIONS) if _local(executor, alias) else set(_REMOTE_INTERPRETERS)
+    return set(SCRIPT_EXTENSIONS) if _windows(executor, alias) else set(_REMOTE_INTERPRETERS)
 
 
 def unsupported_interpreter(interpreter: str, allowed: set[str]) -> str:
@@ -534,11 +541,6 @@ def interpreter_command(interpreter: str) -> list[str]:
         raise ScriptRefusedError(
             f"{interpreter} isn't installed on this computer (not found on PATH).")
     return [found]
-
-
-def ps_quote(text: str) -> str:
-    """A PowerShell single-quoted string; its curly quotes close strings too, so they double."""
-    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", text) + "'"
 
 
 class ScriptFile:
@@ -700,10 +702,10 @@ def resolve_local_shell(mode: str = "auto"):
 # run_script's own text names bash as the default everywhere; on Windows it says where.
 _INTERPRETERS = "Interpreters: bash (default), python3, python, sh, node, ruby, perl. "
 _WINDOWS_INTERPRETERS = (
-    "Interpreters: on this Windows computer powershell (default), python3, python, node, ruby, "
-    "perl; on remote hosts bash (default), python3, python, sh, node, ruby, perl. ")
-_INTERPRETER_FIELD = ("Interpreter (default: powershell on this Windows computer, bash on remote "
-                      "hosts)")
+    "Interpreters: on Windows hosts powershell (default), python3, python, node, ruby, "
+    "perl; on Linux and macOS hosts bash (default), python3, python, sh, node, ruby, perl. ")
+_INTERPRETER_FIELD = ("Interpreter (default: powershell on Windows hosts, "
+                      "bash on Linux and macOS hosts)")
 
 
 def _windows_interpreters(tool: dict) -> dict:
@@ -735,12 +737,14 @@ def apply_shell_contracts(definitions: list[dict], mode: str = "auto") -> list[d
         jobs = f"New local jobs are refused because {missing}"
         checks = f"New local command checks are refused because {missing}"
         scripts = f"Scripts on this computer are refused because {missing}."
-    foreground = f"{command}; remote commands use the remote account's login shell."
+    remote = "PowerShell on remote Windows hosts, the account's login shell on Linux and macOS."
+    foreground = f"{command}; remote commands use {remote}"
     clauses = {
         "run_command": foreground,
         "run_command_multi": foreground,
-        "manage_process": f"{jobs}; remote jobs run under /bin/sh.",
-        "validate_action": f"{checks}; remote command checks use the remote account's login shell.",
+        "manage_process": (f"{jobs}; remote jobs run under PowerShell on Windows and /bin/sh "
+                           "on Linux and macOS."),
+        "validate_action": f"{checks}; remote command checks use {remote}",
         "run_script": scripts,
     }
     markers = (" Local commands run under ", " New local commands are refused because ",

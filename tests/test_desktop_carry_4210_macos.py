@@ -37,4 +37,5 @@ async def test_macos_exec_command_forwards_the_channel_flag_with_every_other_par
         "address": "192.0.2.7", "command": "uptime", "ssh_user": "odin", "timeout": 45,
         "on_output": stream, "use_workspace": True, "target": target, "use_command_shell": True,
         "max_ssh_attempts": 2, "ssh_multiplex": False, "end_with_channel": True,
+        "machine_reply": False,
     }]

@@ -359,9 +359,18 @@ class HostEnrollmentManager:
     @windows_variant("src.desktop.platform.windows_tools:host_test")
     @darwin_variant("src.desktop.platform.macos_desktop:host_test")
     async def _test(self, candidate: HostCandidate) -> HostCandidate:
+        return await self._test_platform(candidate)
+
+    async def _test_platform(
+        self, candidate: HostCandidate, *, local_platform="linux", local_test=None,
+        trust_option=known_hosts_option,
+    ) -> HostCandidate:
+        """Keep SSH verification and publication identical on all three clients."""
         token = candidate.token
-        if is_local_address(candidate.address):
-            argv = ["sh", "-c", "printf 'odin-host-test linux\\n'"]
+        local = is_local_address(candidate.address)
+        windows_pc = not local and candidate.os == "windows"
+        if local:
+            argv = ["sh", "-c", f"printf 'odin-host-test {local_platform}\\n'"]
         else:
             legacy = candidate.trust_mode == "legacy"
             key_alias = (
@@ -399,7 +408,7 @@ class HostEnrollmentManager:
                 "-i",
                 self.registry.effective_key_path,
                 "-o",
-                known_hosts_option(known_hosts),
+                trust_option(known_hosts),
                 "-o",
                 "StrictHostKeyChecking=yes",
                 "-o",
@@ -429,9 +438,13 @@ class HostEnrollmentManager:
             ]
         output = b""
         try:
-            code, output = await _run_argv(
-                argv, _WINDOWS_TEST_TIMEOUT if candidate.os == "windows" else _TEST_TIMEOUT
-            )
+            if local and local_test is not None:
+                code, text = await local_test(_TEST_TIMEOUT)
+                output = text.encode("utf-8", "replace")
+            else:
+                code, output = await _run_argv(
+                    argv, _WINDOWS_TEST_TIMEOUT if windows_pc else _TEST_TIMEOUT
+                )
         except TimeoutError:
             result = {
                 "ok": False, "checked_at": time.time(), "platform": "",
@@ -440,13 +453,13 @@ class HostEnrollmentManager:
         else:
             probe = _PROBE_LINE.search(output)
             observed = probe[1].decode() if probe else ""
-            ok = code == 0 and observed == candidate.os != "windows"
+            ok = code == 0 and observed == candidate.os and not windows_pc
             facts = None
-            if candidate.os == "windows" and code == 0:
+            if windows_pc and code == 0:
                 facts = parse_facts(output.decode("utf-8", "replace"))
             if facts is not None:
                 ok, observed, detail = True, "windows", _windows_detail(facts)
-            elif candidate.os == "windows" and code != 255:
+            elif windows_pc and code != 255:
                 detail = f"Windows PowerShell did not answer: {_ssh_reason(output)}"
             elif ok:
                 detail = "authentication and platform verified"

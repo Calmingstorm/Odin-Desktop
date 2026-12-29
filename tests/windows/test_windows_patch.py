@@ -32,16 +32,17 @@ class Lease:
 def tool(address="127.0.0.1", allowed=True):
     sent = []
 
-    async def remote(address, command, ssh_user, target=None):
+    async def remote(host, command, *, machine_reply):
+        assert machine_reply
         sent.append(command)
-        return 0, '{"ok":true,"changed":["remote"]}'
+        return '{"ok":true,"changed":["remote"]}', 0
 
     fake = SimpleNamespace(
         config=SimpleNamespace(command_timeout_seconds=60),
-        _resolve_host=lambda alias: (address, "u", "windows"),
+        _resolve_host=lambda alias: (address, "u", "windows" if address == "127.0.0.1" else "linux"),
         _acquire_host=lambda alias: Lease(address),
         _govern_command=lambda command, host: (allowed, "Error: refused by the governor", ""),
-        _exec_command=remote)
+        _run_on_host=remote)
     return fake, sent
 
 
@@ -100,6 +101,21 @@ async def test_a_commit_that_fails_midway_rolls_back(tmp_path):
     assert (tmp_path / "keep.txt").read_bytes() == b"alpha\n"
     assert (tmp_path / "locked.txt").read_bytes() == b"in use\n"
     assert [p.name for p in tmp_path.iterdir()] == ["keep.txt", "locked.txt"]
+
+
+async def test_a_late_collision_undoes_a_move_and_the_new_nested_folders(tmp_path):
+    # On ordinary NTFS the second add can only see its case twin after publication.
+    source = tmp_path / "source.txt"
+    source.write_bytes(b"original\r\n")
+    (text, code), _ = await apply(tmp_path, patch(
+        "*** Update File: source.txt", "*** Move to: fresh/deep/moved.txt",
+        "@@", "-original", "+changed",
+        "*** Add File: fresh/deep/first.txt", "+one",
+        "*** Add File: fresh/deep/FIRST.txt", "+two"))
+    assert code == 1 and "commit failed; rollback completed" in text, text
+    assert "target changed before commit: fresh/deep/FIRST.txt" in text
+    assert list(tmp_path.iterdir()) == [source]
+    assert source.read_bytes() == b"original\r\n"
 
 
 @pytest.mark.parametrize("source", ["notes.md", "NOTES.md"])

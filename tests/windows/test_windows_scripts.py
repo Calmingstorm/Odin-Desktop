@@ -17,6 +17,7 @@ import pytest
 from src.desktop.platform import windows_exec as wx
 from src.desktop.platform.windows_files import dacl_is_private
 from src.desktop.platform.windows_tools import exec_command, handle_run_script
+from src.tools.handlers.system import SystemTools
 from tests.windows.test_windows_adversarial import security_of
 
 
@@ -24,11 +25,12 @@ def tool(tmp_path, *, address="127.0.0.1", allowed=True, exec_override=None):
     fake = SimpleNamespace(
         _current_user_id="owner", output_streamer=None, _branch_freshness_enabled=False,
         _resolve_default_host=lambda user: "localhost",
-        _resolve_host=lambda alias: (address, "root", "windows"),
-        _govern_command=lambda script, host: (allowed, "Error: refused by the governor", ""),
+        _resolve_host=lambda alias: (address, "root", "windows" if address == "127.0.0.1" else "linux"),
+        _govern_command=lambda script, host, **kw: (allowed, "Error: refused by the governor", ""),
         bulkheads={}, config=SimpleNamespace(command_timeout_seconds=60),
         _ensure_local_workspace=lambda: str(tmp_path), _command_shell_mode=lambda: "auto")
     fake._exec_command = exec_override or functools.partial(exec_command, fake)
+    fake._execute_script = functools.partial(SystemTools._execute_script, fake)
     return fake
 
 

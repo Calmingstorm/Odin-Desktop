@@ -58,14 +58,14 @@ def powershell_git(command: str) -> str:
 
 async def check_branch_freshness(exec_fn, address: str, ssh_user: str,
                                  timeout: int = FRESHNESS_CHECK_TIMEOUT, *,
-                                 directory: str | None = None):
+                                 directory: str | None = None, windows: bool = False):
     """``check_branch_freshness`` on Windows: this computer's questions go to PowerShell."""
     from ...tools.branch_freshness import check_branch_freshness as freshness
     from ...tools.ssh import is_local_address
 
     if not is_local_address(address):
         return await freshness.linux_original(
-            exec_fn, address, ssh_user, timeout, directory=directory)
+            exec_fn, address, ssh_user, timeout, directory=directory, windows=windows)
 
     async def local(address: str, command: str, ssh_user: str):
         return await exec_fn(address, powershell_git(command), ssh_user, use_command_shell=True)
