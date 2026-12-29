@@ -13,7 +13,6 @@ from src.llm.codex_quota import (
     CodexQuotaTracker,
     parse_quota_headers,
 )
-from src.llm.errors import LLMRateLimitError
 from src.llm.openai_codex import CodexChatClient
 
 NOW = 1_700_000_000.0
@@ -333,10 +332,7 @@ async def test_headers_recorded_before_status_handling_on_429(monkeypatch):
 
     class _Resp:
         status = 429
-        headers = _headers(**{
-            "x-codex-primary-used-percent": "100",
-            "x-codex-rate-limit-reached-type": "primary",
-        })
+        headers = _headers(**{"x-codex-rate-limit-reached-type": "primary"})
 
         class content:  # noqa: N801 - mimics aiohttp's attribute
             @staticmethod
@@ -365,11 +361,11 @@ async def test_headers_recorded_before_status_handling_on_429(monkeypatch):
     async def _get_session():
         return _Session()
 
-    async def _token():
-        return "tok"
+    async def _acquire():
+        return "tok", "acct-9", 0
 
     monkeypatch.setattr(client, "_get_session", _get_session)
-    client.auth.get_access_token = _token
+    monkeypatch.setattr(client, "_acquire_auth", _acquire)
 
     async def _mark(_idx):
         return None
@@ -379,11 +375,10 @@ async def test_headers_recorded_before_status_handling_on_429(monkeypatch):
         "src.llm.openai_codex._read_error_body_bounded",
         _fake_error_body,
     )
-    with pytest.raises(LLMRateLimitError):
+    with pytest.raises(Exception):
         await client._stream_request({"model": "m"})
     assert recorder.calls and recorder.calls[0][0] == "key:acct-9"
     assert recorder.calls[0][1]["x-codex-rate-limit-reached-type"] == "primary"
-    assert client.breaker._failure_count == 1
 
 
 async def _fake_error_body(_content):

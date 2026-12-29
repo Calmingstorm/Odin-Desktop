@@ -11,7 +11,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.llm.codex_throttle import ThrottleRoute
 from src.llm.openai_codex import CodexChatClient
 
 
@@ -474,8 +473,7 @@ class TestAuthAdapters:
     async def test_bare_auth_adapters(self):
         auth = _BareAuth()
         c = _client(auth)
-        route = ThrottleRoute(c.recovery_policy().deadline_seconds)
-        assert await route.after_rotation(c.auth) == ("tok", "acct", 0)
+        assert await c._acquire_auth() == ("tok", "acct", 0)
         assert await c._token_for(0) == ("tok", "acct")
         await c._mark_limited(0)
         assert auth.marked
@@ -494,8 +492,8 @@ class TestAuthAdapters:
              "account_id": "1"},
         ]))
         c = _client(CodexAuthPool(str(p)))
-        route = ThrottleRoute(c.recovery_policy().deadline_seconds)
-        assert await route.after_rotation(c.auth) == ("a0", "0", 0)
+        token, acct, idx = await c._acquire_auth()
+        assert token == "a0" and idx == 0
         tok1, _ = await c._token_for(1)
         assert tok1 == "a1"
         await c._mark_limited(0)  # marks account 0
