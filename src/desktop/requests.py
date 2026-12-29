@@ -583,16 +583,23 @@ class RequestService:
         except ConversationError as error:
             return error.response()
 
-    def record_throttle(self, message, event):
+    def record_throttle(self, message, event, source):
         """Project wait boundaries, not ticks or provider/account details."""
         self.assert_bound_request(message)
         key = (message.request_id, message.generation)
+        waits = self._retry_at.get(key, {})
+        previous = min(waits.values(), default=None)
         if event.kind == "throttle":
-            retry_at = time.time() + event.wait_seconds
-            self._retry_at[key] = retry_at
-        elif event.kind == "throttle_end" and self._retry_at.pop(key, None) is not None:
-            retry_at = None
+            waits[source] = time.time() + event.wait_seconds
+            self._retry_at[key] = waits
+        elif event.kind == "throttle_end" and source in waits:
+            del waits[source]
+            if not waits:
+                self._retry_at.pop(key)
         else:
+            return
+        retry_at = min(waits.values(), default=None)
+        if retry_at == previous:
             return
         self.events.append("request.throttle", {"kind": "request", "id": message.request_id},
                            {"conversation_id": message.conversation_id, "request_id": key[0],
@@ -637,7 +644,8 @@ class RequestService:
                 "AND kind='acknowledge' AND disposition='confirmed'", (conversation_id,))}
         running = {**bind(active[0]), "started_at": active[0]["started_at"]} if active else None
         if running:
-            retry_at = self._retry_at.get((running["request_id"], running["generation"]))
+            waits = self._retry_at.get((running["request_id"], running["generation"]), {})
+            retry_at = min(waits.values(), default=None)
             if retry_at is not None and retry_at > time.time():
                 running["retry_at"] = retry_at
         return {"running": running,

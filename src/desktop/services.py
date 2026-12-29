@@ -33,6 +33,7 @@ from ..discord.tool_catalog import LIVE_MEDIA_TOOLS, ToolCatalog
 from ..discord.tool_loop import ToolLoopDeps, ToolLoopRunner
 from ..discord.turn_recorder import TurnRecorder
 from ..llm.cache_session import bind_session, channel_session_id, in_new_session
+from ..llm.codex_throttle import ThrottleRoute, throttle_scope
 from ..llm.system_prompt import register_user_presets
 from ..odin_log import get_logger
 from ..sessions.manager import CHAT_RESPONSE_MAX_CHARS
@@ -402,6 +403,16 @@ class EngineServices:
         finally:
             await d.delivery.set_status(None, task_end=True)
 
+    def _direct_scope(self, message, cancel):
+        # History compaction and the optional skill reply bypass ToolLoopRunner's
+        # generation recovery. Each has its own budget, including auxiliary fallback.
+        source = object()
+        return throttle_scope(ThrottleRoute(
+            self.deps.llm_gateway.recovery_policy().deadline_seconds,
+            cancel_event=cancel,
+            observer=lambda event: self.requests.record_throttle(message, event, source),
+        ))
+
     async def _run_turn(self, message, content, image_blocks):
         d = self.deps
         cid, uid = message.conversation_id, message.owner_id
@@ -411,20 +422,24 @@ class EngineServices:
         stopped = (d.channel_state.active_requests.get(cid) == message.request_id
                    and d.channel_state.is_cancelled(cid))
         trace = d.turn_recorder._new_context_trace()
+
+        async def task_history(**kwargs):
+            if stopped:
+                return d.sessions.get_history(cid)[-1:]
+            with self._direct_scope(message, d.channel_state.cancel_event(cid)):
+                return await d.sessions.get_task_history(
+                    cid, max_messages=160, current_query=content, **kwargs)
+
         if trace is None:
             prompt = d.prompt_builder.build_full_prompt(
                 conversation_id=cid, user_id=uid, query=content)
-            history = (d.sessions.get_history(cid)[-1:] if stopped else
-                       await d.sessions.get_task_history(cid, max_messages=160,
-                                                         current_query=content))
+            history = await task_history()
         else:
             with trace.phase("system_prompt"):
                 prompt = d.prompt_builder.build_full_prompt(
                     conversation_id=cid, user_id=uid, query=content, trace=trace)
             with trace.phase("history"):
-                history = (d.sessions.get_history(cid)[-1:] if stopped else
-                           await d.sessions.get_task_history(
-                               cid, max_messages=160, current_query=content, trace=trace))
+                history = await task_history(trace=trace)
         if image_blocks and history and history[-1]["role"] == "user":
             text = history[-1]["content"]
             history[-1] = {"role": "user", "content": list(image_blocks) + [
@@ -449,7 +464,16 @@ class EngineServices:
         accepted, error = None, False
         started = time.monotonic_ns()
         try:
-            accepted = await d.llm_gateway.chat(messages=history, system=prompt)
+            # The runner closed the skill's turn already. Keep Stop available for
+            # this separate reply without reopening the completed tool operation.
+            cancel = d.channel_state.set_active_request(cid, message.request_id)
+            try:
+                with self._direct_scope(message, cancel):
+                    accepted = await d.llm_gateway.chat(messages=history, system=prompt)
+            finally:
+                # The original skill has already completed. Do not acknowledge
+                # it as cancelled or alter its durable outcome.
+                d.channel_state.clear_active_request(cid, message.request_id)
             response = accepted or response
         except Exception as exc:
             from ..llm.errors import LLMIncompleteResponseError

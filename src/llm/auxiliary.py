@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..odin_log import get_logger
 from .circuit_breaker import CircuitOpenError
-from .codex_throttle import ThrottleRoute, throttle_scope
+from .codex_throttle import ThrottleRoute, current_route, throttle_scope
 from .cost_tracker import CostTracker
 from .errors import (
     CodexThrottleError,
@@ -125,7 +125,7 @@ class AuxiliaryLLMClient:
                     policy = getattr(self.aux_client, "recovery_policy", None)
                     scope = (
                         throttle_scope(ThrottleRoute(policy().deadline_seconds))
-                        if self.provider == "codex" and policy is not None
+                        if self.provider == "codex" and policy is not None and current_route.get() is None
                         else contextlib.nullcontext()
                     )
                     with scope:
