@@ -1,6 +1,4 @@
-"""Odin 4.41.0's tests/test_computer_audit_reason_codes.py:
-the cases his 4.37.0 to 4.41.0 changed or added.
-"""
+"""Desktop audit additions since Odin 4.37.0, including 4.46.1's X11 refusal."""
 
 import hashlib
 
@@ -13,6 +11,7 @@ def test_only_reviewed_desktop_codes_extend_the_previous_vocabulary():
         "app_started_window_not_located",
         "app_window_unfocused",
         "detail_focused_window_unavailable",
+        "libxkbcommon_x11_missing",
     }
     previous = _AUDIT_REASON_CODES - additions
     assert hashlib.sha256("\n".join(sorted(previous)).encode()).hexdigest() == (
