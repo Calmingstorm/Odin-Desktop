@@ -182,6 +182,10 @@ class NonRetryableScheduleError(RuntimeError):
     """A failed scheduled effect that automation must never replay."""
 
 
+class UncertainOrderError(NonRetryableScheduleError):
+    """Check the order before repeating it, but keep future regular runs."""
+
+
 class FailureNotReplayedError(NonRetryableScheduleError):
     """A run that is known to have failed: no retry, and the schedule keeps its next time.
 
@@ -434,6 +438,7 @@ class Scheduler:
             schedule.pop("retry_at")
             return True
         started = schedule.pop("run_started_at", None)
+        retimed = schedule.pop("_retimed_run", False)
         if not started or not self._tracks_run_start(schedule):
             return False
         if self.desktop_recovery:
@@ -461,6 +466,10 @@ class Scheduler:
                 "error": f"Run started at {started!r}; completion was never recorded",
                 "run_binding": copy.deepcopy(schedule["last_run_binding"]),
             }]
+            if retimed:
+                # The unknown outcome belongs to the replaced timing. The
+                # newly requested appointment did not start and is still due.
+                return True
             if not schedule.get("one_time"):
                 # Never retry the interrupted attempt or catch up its effects.
                 # Keep a future slot unchanged; consume stale slots on the same
@@ -1625,7 +1634,12 @@ class Scheduler:
                 target.pop("_ordering_retry_at", None)
                 target.pop("_refused_retry_at", None)
                 target.pop("inert_reason", None)
-                target.pop("run_started_at", None)
+                if self.desktop_recovery and target.get("run_binding") and target.get(
+                    "run_started_at"
+                ):
+                    target["_retimed_run"] = True
+                else:
+                    target.pop("run_started_at", None)
                 target.pop("recovery_required", None)
 
                 if trigger is not None:
@@ -1657,7 +1671,7 @@ class Scheduler:
                 # rather than firing once for a missed slot. Recurring only: a
                 # paused one-time schedule keeps the single run_at it already
                 # names, so resume does not silently move an operator's instant.
-                target["next_run"] = _cron_next_run(target["cron"], target.get("timezone"))
+                self._advance_cron(target)
 
             elif resumed and target.get("one_time"):
                 # last_run survives timing changes. Only an actual retry
@@ -2016,11 +2030,13 @@ class Scheduler:
                 for current in candidate:
                     if current["id"] != sid:
                         continue
-                    same_run = self.desktop_recovery and current.get("run_binding") == schedule.get(
-                        "run_binding"
+                    same_run = (
+                        self.desktop_recovery and schedule.get("run_binding") is not None
+                        and current.get("run_binding") == schedule["run_binding"]
                     )
                     if same_run or current.get("run_started_at") == schedule.get("run_started_at"):
                         current.pop("run_started_at", None)
+                        current.pop("_retimed_run", None)
                         if self.desktop_recovery:
                             current.pop("run_binding", None)
                             current["last_run_binding"] = copy.deepcopy(schedule.get("run_binding"))
@@ -2103,7 +2119,7 @@ class Scheduler:
         same_retry = retry_at and current.get("retry_at") == retry_at
         same_slot = due and current.get("one_time") and current.get("next_run") == due
         succeeded = not result.get("last_error")
-        if orders.orders or succeeded:
+        if orders.orders or succeeded or result.pop("_not_replayable", False):
             result.pop("retry_at", None)
             if same_retry:
                 current.pop("retry_at")
@@ -2306,9 +2322,12 @@ class Scheduler:
         retry_count = schedule.get("retry_count", 0)
 
         if isinstance(error, NonRetryableScheduleError):
+            # Transient result evidence: even if a simultaneous edit supersedes
+            # the failure policy it must not restore this particular attempt.
+            schedule["_not_replayable"] = True
             schedule.pop("retry_at", None)
             unknown = _outcome_unknown(error)
-            if self.desktop_recovery and unknown:
+            if self.desktop_recovery and unknown and not isinstance(error, UncertainOrderError):
                 self._quarantine_schedule(schedule, str(error))
             if schedule.get("one_time"):
                 schedule.pop("next_run", None)

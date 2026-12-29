@@ -146,6 +146,76 @@ async def test_last_zoned_date_is_not_corrupt_after_downtime(boot, clock, action
     again._callback.assert_not_awaited()
 
 
+@pytest.mark.parametrize("edit", ["move", "reset"])
+@pytest.mark.parametrize("retry", [False, True])
+async def test_edit_cannot_rearm_an_unknown_effect(boot, clock, edit, retry):
+    scheduler = boot()
+    row = await scheduler.add("effect", "workflow", "chat", steps=[{"tool_name": "get_time"}],
+                              run_at=clock.instant.isoformat(), max_retries=2)
+    if retry:
+        scheduler._callback = AsyncMock(side_effect=RuntimeError("try again"))
+        await scheduler._tick()
+        clock.instant = datetime.fromisoformat(scheduler.list_all()[0]["retry_at"])
+
+    async def uncertain(run):
+        if edit == "move":
+            await scheduler.update(run["id"], channel_id="other")
+        else:
+            await scheduler.reset_failures(run["id"])
+        raise engine.NonRetryableScheduleError("unknown effect")
+
+    scheduler._callback = uncertain
+    await scheduler._tick()
+    [current] = scheduler.list_all()
+    assert current["id"] == row["id"] and current["settlement"] == "unknown"
+    assert not {"retry_at", "next_run", "_not_replayable"} & current.keys()
+    scheduler._callback = AsyncMock()
+    await scheduler._tick()
+    scheduler._callback.assert_not_awaited()
+
+
+@pytest.mark.parametrize("crash", [True, False])
+async def test_interruption_after_retiming_settles_the_old_binding_only(boot, clock, crash):
+    scheduler = boot()
+    await scheduler.add("once", "workflow", "chat", steps=[{"tool_name": "get_time"}],
+                        run_at=clock.instant.isoformat())
+    later = clock.instant + timedelta(days=1)
+    snapshot = None
+
+    async def replace(run):
+        nonlocal snapshot
+        await scheduler.update(run["id"], run_at=later.isoformat())
+        snapshot = scheduler.data_path.read_bytes()
+        raise asyncio.CancelledError
+
+    scheduler._callback = replace
+    await scheduler._tick()
+    if crash:
+        scheduler.data_path.write_bytes(snapshot)
+    restarted = boot()
+    await restarted._tick()
+    [row] = restarted.list_all()
+    assert row["settlement"] == "unknown" and not row.get("paused")
+    assert not {"_retimed_run", "run_binding", "run_started_at"} & row.keys()
+    assert row["next_run"] == later.isoformat()
+    [unknown] = await restarted.history.query(status="unknown")
+    assert unknown["run_binding"] == row["last_run_binding"]
+    clock.instant = later
+    restarted._callback = AsyncMock()
+    await restarted._tick()
+    restarted._callback.assert_awaited_once()
+
+
+async def test_resume_after_the_last_date_does_not_rearm_or_raise(boot, clock):
+    scheduler = boot()
+    row = await scheduler.add("last", "reminder", "chat", cron="0 9 31 12 * 0 2026")
+    await scheduler.update(row["id"], paused=True)
+    clock.instant = datetime(2027, 1, 1, tzinfo=UTC)
+    resumed = await scheduler.update(row["id"], paused=False)
+    assert not resumed["paused"] and "next_run" not in resumed
+    assert boot().list_all() == [resumed]
+
+
 def test_recovery_counts_repeated_wall_hour_as_preview_does():
     row = {"action": "reminder", "cron": "30 1 * * *", "timezone": "America/New_York",
            "next_run": "2026-11-01T05:30:00+00:00"}
