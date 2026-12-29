@@ -20,8 +20,7 @@ from src.permissions.manager import PermissionManager
 from src.tools.execution_outcome import ToolFailure, is_tool_failure
 from src.tools.skill_manager import SkillManager
 from tests.test_desktop_skills import code, owner
-
-pytest_plugins = ["tests.test_desktop_skills"]
+from tests.test_desktop_skills import graph as graph
 
 
 def packaged(name="demo", **kwargs):

@@ -20,8 +20,7 @@ from tests.test_desktop_odin_4410_skills_owner import (
     signed_in,
 )
 from tests.test_desktop_skills import code
-
-pytest_plugins = ["tests.test_desktop_skills"]
+from tests.test_desktop_skills import graph as graph
 
 
 def database(name="demo", value=42):
