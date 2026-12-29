@@ -100,13 +100,11 @@ export class Broker extends EventEmitter {
   private sealedDecoder: SealedDecoder | null = null
   /** A sealed connection's session: proven and awaiting its one welcome, then open. */
   private sessionState: 'none' | 'awaiting' | 'open' = 'none'
-  private readonly requestTimeoutMs: number
   private readonly helloTimeoutMs: number
   private readonly reconnectDelaysMs: number[]
 
   constructor(private readonly options: BrokerOptions) {
     super()
-    this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000
     this.helloTimeoutMs = options.helloTimeoutMs ?? 5_000
     this.reconnectDelaysMs = options.reconnectDelaysMs ?? [500, 1_000, 2_000, 5_000, 10_000]
     this.sealed = options.sealed ?? process.platform === 'win32'
@@ -255,12 +253,14 @@ export class Broker extends EventEmitter {
       return Promise.resolve({ ok: false, error: { code: 'bad_request', message: (error as Error).message } })
     }
     return new Promise<Settled>((resolve) => {
+      // A Windows SSH probe alone may take 30 seconds. Leave time for Core's diagnosis to arrive.
+      const timeoutMs = this.options.requestTimeoutMs ?? (method === 'hosts.test' ? 45_000 : 30_000)
       const timer = setTimeout(() => {
         if (!this.pending.delete(id)) return
         if (!control) this.unreceipted.set(id, frame)
         resolve({ ok: false, error: NO_RECEIPT })
         this.emit('unanswered')
-      }, this.requestTimeoutMs)
+      }, timeoutMs)
       this.pending.set(id, { frame, resolve, timer, control })
       if (!this.write(socket, bytes)) {
         // Never written, so never in doubt: not kept for a re-send.

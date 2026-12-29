@@ -619,7 +619,7 @@ export interface HostPrepare {
   address: string
   ssh_user: string
   port?: number
-  /** 'windows' names this computer when the engine runs on Windows. */
+  /** Windows over SSH, or this computer when Desktop runs on Windows. */
   os?: 'linux' | 'macos' | 'windows'
   description?: string
   enabled?: boolean
@@ -680,6 +680,8 @@ export interface PublicKeyInfo {
   fingerprint: string
   authorized_keys_command: string
   permissions: string
+  windows_authorized_keys_command: string
+  windows_permissions: string
   effective_key_path: string
   desired_key_path: string
   restart_pending: boolean

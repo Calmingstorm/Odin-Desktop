@@ -226,6 +226,57 @@ async def test_real_settings_service_persists_host_activation(service):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("has_python", [True, False])
+async def test_windows_host_enrollment_in_desktop(service, monkeypatch, has_python):
+    import json
+
+    from src.config.schema import load_config
+    from src.desktop.provisioning import ensure_profile
+    from src.desktop.secrets import ProfileSecretStore
+    from src.desktop.settings import SettingsService
+    from src.tools.windows_host.transport import INSTALL_PYTHON, LOOK_LINE
+
+    paths = service.settings.paths
+    config = ensure_profile(paths)
+    backend = SimpleNamespace(get_password=lambda *_: None)
+    service = HostsService(SettingsService(
+        paths, ProfileSecretStore(paths, backend=backend), config=config,
+    ))
+    info = await service.handle("hosts.public_key", {})
+    assert info["public_key"] in info["windows_authorized_keys_command"]
+    assert "administrators_authorized_keys" in info["windows_authorized_keys_command"]
+    assert "Run as administrator" in info["windows_permissions"]
+    assert "chmod" in info["authorized_keys_command"]
+
+    key = "ssh-ed25519 Zml4dHVyZS1ob3N0LWtleQ=="
+    monkeypatch.setattr(service.enrollments, "scan", AsyncMock(return_value=(key,)))
+    prepared = await service.handle("hosts.prepare", {
+        "alias": "pc", "address": "pc.example.invalid", "os": "windows",
+        "ssh_user": "DOMAIN\\Zoë Müller", "trust_mode": "pinned",
+        "expected_fingerprints": [fingerprint_public_key(key)],
+    })
+    facts = {"powershell": "5.1"}
+    if has_python:
+        facts.update(python="python.exe", version="3.14.2")
+    probe = AsyncMock(return_value=(0, f"\nodin-host-test windows {json.dumps(facts)}\n".encode()))
+    monkeypatch.setattr("src.tools.hosts.control._run_argv", probe)
+    request = {"token": prepared["candidate_token"]}
+    tested = await service.handle("hosts.test", request)
+    assert probe.await_args.args[0][-2:] == ["DOMAIN/Zoë Müller@pc.example.invalid", LOOK_LINE]
+    assert tested["tested"] and tested["last_test"]["platform"] == "windows"
+    detail = tested["last_test"]["detail"]
+    if has_python:
+        assert "PowerShell 5.1, Python 3.14.2" in detail
+    else:
+        assert "no Python was found" in detail and detail.endswith(INSTALL_PYTHON)
+    committed = await service.handle("hosts.commit", request)
+    assert committed["targetable"] and committed["last_test"] == tested["last_test"]
+    saved = load_config(paths.config_file).tools.hosts["pc"]
+    assert saved.os == "windows" and saved.ssh_user == "DOMAIN/Zoë Müller"
+    assert saved.host_id == prepared["host_id"]
+
+
+@pytest.mark.asyncio
 async def test_cancellation_before_publication_leaves_candidate_intact(service):
     import asyncio
 

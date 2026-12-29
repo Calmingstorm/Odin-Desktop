@@ -42,6 +42,7 @@ function output(item: WorkItem): Array<{ label: string; text: string }> {
   const text = (value: unknown): string => typeof value === 'string' && !['Not reported', 'None reported'].includes(value.trim()) ? value.trim() : ''
   const result = text(detail.result) || text(detail.last_result) || (typeof item.detail === 'string' ? text(item.detail) : '')
   const error = text(detail.last_error) || text(detail.error)
+    || (item.kind === 'process' && item.state === 'failed' ? text(detail.termination_reason) : '')
   return [...(result ? [{ label: 'Result', text: result }] : []), ...(error ? [{ label: 'Last error', text: error }] : [])]
 }
 

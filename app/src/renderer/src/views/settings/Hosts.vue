@@ -51,6 +51,14 @@ const shownTofu = computed(() => allowTofu.value ?? hosts.list?.tofu_enabled ?? 
 const copied = ref('')
 const policyNote = ref('')
 const enrollmentDialog = ref<HTMLDialogElement | null>(null)
+const localWindows = computed(() => {
+  const e = hosts.enrollment
+  return e?.editing && e.form.os === 'windows' && isLocal(e.form.address) &&
+    hosts.list?.hosts.some((row) => row.alias === e.form.alias && row.os === 'windows' && isLocal(row.address))
+})
+const windowsPC = computed(() => hosts.enrollment?.form.os === 'windows' && !isLocal(hosts.enrollment.form.address))
+const installCommand = computed(() => windowsPC.value ? hosts.key?.windows_authorized_keys_command : hosts.key?.authorized_keys_command)
+watch(() => hosts.enrollment?.step, () => { copied.value = '' })
 watch(() => !!hosts.enrollment, async (open) => {
   await nextTick()
   if (open) enrollmentDialog.value?.showModal?.()
@@ -187,9 +195,12 @@ function lastTest(host: HostRow): string {
     <pre class="manage-json">{{ hosts.key.public_key }}</pre>
     <div class="panel-actions">
       <button class="ghost" @click="copy('The key', hosts.key.public_key)">Copy the key</button>
-      <button class="ghost" @click="copy('The command', hosts.key.authorized_keys_command)">Copy the command that installs it</button>
+      <button class="ghost" @click="copy('The command', hosts.key.authorized_keys_command)">Copy the Linux or macOS command</button>
+      <button v-if="hosts.key.windows_authorized_keys_command" class="ghost" @click="copy('The Windows command', hosts.key.windows_authorized_keys_command)">Copy the Windows command</button>
     </div>
-    <p class="manage-desc">Fingerprint {{ hosts.key.fingerprint }}. {{ hosts.key.permissions }}.</p>
+    <p class="manage-desc">Fingerprint: {{ hosts.key.fingerprint }}</p>
+    <p class="manage-desc">Linux or macOS: {{ hosts.key.permissions }}.</p>
+    <p v-if="hosts.key.windows_permissions" class="manage-desc">Windows: {{ hosts.key.windows_permissions }}.</p>
     <p v-if="hosts.key.restart_pending" class="field-diff">A new key is saved; Odin uses it from the next start.</p>
     <p v-if="copied" class="manage-note" role="status">{{ copied }}</p>
   </SettingsSection>
@@ -212,10 +223,10 @@ function lastTest(host: HostRow): string {
         <label class="field-input">SSH user <input v-model="e.form.ssh_user" /></label>
         <label class="field-input">
           System
-          <select v-model="e.form.os" :disabled="e.form.os === 'windows'">
+          <select v-model="e.form.os" :disabled="localWindows">
             <option value="linux">Linux</option>
             <option value="macos">macOS</option>
-            <option v-if="e.form.os === 'windows'" value="windows">Windows (this computer)</option>
+            <option value="windows">{{ localWindows ? 'Windows (this computer)' : 'Windows' }}</option>
           </select>
         </label>
         <label class="field-input">Description <input v-model="e.form.description" maxlength="200" placeholder="What the machine is" /></label>
@@ -237,10 +248,16 @@ function lastTest(host: HostRow): string {
 
       <template v-else-if="e.step === 2">
         <p v-if="isLocal(e.form.address)" class="manage-desc">Local commands do not need an SSH key.</p>
-        <p v-else class="manage-desc">Install Odin's key for {{ e.form.ssh_user }}@{{ e.form.address }}, then continue.</p>
-        <pre v-if="hosts.key && !isLocal(e.form.address)" class="manage-json">{{ hosts.key.authorized_keys_command }}</pre>
+        <template v-else>
+          <p class="manage-desc">Install Odin's public key for <code>{{ e.form.ssh_user }}@{{ e.form.address }}</code>. Odin never accepts passwords or private keys here.</p>
+          <template v-if="hosts.key">
+            <pre v-if="windowsPC" class="manage-json">{{ hosts.key.public_key }}</pre>
+            <pre v-if="installCommand" class="manage-json">{{ installCommand }}</pre>
+            <p class="manage-desc">Fingerprint: {{ hosts.key.fingerprint }}. {{ windowsPC ? hosts.key.windows_permissions : hosts.key.permissions }}</p>
+          </template>
+        </template>
         <div class="panel-actions">
-          <button v-if="hosts.key && !isLocal(e.form.address)" class="ghost" @click="copy('The command', hosts.key.authorized_keys_command)">Copy the command</button>
+          <button v-if="installCommand && !isLocal(e.form.address)" class="ghost" @click="copy('The command', installCommand)">Copy the command</button>
           <button class="ghost" @click="goTo(1)">Back</button>
           <button class="ghost" @click="goTo(3)">Next</button>
         </div>
@@ -250,8 +267,7 @@ function lastTest(host: HostRow): string {
       <template v-else-if="e.step === 3">
         <p v-if="isLocal(e.form.address)" class="manage-desc">Confirm this computer's details. There is no remote host key to compare.</p>
         <p v-else-if="e.form.trust_mode === 'pinned'" class="manage-desc">
-          Check the host's key yourself: on the host, run <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>, and paste its
-          SHA256 fingerprint.
+          Check the host's key yourself: on the host, run <code v-if="windowsPC">ssh-keygen -lf C:\ProgramData\ssh\ssh_host_ed25519_key.pub</code><code v-else>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>, and paste its SHA256 fingerprint.
         </p>
         <p v-else-if="e.form.trust_mode === 'ca'" class="manage-desc">
           Paste the SHA256 fingerprint of the CA that signs the host's certificate, checked out of band. Not the host's own key.
@@ -289,6 +305,7 @@ function lastTest(host: HostRow): string {
       </template>
 
       <template v-else>
+        <p v-if="windowsPC && e.test?.detail" class="manage-desc" role="status">Connection test: {{ e.test.detail }}</p>
         <p class="manage-desc">The test passed. {{ e.form.enabled ? `Saving makes ${e.form.alias} available for new work if its trust is ready.` : 'Saving keeps this host switched off.' }}</p>
         <div class="panel-actions">
           <button class="ghost" @click="goTo(3)">Back</button>

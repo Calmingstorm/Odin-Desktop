@@ -505,7 +505,7 @@ class Importer {
       address,
       ssh_user: user,
       port: typeof host.port === 'number' ? host.port : 22,
-      os: text(host.os) === 'macos' ? 'macos' : 'linux',
+      os: host.os === 'windows' || host.os === 'macos' ? host.os : 'linux',
       description: text(host.description),
       enabled: host.enabled !== false,
       trust_mode: 'pinned',
@@ -526,6 +526,8 @@ class Importer {
     if (hostNames(await desktopCall(this.broker, 'hosts.list')).has(alias)) return skipped(ALREADY)
     const committed = await this.change('hosts.commit', { token })
     if (!committed.ok) return failed(refusal(committed, "Odin Desktop couldn't save this host."))
+    const detail = text(record(record(tested.result).last_test).detail)
+    if (host.os === 'windows' && detail) return done(`Added. Connection test: ${detail}`)
     return done('Added and tested.')
   }
 

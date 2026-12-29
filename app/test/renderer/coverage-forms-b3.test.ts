@@ -101,7 +101,7 @@ describe('B3 Hosts: settings, confirmation and enrollment controls', () => {
     expect(v.setup.defaultHost).toBe('newer'); expect(v.setup.allowTofu).toBeNull()
     v.root.button('Copy the key').fire('click'); await flush()
     expect(bridge.copyText).toHaveBeenLastCalledWith('public-fixture')
-    v.root.button('Copy the command that installs it').fire('click'); await flush()
+    v.root.button('Copy the Linux or macOS command').fire('click'); await flush()
     expect(bridge.copyText).toHaveBeenLastCalledWith('install-public-fixture')
     bridge.copyText!.mockResolvedValueOnce({ ok: false, error: { message: 'Clipboard denied' } })
     await invoke(v, 'copy', 'Key', 'public-fixture'); expect(v.setup.copied).toBe('Clipboard denied')

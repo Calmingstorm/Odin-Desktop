@@ -321,7 +321,9 @@ const secretMap = z.record(z.string().min(1).max(256), text)
 const hostAlias = z.string().min(1).max(64)
 // Odin's rules for a new host (tools/hosts/control.py): existing aliases are only looked up, so they stay plain text.
 const newHostAlias = z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/)
-const sshUser = z.string().regex(/^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/)
+const sshUser = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/
+// Python's Unicode \w includes letters and numbers. Core normalizes DOMAIN\user for SSH.
+const windowsUser = /^(?=.{1,64}$)(?:[\p{L}\p{N}_][\p{L}\p{N}_.-]*[\\/])?[\p{L}\p{N}_](?:[\p{L}\p{N}_. -]*[\p{L}\p{N}_])?$/u
 const fingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{20,64}$/)
 const scheduleId = z.string().min(1).max(64)
 const memoryScope = z.string().min(1).max(128)
@@ -447,7 +449,7 @@ export const MANAGEMENT_SCHEMAS: Record<ManagementMethod, z.ZodType> = {
     .object({
       alias: newHostAlias,
       address: z.string().min(1).max(253),
-      ssh_user: sshUser,
+      ssh_user: z.string(),
       port: z.number().int().min(1).max(65_535).optional(),
       os: z.enum(['linux', 'macos', 'windows']).optional(),
       description: z.string().max(200).optional(),
@@ -458,7 +460,9 @@ export const MANAGEMENT_SCHEMAS: Record<ManagementMethod, z.ZodType> = {
       confirm_tofu: z.boolean().optional(),
       confirm_local: z.boolean().optional()
     })
-    .strict(),
+    .strict()
+    .refine(({ os, ssh_user }) => sshUser.test(ssh_user) || (os === 'windows' && windowsUser.test(ssh_user)),
+      { path: ['ssh_user'], message: 'Invalid SSH user' }),
   hostsTest: z.object({ token: z.uuid() }).strict(),
   hostsImportLegacy: z.object({ alias: hostAlias }).strict(),
   hostsCommit: z.object({ token: z.uuid() }).strict(),

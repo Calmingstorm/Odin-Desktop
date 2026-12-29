@@ -49,6 +49,96 @@ beforeEach(() => {
 afterEach(() => { mounted?.unmount(); mounted = undefined; vi.unstubAllGlobals() })
 
 describe('real step-5 hosts', () => {
+  it.each(['PowerShell 5.1, Python 3.14.2', 'no Python was found there. To install it: winget install Python'])('enrolls a Windows PC, showing %s before activation', async (detail) => {
+    const command = 'PowerShell install fixture'
+    bridge.hostsPublicKey!.mockResolvedValue(ok({ ...key, windows_authorized_keys_command: command, windows_permissions: 'Run as administrator' }))
+    bridge.copyText = vi.fn(async () => ok({}))
+    const candidate = crypto.randomUUID()
+    const fingerprint = 'SHA256:' + 'A'.repeat(43)
+    bridge.hostsPrepare!.mockResolvedValue(ok({ candidate_token: candidate, fingerprints: [fingerprint], trust_mode: 'pinned', tested: false }))
+    bridge.hostsTest!.mockResolvedValue(ok({ candidate_token: candidate, tested: true, last_test: { ok: true, platform: 'windows', detail } }))
+    mounted = mount((await import('../../src/renderer/src/views/settings/Hosts.vue')).default)
+    await flush()
+    await mounted.root.button('Copy the Windows command').fire('click')
+    expect(bridge.copyText).toHaveBeenLastCalledWith(command)
+    await mounted.root.button('Add host').fire('click')
+    await flush()
+    const dialog = mounted.root.find('dialog')!
+    const field = (label: string) => dialog.findAll((node) => node.tag === 'label' && node.textContent().trim() === label)[0]!.find('input')!
+    field('Alias').type('pc')
+    field('Address').type('pc.example.invalid')
+    field('SSH user').type('DOMAIN\\Zoë Müller')
+    const system = dialog.find('select')!
+    expect(system.options.map((opt) => opt.textContent())).toEqual(['Linux', 'macOS', 'Windows'])
+    system.choose(2)
+    await flush()
+    expect(system.props.disabled).toBeFalsy()
+    await dialog.button('Next').fire('click')
+    await flush()
+    expect(dialog.textContent()).toContain('Run as administrator')
+    expect(dialog.textContent()).toContain(command)
+    expect(dialog.textContent()).not.toContain(key.authorized_keys_command)
+    await dialog.button('Copy the command').fire('click')
+    expect(bridge.copyText).toHaveBeenCalledTimes(2)
+    expect(bridge.copyText).toHaveBeenLastCalledWith(command)
+    await dialog.button('Next').fire('click')
+    await flush()
+    expect(dialog.textContent()).toContain('ssh-keygen -lf C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub')
+    dialog.find('textarea')!.type(fingerprint)
+    await dialog.button('Scan and compare').fire('click')
+    await flush()
+    const body = bridge.hostsPrepare!.mock.calls[0]![0]
+    expect(body).toMatchObject({
+      alias: 'pc', address: 'pc.example.invalid', ssh_user: 'DOMAIN\\Zoë Müller', os: 'windows', expected_fingerprints: [fingerprint]
+    })
+    await dialog.button('Test the connection').fire('click')
+    await flush()
+    expect(dialog.textContent()).toContain(`Connection test: ${detail}`)
+    expect(bridge.hostsCommit).not.toHaveBeenCalled()
+    await dialog.button('Activate').fire('click')
+    expect(bridge.hostsCommit).toHaveBeenCalledExactlyOnceWith({ token: candidate })
+  })
+
+  it.each(['linux', 'macos', 'windows'])('preserves a disabled %s host through Edit, Test and Save', async (os) => {
+    const local = os === 'windows'
+    const address = local ? 'localhost' : 'build.example.invalid'
+    const row = host({ os, address, enabled: false, active: false, ssh_user: 'build-', port: 2222, description: 'Existing host' })
+    bridge.hostsList!.mockResolvedValue(ok({ hosts: [row], default_host: '', generation: 1, tofu_enabled: false }))
+    bridge.hostsCommit!.mockResolvedValue(ok(saved({ active: false, targetable: false })))
+    mounted = mount((await import('../../src/renderer/src/views/settings/Hosts.vue')).default)
+    await flush()
+    await mounted.root.named('Edit host build').fire('click')
+    await flush()
+    const dialog = mounted.root.find('dialog')!
+    if (local) {
+      const confirm = dialog.findAll((node) => node.props.type === 'checkbox')[0]!
+      confirm.checked = true
+      confirm.fire('change')
+    }
+    await dialog.button('Next').fire('click')
+    await flush()
+    if (local) expect(dialog.find('pre')).toBeUndefined()
+    else expect(dialog.find('pre')!.textContent()).toBe(key.authorized_keys_command)
+    await dialog.button('Next').fire('click')
+    await flush()
+    const fingerprint = 'SHA256:' + 'A'.repeat(43)
+    if (!local) {
+      expect(dialog.textContent()).toContain('/etc/ssh/ssh_host_ed25519_key.pub')
+      dialog.find('textarea')!.type(fingerprint)
+    }
+    await dialog.button('Scan and compare').fire('click')
+    await flush()
+    const body = bridge.hostsPrepare!.mock.calls[0]![0]
+    expect(body).toEqual({
+      alias: 'build', os, address, ssh_user: 'build-', port: 2222, description: 'Existing host', enabled: false,
+      trust_mode: 'pinned', ...(local ? { confirm_local: true } : { expected_fingerprints: [fingerprint] })
+    })
+    await dialog.button('Test the connection').fire('click')
+    await flush()
+    await dialog.button('Save, keeping off').fire('click')
+    expect(bridge.hostsCommit).toHaveBeenCalledExactlyOnceWith(bridge.hostsTest!.mock.calls[0]![0])
+  })
+
   it('renders a named native button only for remote legacy trust and opens an untested candidate', async () => {
     bridge.hostsList!.mockResolvedValue(ok({ hosts: [host({ trust_mode: 'legacy', trust_state: 'legacy_unverified' }), host({ alias: 'self', host_id: 'local', address: 'localhost', trust_mode: 'legacy', trust_state: 'local' }), host({ alias: 'pinned', host_id: 'pinned' })], default_host: '', generation: 1, tofu_enabled: false }))
     mounted = mount((await import('../../src/renderer/src/views/settings/Hosts.vue')).default)

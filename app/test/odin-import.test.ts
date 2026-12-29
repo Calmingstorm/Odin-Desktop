@@ -323,6 +323,29 @@ describe('applyOdinImport', () => {
     expect(unprepared.result.outcomes[0]).toMatchObject({ status: 'failed', message: 'key mismatch' })
   })
 
+  it.each([['linux', 'linux'], ['macos', 'macos'], ['', 'linux'], ['legacy', 'linux']])('keeps the import mapping from %s to %s', async (os, expected) => {
+    const { broker, requests } = desktop({ 'hosts.test': { tested: true }, 'hosts.commit': { saved: true } })
+    const server = { os, address: 'build.example.invalid', ssh_user: 'build-', port: 2222, enabled: false, host_keys: [KEY] }
+    const api = odinApi({ '/api/config': { tools: { hosts: { server } } } })
+    const report = await applyOdinImport(SOURCE, [pick('hosts', 'server')], broker, api.fetchImpl)
+    expect(requests.find((r) => r.method === 'hosts.prepare')?.params).toMatchObject({
+      os: expected, ssh_user: 'build-', port: 2222, enabled: false, trust_mode: 'pinned', expected_fingerprints: [FINGERPRINT]
+    })
+    expect(report).toMatchObject({ ok: true, result: { outcomes: [{ status: 'imported', message: 'Added and tested.' }] } })
+  })
+
+  it('imports a Windows PC as Windows and reports limited operation without Python', async () => {
+    const detail = 'authentication and platform verified, but no Python was found there.'
+    const { broker, requests } = desktop({ 'hosts.test': { tested: true, last_test: { detail } }, 'hosts.commit': { saved: true } })
+    const pc = { os: 'windows', address: 'pc.example.invalid', ssh_user: 'DOMAIN/Zoë Müller', host_keys: [KEY] }
+    const api = odinApi({ '/api/config': { tools: { hosts: { pc } } } })
+    const report = await applyOdinImport(SOURCE, [pick('hosts', 'pc')], broker, api.fetchImpl)
+    expect(requests.find((r) => r.method === 'hosts.prepare')?.params).toMatchObject({
+      os: 'windows', ssh_user: pc.ssh_user, trust_mode: 'pinned', expected_fingerprints: [FINGERPRINT]
+    })
+    expect(report).toMatchObject({ ok: true, result: { outcomes: [{ status: 'imported', message: `Added. Connection test: ${detail}` }] } })
+  })
+
   it('commits a tested host, but keeps one added in Desktop between the check and the commit', async () => {
     const { broker, requests } = desktop({ 'hosts.test': { tested: true }, 'hosts.commit': { saved: true } })
     const report = await applyOdinImport(SOURCE, [pick('hosts', 'server')], broker, odinApi().fetchImpl)

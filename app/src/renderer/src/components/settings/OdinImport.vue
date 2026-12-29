@@ -201,7 +201,7 @@ defineExpose({ open })
         </section>
         <section v-if="report?.public_key" class="odin-import-group" aria-label="Odin Desktop's SSH key">
           <h4>Odin Desktop's SSH key</h4>
-          <p class="panel-hint">Add this line to <code>~/.ssh/authorized_keys</code> for the user on each host above, then retry.</p>
+          <p class="panel-hint">On Linux or macOS, add this line to <code>~/.ssh/authorized_keys</code> for the user on each host. On Windows, use the PowerShell command from Hosts. For an administrator, run it as administrator. Then retry.</p>
           <textarea class="odin-import-key" readonly rows="3" :value="report.public_key" aria-label="Odin Desktop's SSH public key" />
           <div class="panel-actions">
             <button type="button" class="ghost" @click="copyKey">Copy key</button>

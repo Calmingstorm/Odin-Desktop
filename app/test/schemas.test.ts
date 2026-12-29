@@ -176,6 +176,21 @@ describe('hosts and schedules bridge methods', () => {
     expect(parseRequest(MANAGEMENT_SCHEMAS.hostsSettings, { default_host: '' }).ok).toBe(true)
   })
 
+  it('takes Windows SSH account names without relaxing POSIX or shortening Unicode names', () => {
+    const accepts = (ssh_user: string, os: string) => parseRequest(MANAGEMENT_SCHEMAS.hostsPrepare, {
+      alias: 'pc', address: 'pc.example.invalid', trust_mode: 'pinned', os, ssh_user
+    }).ok
+    for (const os of ['linux', 'macos', 'windows']) expect(accepts('build-', os)).toBe(true)
+    for (const user of ['Zoë Müller', 'DOMAIN/ops', 'DOMAIN\\Zoë Müller', '用户', '𐐀'.repeat(64)]) {
+      expect(accepts(user, 'windows')).toBe(true)
+      expect(accepts(user, 'linux')).toBe(false)
+      expect(accepts(user, 'macos')).toBe(false)
+    }
+    for (const user of ['-opt', 'a@b', '/ops', 'a\\b\\c', 'a;b', 'a\nb', '𐐀'.repeat(65)]) {
+      expect(accepts(user, 'windows')).toBe(false)
+    }
+  })
+
   it('names the action when a schedule is created, and never when it is changed', () => {
     expect(parseRequest(MANAGEMENT_SCHEMAS.schedulesSave, { description: 'x', action: 'check', cron: '0 9 * * *' }).ok).toBe(true)
     expect(parseRequest(MANAGEMENT_SCHEMAS.schedulesSave, { id: 'ab12cd34', description: 'y', paused: true }).ok).toBe(true)
