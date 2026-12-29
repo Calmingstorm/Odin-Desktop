@@ -148,6 +148,25 @@ test('Exit cancels long pending admitted management durably as unknown and fresh
   } finally { await close(application); await attach(info, 'owned-http-cleanup', await receiver.stop()) }
 })
 
+async function saveWaitingSkill(application: ElectronApplication, receiver: OwnedHttpReceiver,
+  when: 'during' | 'before', order: 'first' | 'second') {
+  const name = `wait_${when}_${order}`
+  // Let the first call time out between the 30 s receipt deadline and the end of an erroneous
+  // 10 s shutdown request. Waiting the full 120 s would hide a second dispatch during that window.
+  const code = `import aiohttp
+
+SKILL_DEFINITION = {"name": "${name}", "description": "Wait for the test receiver",
+                    "input_schema": {"type": "object", "properties": {}}}
+
+async def execute(inp, context):
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=37)) as session:
+        async with session.post("http://127.0.0.1:${receiver.port}/${when}-${order}", json={"skill": "${name}"}) as response:
+            return await response.text()
+`
+  expect((await request(application, 'skills.save', {name, code}, randomUUID())).ok).toBe(true)
+  return name
+}
+
 for (const when of ['during', 'before'] as const) {
   test(`a receipt deadline passing ${when} Exit is not an answer: a queued second effect never starts`, async ({}, info) => {
     test.setTimeout(120_000)
@@ -157,12 +176,13 @@ for (const when of ['during', 'before'] as const) {
     try {
       application = await launchApp({profile: `admitted-exit-aged-${when}`, env: {ODIN_DESKTOP_CORE_CMD: receiver.coreCommand}})
       await waitForCore(application)
-      const targets = [await target(application, receiver, `${when}-first`), await target(application, receiver, `${when}-second`)]
+      const skills = [await saveWaitingSkill(application, receiver, when, 'first'),
+        await saveWaitingSkill(application, receiver, when, 'second')]
       expect((await request(application, 'status.get')).ok).toBe(true)
       const before = await snapshot(application)
       const began = Date.now()
-      // The receiver withholds every response: the first test call holds the core, the second waits behind it.
-      const results = targets.map((id) => request(application!, 'webhooks.outbound.test', {id}, randomUUID())
+      // Unlike webhook tests, skills.test runs in order on this connection. The receiver holds the first call open.
+      const results = skills.map((name) => request(application!, 'skills.test', {name}, randomUUID())
         .catch((error: unknown) => ({transportClosed: String(error)})))
       await expect.poll(async () => (await receiver.snapshot()).effect_count).toBe(1)
       // 'during': Exit 26 s in, so both 30 s receipt deadlines pass during Exit's own 5 s wait for an answer.
