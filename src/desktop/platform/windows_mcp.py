@@ -19,7 +19,6 @@ import re
 import tempfile
 
 from ...odin_log import get_logger
-from .windows_exec import release, spawn, terminate
 
 # A drive's absolute path, or a share's (\\server\share, \\?\ included).
 _ABSOLUTE = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)")
@@ -102,22 +101,54 @@ def batch_line(server: str, program: str, args: list[str]) -> str:
 
 
 async def start(self) -> None:
-    """``StdioTransport.start`` on Windows: the server in a kill-on-close job of its own."""
+    """Launch under the client's one deadline for lookup, spawn and either handshake."""
     from ...tools.mcp.errors import MCPConnectError
-    from ...tools.mcp.protocol import MAX_STDOUT_LINE_BYTES
-    from ...tools.mcp.transport_stdio import build_child_env as child_env
 
-    if self._process is not None:
+    if self._process is not None or getattr(self, "_windows_launch", None) is not None:
         raise MCPConnectError(f"{self.server_name}: transport already started")
+    if self._closing:
+        raise MCPConnectError(f"{self.server_name}: transport shut down")
     if not self.command:
         raise MCPConnectError(f"{self.server_name}: stdio requires 'command'")
-    if self.cwd and not os.path.isdir(self.cwd):
-        raise MCPConnectError(f"{self.server_name}: cwd does not exist: {self.cwd}")
-    effective_cwd = self.cwd or tempfile.gettempdir()
-    env = child_env(self.env)
-    program = find_program(self.command, env, effective_cwd)
+    # One owner for cancellation, including a disconnect racing the start. Shutdown
+    # joins the launch before deciding whether there's a job to reap.
+    self._windows_launch = asyncio.create_task(_launch(self))
+    try:
+        await asyncio.shield(self._windows_launch)
+        if self._closing:
+            raise MCPConnectError(f"{self.server_name}: transport shut down")
+    except asyncio.CancelledError:
+        await self.shutdown()
+        raise
+    finally:
+        self._windows_launch = None
+
+
+def _resolve(server: str, command: str, env: dict[str, str], cwd: str | None) -> tuple[str, str]:
+    from ...tools.mcp.errors import MCPConnectError
+
+    if cwd and not os.path.isdir(cwd):
+        raise MCPConnectError(f"{server}: cwd does not exist: {cwd}")
+    effective_cwd = cwd or tempfile.gettempdir()
+    program = find_program(command, env, effective_cwd)
     if program is None:
-        raise MCPConnectError(f"{self.server_name}: command not found: {self.command}")
+        raise MCPConnectError(f"{server}: command not found: {command}")
+    return effective_cwd, program
+
+
+async def _launch(self) -> None:
+    from ...tools.mcp.errors import MCPConnectError
+    from ...tools.mcp.protocol import MAX_STDOUT_LINE_BYTES
+
+    # cwd or a PATH entry may be a network share. Only lookup can outlive Cancel:
+    # the worker never starts a process or holds a job handle.
+    env = build_child_env(self.env)
+    effective_cwd, program = await asyncio.to_thread(
+        _resolve, self.server_name, self.command, env, self.cwd)
+    if self._closing:
+        raise MCPConnectError(f"{self.server_name}: transport shut down")
+    from .windows_exec import spawn
+
     batch = os.path.splitext(program)[1].lower() in _BATCH
     line = batch_line(self.server_name, program, self.args) if batch else None
     try:
@@ -138,10 +169,16 @@ async def shutdown_inner(self) -> None:
     """``_shutdown_inner`` on Windows: stdin close → the job ended → seen empty; never raises."""
     from ...tools.mcp import transport_stdio as stdio
 
+    launch = getattr(self, "_windows_launch", None)
+    if launch is not None:
+        launch.cancel()
+        await asyncio.gather(launch, return_exceptions=True)
     proc = self._process
     if proc is None:
         self._fire_closed("transport shut down", final=True)
         return
+    from .windows_exec import release, terminate
+
     running = self._windows_job
     final_reason = "transport shut down"
     try:
