@@ -290,7 +290,7 @@ async def test_cancelled_turn_releases_media_even_in_inherited_task_context(deco
 
 
 async def test_optional_store_failure_does_not_stop_housekeeping(monkeypatch):
-    manager = SimpleNamespace(maybe_cleanup=lambda: None)
+    manager = SimpleNamespace(maybe_cleanup=lambda: None, _sound_dir=None)
     monkeypatch.setattr(asyncio, "sleep", AsyncMock(side_effect=[None, asyncio.CancelledError()]))
     with pytest.raises(asyncio.CancelledError):
         await Housekeeping._run_timer(manager, 1)
