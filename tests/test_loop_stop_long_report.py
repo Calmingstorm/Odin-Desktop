@@ -1,6 +1,4 @@
-"""#816: a loop whose final report is longer than one Discord message still
-stops when the model ends it with LOOP_STOP. The display cut happens before
-the loop manager looks for the stop request, so the cut must keep it."""
+"""#816: Desktop keeps the complete report and passes the stop marker to the manager."""
 
 from __future__ import annotations
 
@@ -42,27 +40,23 @@ async def test_loop_stops_after_one_iteration_whatever_the_report_length(report_
 
 
 @pytest.mark.asyncio
-async def test_a_long_report_is_still_cut_for_display_and_the_marker_is_not_posted():
+async def test_a_long_report_reaches_the_manager_intact():
     runner = object.__new__(ToolLoopRunner)
     runner._turn_recorder = N(_maybe_loop_reflect=lambda **kw: None)
     st = N(final_text="b" * 6_000 + "\n" + LOOP_STOP_SENTINEL, completed_naturally=True,
            _trajectory=None, _loop_details=[], _loop_id="t", prompt="p", user_id="1")
     text = await runner._finalize_loop(st)
-    assert "... (truncated)" in text
-    assert text.count("b") < 2_000
-    assert text.rstrip().endswith(LOOP_STOP_SENTINEL)
+    assert text == st.final_text
 
 
 @pytest.mark.asyncio
-async def test_a_cut_at_the_marker_never_posts_a_fragment_of_it():
-    from src.discord.tool_loop import DISCORD_MAX_LEN
-
+async def test_a_marker_in_a_long_report_is_not_posted():
     runner = object.__new__(ToolLoopRunner)
     runner._turn_recorder = N(_maybe_loop_reflect=lambda **kw: None)
     manager = LoopManager()
     channel = N(id=1, send=AsyncMock())
     manager._interruptible_wait = AsyncMock(return_value=False)
-    text = "a" * (DISCORD_MAX_LEN - 55) + "\n" + LOOP_STOP_SENTINEL + "\n" + "b" * 100
+    text = "a" * 1945 + "\n" + LOOP_STOP_SENTINEL + "\n" + "b" * 100
 
     async def iteration(*args):
         return await runner._finalize_loop(N(

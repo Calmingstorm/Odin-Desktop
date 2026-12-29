@@ -71,7 +71,6 @@ from ..llm.tool_replay import replay_mapping
 from ..observability.correlation import get_turn, set_turn
 from ..odin_log import get_logger
 from ..tools import ToolResult
-from ..tools.autonomous_loop import LOOP_STOP_SENTINEL
 from ..tools.effect_classifier import ToolEffectClass, classify_tool_effect
 from ..tools.output_streamer import current_call_id as _current_call_id
 from ..tools.output_streamer import current_stream_attribution as _current_stream_attribution
@@ -98,8 +97,7 @@ if TYPE_CHECKING:
     from .tool_catalog import ToolCatalog
     from .turn_recorder import TurnRecorder
 from .channel_state import ChatTurnInbox
-from .delivery import CONVERSATION_MAX_LEN, TOOL_STATUS_LABELS
-from .fences import truncated_copy
+from .delivery import TOOL_STATUS_LABELS
 from .live_updates import LiveUpdateSegment
 from .llm_gateway import LLMServingIdentity
 from .mcp_dispatch import dispatch_mcp_tool, is_mcp_tool
@@ -4551,16 +4549,6 @@ class ToolLoopRunner:
         # text).
         if st.completed_naturally:
             final_text = scrub_output_secrets(st.final_text)
-            if len(final_text) > CONVERSATION_MAX_LEN:
-                # The loop manager decides to stop from LOOP_STOP in this
-                # text, so the display cut must neither remove the request nor
-                # post a fragment of it: take the marker out, cut the display
-                # text, then append one intact marker.
-                stop_requested = LOOP_STOP_SENTINEL in final_text
-                if stop_requested:
-                    final_text = final_text.replace(LOOP_STOP_SENTINEL, "")
-                suffix = "\n" + LOOP_STOP_SENTINEL if stop_requested else ""
-                final_text = truncated_copy(final_text, suffix=suffix)
             _had_tool_errors = any(d.get("error") for d in st._loop_details)
             _first_err = next((d for d in st._loop_details if d.get("error")), None)
             # Iteration succeeded after a mid-flight tool error: the turn is
