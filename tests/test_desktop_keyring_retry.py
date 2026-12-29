@@ -419,7 +419,7 @@ async def test_repeated_cancel_cannot_release_another_dispatch_lock(core, collec
         await asyncio.sleep(.002)
     assert collection.started.is_set()
     dispatch = next(task for task in service.server._tasks
-                    if task.get_coro().__name__ == "_unlock_request")
+                    if task.get_coro().__name__ == "_concurrent_request")
     # Another ordered request now owns serial while unlock reacquires on cancel.
     await service._serial.acquire()
     try:

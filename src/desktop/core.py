@@ -8,7 +8,7 @@ import json
 import re
 import shutil
 import time
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from pathlib import Path
 
 from ..discord.turn_resume import TurnResumeManager
@@ -26,7 +26,7 @@ from .delivery import (
     background_notification,
 )
 from .errors import refusal_reason
-from .ipc import IpcServer
+from .ipc import CONCURRENT_EFFECTS, IpcServer
 from .management import ManagementService
 from .package_state import PackageUpgrade, inspect_profile
 from .package_status import PackageStatus, product_version
@@ -950,7 +950,10 @@ class CoreService:
                 "A deleted conversation's local attachment copies were left to expiry")
 
     async def _dispatch(self, connection, request: dict, *, committed=None) -> dict | None:
-        async with self._serial:
+        # Admission through receipt reservation is synchronous on this loop.
+        # Neither a skill install (with its own activation claim) nor a network
+        # test publishes settings events. Other pages need not wait on them.
+        async with nullcontext() if request["method"] in CONCURRENT_EFFECTS else self._serial:
             command_id, method, params = request["id"], request["method"], request["params"]
             if not self.permissions.is_owner(self.authority.owner_id):
                 raise PermissionError("profile owner authority is no longer current")

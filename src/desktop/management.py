@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from .commands import JournalStorageError, canonical_json, response_error
+from .ipc import CONCURRENT_EFFECTS
 from .platform.variants import windows_variant
 from .secrets import secret_call
 
@@ -539,7 +540,8 @@ class ManagementService:
                     (command_id, binding, time.time()),
                 )
             admitted = True
-            settings = getattr(self, "settings", None)
+            # A concurrent effect must not claim another page's settings change.
+            settings = None if method in CONCURRENT_EFFECTS else getattr(self, "settings", None)
             previous_fields = ({field["path"]: field for field in
                                 await secret_call(settings.get_fields)}
                                if settings is not None else {})

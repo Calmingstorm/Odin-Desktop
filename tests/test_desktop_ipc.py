@@ -111,6 +111,32 @@ async def test_real_welcome_status_ping_unknown_fields_and_client():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["skills.save", "integrations.email.test", "webhooks.outbound.test",
+                                   "models.discover", "providers.ollama.set"])
+async def test_slow_operation_keeps_same_connection_responsive(method):
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def dispatch(connection, request):
+        if request["method"] == method:
+            started.set()
+            await finish.wait()
+        return {"t": "res", "id": request["id"], "ok": True, "result": {}}
+
+    async with fixture_server(dispatch) as (server, token_file, _, _):
+        client = await LocalClient.connect(server.socket_path, token_file)
+        try:
+            slow = await client.request(method)
+            await asyncio.wait_for(started.wait(), 2)
+            read = await client.request("status.get")
+            assert (await asyncio.wait_for(client.read(), 2))["id"] == read
+            finish.set()
+            assert (await asyncio.wait_for(client.read(), 2))["id"] == slow
+        finally:
+            finish.set()
+            await client.close()
+
+
+@pytest.mark.asyncio
 async def test_fragmented_handshake_and_coalesced_frames():
     async with fixture_server() as (server, token_file, _, _):
         reader, writer = await asyncio.open_unix_connection(server.socket_path)
