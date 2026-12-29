@@ -680,7 +680,7 @@ def test_profiles_do_not_share_module_slots(tmp_path):
     second.close()
 
 
-async def test_cancelled_dependency_work_settles_before_unlock(graph, monkeypatch):
+async def test_cancelled_dependency_work_settles_before_return(graph, monkeypatch):
     import threading
 
     await graph.service.start()
@@ -697,15 +697,16 @@ async def test_cancelled_dependency_work_settles_before_unlock(graph, monkeypatc
     try:
         task = asyncio.create_task(graph.service.handle(
             "skills.save", {"name": "demo", "code": code()}))
-        await asyncio.to_thread(entered.wait, 2)
+        assert await asyncio.to_thread(entered.wait, 2)
         task.cancel()
         await asyncio.sleep(0)
-        assert graph.service._lock.locked()
+        assert not task.done()
+        assert await graph.service.handle("skills.list", {}) == []
         finish.set()
         with pytest.raises(asyncio.CancelledError):
             await task
         assert graph.service.skill_manager.has_skill("demo")
-        assert not graph.service._lock.locked()
+        assert not graph.service._active
     finally:
         finish.set()
         PermissionManager.reset_request_owner(token)

@@ -287,7 +287,12 @@ class ManagementService:
             # Its management wrapper remains the single close owner, but the
             # engine must await it before declaring producers quiesced.
             deps.management_mcp_service = mcp if deps.management_owned_mcp else None
-        skills.set_on_catalog_changed(catalog.invalidate)
+        def skills_changed():
+            catalog.invalidate()
+            if deps is not None:
+                deps.prompt_builder.invalidate()
+
+        skills.set_on_catalog_changed(skills_changed)
         mcp.set_on_catalog_changed(catalog.invalidate)
         catalog.invalidate()
         executor.tool_catalog = providers.tool_catalog = catalog

@@ -254,6 +254,7 @@ class CoreService:
         self.computer_unavailable_reason = None
         self.lifetime = current_platform().core_lifetime()
         self._serial = asyncio.Lock()
+        self._skill_installs = None
         self._closed = False
         self._close_complete = False
         self.package_status: PackageStatus | None = None
@@ -345,6 +346,9 @@ class CoreService:
         current_platform().ipc.load_token(self.token_file)
         self.authority = OwnerAuthority(self.paths, app_bootstrap=True)
         self.authority.acquire_runtime()
+        from .skill_install import SkillInstalls
+
+        self._skill_installs = SkillInstalls(self.paths.data_dir)
         upgrade = PackageUpgrade(self.paths, self.authority, get_version())
         upgrade.prepare()
         self.package_status = PackageStatus(self, upgrade.record or package_record)
@@ -1081,6 +1085,8 @@ class CoreService:
         if self._closed:
             return
         self._closed = True
+        if self._skill_installs is not None:
+            self._skill_installs.stop()
         if self._schedule_subscription is not None:
             self._schedule_subscription()
             self._schedule_subscription = None
@@ -1176,6 +1182,8 @@ class CoreService:
                         if self._startup_unsettled:
                             raise ResourceCleanupError("Core startup settlement is unverified")
                 finally:
+                    if self._skill_installs is not None:
+                        await self._skill_installs.close()
                     if (self._release_runtime_on_close
                             and not getattr(self, "_startup_unsettled", False)):
                         self.release_runtime()
@@ -1211,6 +1219,8 @@ class CoreService:
             stopping.cancel()
             await asyncio.gather(stopping, return_exceptions=True)
             if not startup.done():
+                if self._skill_installs is not None:
+                    self._skill_installs.stop()
                 startup.cancel()
                 await asyncio.wait((startup,), timeout=STARTUP_SETTLE_SECONDS)
                 await secrets.settle(STARTUP_SETTLE_SECONDS)

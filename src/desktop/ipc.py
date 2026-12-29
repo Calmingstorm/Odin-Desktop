@@ -247,6 +247,9 @@ class IpcServer:
 
     async def shutdown(self, reason: str = "shutdown") -> None:
         await self.close_listener()
+        # Core has signalled the package workers to stop. Give admitted saves
+        # their final receipt before bye; no producer may touch a closed store.
+        await asyncio.gather(*self._skill_saves, return_exceptions=True)
         await asyncio.gather(*(self._bye(c.writer, reason) for c in tuple(self.connections)))
         for writer in tuple(self._writers):
             writer.close()

@@ -80,6 +80,23 @@ class SkillTools:
             return True
         return self.skill_manager.has_skill(tool_name)
 
+    def _invalidate_skills(self) -> None:
+        self.tool_catalog.invalidate()
+        self.prompt_builder.cached_skills_text = None
+
+    async def _change_in_worker(self, change, *args):
+        # Stop may cancel dispatch while the worker is still installing. The
+        # worker, not its waiter, knows when the catalog may have changed.
+        loop = asyncio.get_running_loop()
+
+        def run():
+            try:
+                return change(*args)
+            finally:
+                loop.call_soon_threadsafe(self._invalidate_skills)
+
+        return await asyncio.to_thread(run)
+
     async def dispatch(
         self,
         tool_name: str,
@@ -97,25 +114,27 @@ class SkillTools:
         # --- skill CRUD (centralized invalidation + rebuild signal) ---
         if tool_name in SKILL_CRUD_TOOLS:
             if tool_name == "create_skill":
-                result = await asyncio.to_thread(
+                result = await self._change_in_worker(
                     self.skill_manager.create_skill, tool_input["name"], tool_input["code"]
                 )
             elif tool_name == "edit_skill":
-                result = await asyncio.to_thread(
+                result = await self._change_in_worker(
                     self.skill_manager.edit_skill, tool_input["name"], tool_input["code"]
                 )
             elif tool_name == "delete_skill":
-                result = await asyncio.to_thread(
+                result = await self._change_in_worker(
                     self.skill_manager.delete_skill, tool_input["name"]
                 )
-            elif tool_name == "enable_skill":
-                result = self.skill_manager.enable_skill(tool_input["name"])
-            elif tool_name == "disable_skill":
-                result = self.skill_manager.disable_skill(tool_input["name"])
-            else:  # install_skill
-                result = await self.skill_manager.install_from_url(tool_input["url"])
-            self.tool_catalog.invalidate()
-            self.prompt_builder.cached_skills_text = None
+            else:
+                try:
+                    if tool_name == "enable_skill":
+                        result = self.skill_manager.enable_skill(tool_input["name"])
+                    elif tool_name == "disable_skill":
+                        result = self.skill_manager.disable_skill(tool_input["name"])
+                    else:  # install_skill settles its worker before raising cancellation
+                        result = await self.skill_manager.install_from_url(tool_input["url"])
+                finally:
+                    self._invalidate_skills()
             effects.rebuild_system_prompt = True
             return result, effects
 

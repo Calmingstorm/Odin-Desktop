@@ -1,0 +1,216 @@
+"""One module execution on the skill's thread, even when a worker owns the save."""
+from __future__ import annotations
+
+import asyncio
+import sys
+import threading
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from src.desktop.management import MethodError
+from src.discord.native_tools.skills_tools import SkillTools
+from src.tools import skill_manager as runtime
+from tests.test_desktop_odin_4410_skills_owner import (
+    in_chat,
+    install,  # noqa: F401 - pytest fixture
+    packaged,
+    refused,
+    signed_in,
+)
+from tests.test_desktop_skills import code
+
+pytest_plugins = ["tests.test_desktop_skills"]
+
+
+def database(name="demo", value=42):
+    return (
+        "import asyncio, sqlite3\n"
+        "loop = asyncio.get_running_loop()\n"
+        "db = sqlite3.connect(':memory:')\n"
+        + packaged(name, body=("assert asyncio.get_running_loop() is loop\n"
+                                f"    return str(db.execute('select {value}').fetchone()[0])"))
+        + "SKILL_DEFINITION['dependencies'] = ['dynamic']\n"
+    )
+
+
+@pytest.mark.parametrize("entry", ["start", "composed", "save", "edit", "reload",
+                                   "create_skill", "edit_skill", "install_skill"])
+async def test_import_once_on_execution_thread_and_qualify_in_worker(graph, monkeypatch, entry):
+    service = graph.service
+    folder = graph.settings.paths.data_dir / "skills"
+    folder.mkdir()
+    source = database()
+    if entry in ("start", "composed"):
+        (folder / "demo.py").write_text(source)
+    if entry == "composed":
+        service.skill_manager = runtime.SkillManager(str(folder), graph.executor, defer_load=True)
+        assert not service.skill_manager.has_skill("demo")
+
+    owner_thread = threading.get_ident()
+    workers, imports = [], []
+    validate = runtime.validate_skill_definition
+
+    def resolve(deps, target):
+        workers.append((deps, threading.get_ident()))
+        return [], [], []
+
+    def check(definition):
+        workers.append(("schema", threading.get_ident()))
+        validate(definition)
+
+    def record_import(*args):
+        imports.append(threading.get_ident())
+        return connect(*args)
+
+    import sqlite3
+
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", record_import)
+    monkeypatch.setattr(runtime, "resolve_dependencies", resolve)
+    monkeypatch.setattr(runtime, "validate_skill_definition", check)
+    await service.start()
+    await service.start()
+    with signed_in(graph):
+        if entry in ("edit", "edit_skill", "reload"):
+            await service.handle("skills.save", {"name": "demo", "code": code()})
+            workers.clear()
+        if entry == "reload":
+            (folder / "demo.py").write_text(source)
+            await service.reload()
+        elif entry in ("save", "edit"):
+            await service.handle("skills.save", {"name": "demo", "code": source})
+        elif entry in ("create_skill", "edit_skill"):
+            assert "successfully" in await in_chat(service.skill_manager)(
+                entry, name="demo", code=source)
+        elif entry == "install_skill":
+            monkeypatch.setattr("src.tools.safe_fetch.safe_fetch", AsyncMock(
+                return_value=SimpleNamespace(status=200, body=source.encode())))
+            assert "successfully" in await in_chat(service.skill_manager)(
+                entry, url="https://example.com/demo.py")
+        assert imports == [owner_thread]
+        expected = ["schema"] if entry == "install_skill" else []  # static URL preflight
+        assert [label for label, _ in workers] == [*expected, ["anything"], "schema", ["dynamic"]]
+        assert all(thread != owner_thread for _, thread in workers)
+        assert await service.handle("skills.test", {"name": "demo"}) == {
+            "result": "42", "is_error": False}
+        module = sys.modules[service.skill_manager._skills["demo"].module_name]
+        module.db.close()
+
+
+async def test_reads_and_dispatch_keep_last_complete_reload(graph, install):  # noqa: F811
+    service = graph.service
+    await service.start()
+    manager = service.skill_manager
+    with signed_in(graph):
+        await service.handle("skills.save", {"name": "demo", "code": code()})
+        old = await service.handle("skills.list", {})
+        slot = manager._skills["demo"].module_name
+        module = sys.modules[slot]
+        (manager.skills_dir / "demo.py").write_text(code(body="return 'changed'"))
+        (manager.skills_dir / "aaa.py").write_text("not valid python")
+        (manager.skills_dir / "zzz.py").write_text(packaged("zzz"))
+        task = asyncio.create_task(service.reload())
+        try:
+            await install.running()
+            assert await service.handle("skills.list", {}) == old == service.list_skills()
+            assert [d["name"] for d in service.get_tool_definitions()] == ["demo"]
+            assert sys.modules[slot] is module
+            assert (await service.handle("skills.get", {"name": "demo"}))["code"] == code()
+            assert manager.export_skill("demo") == (code().encode(), "demo.py")
+            assert await manager.execute("demo", {}, requester_id=service.owner_id) == "ok"
+            await refused(asyncio.wait_for(service.handle(
+                "skills.save", {"name": "demo", "code": code()}), 2), "busy", "reloaded")
+        finally:
+            install.release.set()
+            await task
+        assert sys.modules[slot] is not module
+        assert {s["name"]: s["status"] for s in service.list_skills()} == {
+            "aaa": "error", "demo": "loaded", "zzz": "loaded"}
+        assert await manager.execute("demo", {}, requester_id=service.owner_id) == "changed"
+
+
+@pytest.mark.parametrize("existing", [True, False])
+async def test_parallel_page_saves_share_native_reservations(graph, install, existing):  # noqa: F811
+    service = graph.service
+    await service.start()
+    with signed_in(graph):
+        if existing:
+            await service.handle("skills.save", {"name": "demo", "code": code()})
+        first = packaged(body="return 'accepted'")
+        task = asyncio.create_task(service.handle("skills.save", {"name": "demo", "code": first}))
+        try:
+            await install.running()
+            await refused(asyncio.wait_for(service.handle(
+                "skills.save", {"name": "demo", "code": code()}), 2), "busy", "still being saved")
+            await asyncio.wait_for(service.handle(
+                "skills.save", {"name": "other", "code": code("other")}), 2)
+            assert (await asyncio.wait_for(service.handle(
+                "skills.config.get", {"name": "other"}), 2))["config"] == {}
+        finally:
+            install.release.set()
+            await task
+        assert (await service.handle("skills.get", {"name": "demo"}))["code"] == first
+
+
+@pytest.mark.parametrize("chat", [False, True])
+async def test_close_drains_even_a_cancelled_chat_worker(graph, install, chat):  # noqa: F811
+    service = graph.service
+    await service.start()
+    manager = service.skill_manager
+    with signed_in(graph):
+        args = {"name": "demo", "code": packaged()}
+        saving = asyncio.create_task(in_chat(manager)("create_skill", **args) if chat
+                                     else service.handle("skills.save", args))
+        await install.running()
+        saving.cancel()
+        closing = asyncio.create_task(service.close())
+        try:
+            if chat:
+                with pytest.raises(asyncio.CancelledError):
+                    await saving
+            await asyncio.sleep(0)
+            assert not closing.done()
+            await refused(service.handle("skills.list", {}), "unavailable")
+        finally:
+            install.release.set()
+            await asyncio.wait_for(closing, 5)
+        if not chat:
+            with pytest.raises(asyncio.CancelledError):
+                await saving
+        assert not manager._reserved and not manager.has_skill("demo")
+        assert manager._module_prefix + "demo" not in sys.modules
+        assert (manager.skills_dir / "demo.py").read_text() == args["code"]
+        assert isinstance(manager.create_skill("late", code("late")), runtime.SkillBusy)
+        with pytest.raises(MethodError):
+            await service.start()
+
+
+async def test_stopped_chat_invalidates_caches_after_publication(graph, install):  # noqa: F811
+    await graph.service.start()
+    manager = graph.service.skill_manager
+    published = asyncio.Event()
+    prompt = SimpleNamespace(cached_skills_text="old")
+    observations = []
+
+    def invalidate():
+        observations.append((threading.get_ident(), manager.has_skill("demo")))
+        published.set()
+
+    tools = SkillTools(skill_manager=manager, tool_catalog=SimpleNamespace(invalidate=invalidate),
+                       prompt_builder=prompt)
+    task = asyncio.create_task(tools.dispatch(
+        "create_skill", {"name": "demo", "code": packaged()}, message=SimpleNamespace(),
+        user_id="fixture", skill_file_delivery="send", effects=SimpleNamespace()))
+    try:
+        await install.running()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not observations
+    finally:
+        install.release.set()
+    await asyncio.wait_for(published.wait(), 5)
+    assert observations == [(threading.get_ident(), True)]
+    assert prompt.cached_skills_text is None

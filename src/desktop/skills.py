@@ -91,6 +91,7 @@ class SkillsService:
         self.skill_manager = manager
         self._invalidate = invalidate
         self._lock = asyncio.Lock()
+        self._active = set()
         self._started = False
         self._closed = False
 
@@ -114,14 +115,16 @@ class SkillsService:
             )
 
     async def start(self):
-        """Compose once off-loop; advertise no definitions before qualification."""
+        """Qualify once in a worker; execute module bodies on the skill execution loop."""
         async with self._lock:
             if self._closed:
                 raise MethodError("unavailable", "skills service is closed")
             if self._started:
                 return
-            if self.skill_manager is None:
-                def construct():
+            loop = asyncio.get_running_loop()
+
+            def construct():
+                if self.skill_manager is None:
                     # Assign while settled worker owns the lock: cancellation
                     # must not orphan imported modules outside lifecycle cleanup.
                     self.skill_manager = SkillManager(
@@ -131,8 +134,11 @@ class SkillsService:
                         allowed_urls=tuple(self.executor.config.skill_allowed_urls),
                         config_store=_ConfigStore(self.settings.secrets,
                                                  self.paths.data_dir / "skills" / "config"),
+                        defer_load=True,
                     )
-                await to_thread_settled(construct)
+                self.skill_manager.start(loop)
+
+            await to_thread_settled(construct)
             self._started = True
             self._changed()
 
@@ -148,20 +154,26 @@ class SkillsService:
         return self.skill_manager.list_skills()
 
     async def reload(self):
-        async with self._lock:
-            self._ready()
-            # Adopt effective executor config, not a saved pending-restart map.
-            self.update_runtime_config(self.executor.config)
-            try:
-                await to_thread_settled(self.skill_manager.reload)
-            finally:
-                self._changed()
+        self._ready()
+        # The manager fences changes and orders reloads. Reads need no such fence.
+        self.update_runtime_config(self.executor.config)
+        try:
+            await to_thread_settled(self.skill_manager.reload)
+        finally:
+            self._changed()
 
     async def close(self):
         async with self._lock:
             self._closed = True
+            # Don't wait for whole request tasks (one IPC connection may live
+            # indefinitely). Each marker covers exactly one settled operation.
+            if self._active:
+                await asyncio.wait(self._active)
             if self.skill_manager is not None:
-                self.skill_manager.close()
+                try:
+                    await to_thread_settled(self.skill_manager.drain)
+                finally:
+                    self.skill_manager.close()
             self._changed()
 
     def _ready(self):
@@ -193,17 +205,13 @@ class SkillsService:
             raise MethodError("not_found", "unknown skills method")
         if type(params) is not dict:
             raise MethodError("bad_request", "params must be an object")
-        if method in ("skills.list", "skills.get"):
-            # A save can install packages for minutes; the skills in use stay readable
-            # meanwhile (Odin #863).
-            return await self._answer(method, params)
-        async with self._lock:
-            return await self._answer(method, params)
-
-    async def _answer(self, method, params):
         self._ready()
         if method not in READ_METHODS:
             self._owner()
+        # Share the manager's per-name reservation with chat. A service-wide
+        # lock queues a second save behind pip, letting it replace the first.
+        finished = asyncio.get_running_loop().create_future()
+        self._active.add(finished)
         try:
             return await self._handle(method, params)
         except MethodError:
@@ -212,6 +220,9 @@ class SkillsService:
             raise MethodError("unavailable", "skill operation failed",
                               "rejected" if method in READ_METHODS
                               else "outcome_unknown") from None
+        finally:
+            self._active.remove(finished)
+            finished.set_result(None)
 
     @staticmethod
     def _test_output(result):
@@ -245,7 +256,8 @@ class SkillsService:
         if method == "skills.list":
             return _deep_scrub_strings(manager.list_skills())
         if method == "skills.validate":
-            return _deep_scrub_strings(manager.validate_skill_code(self._code(params)))
+            report = await to_thread_settled(manager.validate_skill_code, self._code(params))
+            return _deep_scrub_strings(report)
         name = self._name(params)
         if method == "skills.test":
             return await self._test(manager, name)
