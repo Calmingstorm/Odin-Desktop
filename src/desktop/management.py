@@ -634,7 +634,11 @@ class ManagementService:
                     # Request workers can commit while management awaits an effect.
                     # Publish the entire pending prefix before advancing a subscriber
                     # cursor past it with the newer settings frame.
-                    await flush()
+                    if method == "providers.ollama.set":
+                        async with self.core._serial:
+                            await flush()
+                    else:
+                        await flush()
             return json.loads(canonical_json(answer))
         except (ValueError, TypeError, RecursionError):
             if admitted:

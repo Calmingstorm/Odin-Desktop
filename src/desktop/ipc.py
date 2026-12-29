@@ -34,9 +34,8 @@ CONCURRENT_EFFECTS = frozenset({
     "knowledge.import", "knowledge.ingest", "knowledge.reingest", "knowledge.delete",
     "knowledge.restore", "knowledge.merge",
 })
-_CONCURRENT_REQUESTS = CONCURRENT_EFFECTS | {
-    "secrets.unlock", "models.discover", "providers.ollama.set",
-}
+_JOURNALLED_REQUESTS = CONCURRENT_EFFECTS | {"providers.ollama.set"}
+_CONCURRENT_REQUESTS = _JOURNALLED_REQUESTS | {"secrets.unlock", "models.discover"}
 
 _BYE_REASONS = {"unauthorized", "incompatible", "wrong_profile", "protocol_error",
                 "shutdown", "parent_lost", "internal_error"}
@@ -161,7 +160,7 @@ class IpcServer:
                         if message["method"] == "skills.save":
                             self._skill_saves.add(task)
                             task.add_done_callback(self._skill_saves.discard)
-                        elif message["method"] not in CONCURRENT_EFFECTS:
+                        elif message["method"] not in _JOURNALLED_REQUESTS:
                             connection_tasks.add(task)
                             task.add_done_callback(connection_tasks.discard)
                         await asyncio.sleep(0)
@@ -202,7 +201,7 @@ class IpcServer:
                 # commits. Wait for that receipt, then recheck its exact binding
                 # through normal dispatch. Never cache parameters or responses.
                 await active.wait()
-            leader = active is None and message["method"] in CONCURRENT_EFFECTS
+            leader = active is None and message["method"] in _JOURNALLED_REQUESTS
             if leader:
                 self._active_effects[ident] = asyncio.Event()
             try:
