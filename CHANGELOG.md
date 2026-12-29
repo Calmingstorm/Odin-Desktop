@@ -58,8 +58,8 @@
   - A loop whose runs all failed says why and shows as failed instead of completed. A silent loop no longer announces
     that it is slowing down.
 - **Skills and MCP servers.**
-  - Skills run their setup steps once per load, in the order you wrote them. A skill saved on the Skills page
-    can keep a connection opened during setup with plain `sqlite3.connect`. Odin leaves shared connections open.
+  - A skill that opens a SQLite database with plain `sqlite3.connect` while it loads now works right after you save or
+    reload it. Until now every call failed until you restarted the app.
   - Quitting just after Odin installs a skill's new packages no longer interrupts the save. If the downloaded
     packages can't replace the ones in use, the installer recommends restarting Odin and trying again.
   - An MCP server Odin starts himself now has 60 seconds instead of 20 to start, allowing time for a first download
@@ -76,9 +76,10 @@
   - A voice note you finish while the app reconnects stays in the message box. You can play it there. Once Odin knows
     the upload failed, **Retry voice note upload** lets you try again without recording it again. You choose when to send it.
 - **Smaller fixes.** A paused turn on a custom endpoint with reasoning can resume after its context was shortened.
-  A filtered or refused stream stays an error. Personal and shared lists can have the same name, and Settings tells
-  them apart. On X11, Odin can switch windows or open an app when no window has keyboard focus. If the keyboard
-  library is missing, Settings names the package to install.
+  When a custom endpoint refuses a request partway, the chat says so; some refusals used to look like a finished reply.
+  Personal and shared lists can have the same name, and Settings tells them apart. On X11, Odin can switch windows or
+  open an app when no window has keyboard focus. If the keyboard library is missing, Settings names the package to
+  install.
 
 Upgrade notes:
 
