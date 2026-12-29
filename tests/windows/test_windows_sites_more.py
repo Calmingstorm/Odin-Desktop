@@ -327,7 +327,11 @@ async def test_audit_unsettled_tail_is_quarantined_and_signed_chains_resume(path
     assert logger.repair_required
     signed = AuditLogger(str(paths.data_dir / "signed.jsonl"), hmac_key="k" * 32)
     await signed.initialize_chain()
-    await signed._append_durable('{"event": 1}\n')
+    await signed._persist({"event": 1})
+    resumed = AuditLogger(str(signed.path), hmac_key="k" * 32)
+    await resumed._persist({"event": 2})
+    report = await resumed.verify_integrity()
+    assert report["valid"] and report["verified"] == 2
     assert engine._marker_tombstones(paths.data_dir / "missing" / "marker") == []
 
 
