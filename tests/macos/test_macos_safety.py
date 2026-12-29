@@ -62,13 +62,16 @@ def test_a_raised_high_never_hides_odins_critical():
     assert facts.assessment.level == RiskLevel.CRITICAL
 
 
-def _executor(owner: bool, address: str):
-    governor = CommandGovernor()
-    registry = SimpleNamespace(get=lambda alias, targetable_only=True: SimpleNamespace(
-        alias=alias, address=address))
-    manager = SimpleNamespace(is_owner=lambda user: owner)
-    return SimpleNamespace(command_governor=governor, host_registry=registry,
-                           _permission_manager=manager, _current_user_id="owner")
+def _executor(owner: bool, address: str, os: str = "linux"):
+    from src.tools.executor import ToolExecutor
+
+    executor = ToolExecutor.__new__(ToolExecutor)
+    executor.command_governor = CommandGovernor()
+    executor.host_registry = SimpleNamespace(
+        get=lambda alias, targetable_only=True: SimpleNamespace(alias=alias, address=address, os=os)
+    )
+    executor._permission_manager = SimpleNamespace(is_owner=lambda user: owner)
+    return executor
 
 
 def test_this_computer_meets_the_macos_checker_with_odins_admin_override():
@@ -92,6 +95,13 @@ def test_a_remote_host_keeps_odins_own_governor():
     assert allowed and note == ""  # Odin's POSIX checker does not know diskutil
     no_governor = SimpleNamespace(command_governor=None)
     assert macos_safety.govern_command(no_governor, "anything", "localhost") == (True, "", "")
+
+
+def test_a_remote_windows_pc_keeps_the_kind_of_text():
+    executor = _executor(False, "192.0.2.10", "windows")
+    assert not executor._govern_command("Stop-Computer", "box")[0]
+    assert executor._govern_command("it's done", "box", kind="input") == (True, "", "")
+    assert executor._govern_command("Stop-Computer", "box", kind="script") == (True, "", "")
 
 
 # --- The lifted check, branch by branch (its policy must equal Odin's) ---------------------------
