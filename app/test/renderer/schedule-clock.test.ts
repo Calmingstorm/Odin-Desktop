@@ -83,12 +83,26 @@ describe('schedule editor saves', () => {
       ...(input ? { cron_timezone: input.trim() } : {}) })
   })
 
-  it('new default: creates in the computer zone, not the configured Odin zone', async () => {
+  it('release parity: starts and saves in the General time zone even when the computer uses another', async () => {
     await click('New schedule')
+    expect(zone().value).toBe('Europe/Paris')
+    description().type('Morning')
+    cron().type(row.cron!)
+    await preview()
+    expect(validate).toHaveBeenCalledExactlyOnceWith({ expression: row.cron, timezone: 'Europe/Paris' })
+    await click('Create')
+    expect(save).toHaveBeenCalledExactlyOnceWith({ action: 'reminder', description: 'Morning', channel_id: 'c1', cron: row.cron, cron_timezone: 'Europe/Paris' })
+  })
+
+  it.each([undefined, '', '  '])('uses the current computer zone name when General time zone is %j', async desired => {
+    const { settings } = await import('../../src/renderer/src/stores/settings')
+    settings.meta = { fields: desired === undefined ? [] : [{ path: 'timezone', desired }] } as never
+    await click('New schedule')
+    expect(zone().value).toBe('Asia/Kolkata')
     description().type('Morning')
     cron().type(row.cron!)
     await click('Create')
-    expect(save).toHaveBeenCalledExactlyOnceWith({ action: 'reminder', description: 'Morning', channel_id: 'c1', cron: row.cron, cron_timezone: 'Asia/Kolkata' })
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cron_timezone: 'Asia/Kolkata' }))
   })
 
   it('keeps a chat-created digest attached to its owner when editing its name', async () => {

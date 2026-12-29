@@ -63,7 +63,9 @@ const more = computed(() => settingsFields('work', 'more-options').flatMap((entr
 const formKey = computed(() => (editing.value?.original ? `schedule:${editing.value.original.id}` : 'schedule:new'))
 
 function startNew(): void {
-  editing.value = { form: { ...blankForm(), channel_id: state.activeId ?? '', cron_timezone: browserTimeZone() }, original: null }
+  const zone = settings.meta?.fields.find((field) => field.path === 'timezone')?.desired
+  const cron_timezone = (typeof zone === 'string' && zone.trim()) || browserTimeZone()
+  editing.value = { form: { ...blankForm(), channel_id: state.activeId ?? '', cron_timezone }, original: null }
   formError.value = ''
 }
 
@@ -252,7 +254,7 @@ async function remove(row: ScheduleRow): Promise<void> {
         <label class="field-input">Cron <input v-model="f.cron" :aria-invalid="errorField === 'cron' || previewErrorField === 'cron' ? 'true' : undefined" :aria-describedby="errorField === 'cron' ? 'schedule-form-error' : previewErrorField === 'cron' ? 'schedule-cron-error' : undefined" placeholder="0 9 * * 1-5" spellcheck="false" /></label>
         <label class="field-input">Time zone <input v-model="f.cron_timezone" list="zones" placeholder="UTC" autocomplete="off" spellcheck="false" :aria-invalid="previewErrorField === 'cron_timezone' ? 'true' : undefined" :aria-describedby="previewErrorField === 'cron_timezone' ? 'schedule-cron-error' : 'schedule-zone-hint'" /></label>
         <datalist id="zones"><option v-for="z in ZONES" :key="z" :value="z" /></datalist>
-        <p id="schedule-zone-hint" class="manage-desc">New schedules start with this computer's time zone. {{ f.cron_timezone.trim() ? 'Clear the time zone to use UTC.' : 'With no time zone, the schedule runs on UTC.' }}</p>
+        <p id="schedule-zone-hint" class="manage-desc">New schedules use the time zone in Settings → General, or this computer's time zone if none is set. {{ f.cron_timezone.trim() ? 'Clear the time zone to use UTC.' : 'With no time zone, the schedule runs on UTC.' }}</p>
         <p v-if="cronPreview?.error" id="schedule-cron-error" class="warn" role="status">{{ cronPreview.error }}</p>
         <div v-else-if="cronPreview?.next_runs.length" class="manage-desc" role="status">
           Next: {{ cronPreview.timezone || 'UTC' }}<template v-if="cronPreview.next_runs.length < 5"> ({{ cronPreview.next_runs.length }} {{ cronPreview.next_runs.length === 1 ? 'run' : 'runs' }} remaining)</template>
