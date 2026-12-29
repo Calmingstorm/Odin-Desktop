@@ -15,6 +15,7 @@ import asyncio
 import sqlite3
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from ..odin_log import get_logger
 
@@ -34,6 +35,7 @@ class Housekeeping:
         fts_index,
         turn_store=None,
         window_observer=None,
+        sound_dir: Path | None = None,
     ) -> None:
         self._get_config = get_config
         self._sessions = sessions
@@ -44,6 +46,7 @@ class Housekeeping:
         self._fts_index = fts_index
         self._turn_store = turn_store
         self._window_observer = window_observer
+        self._sound_dir = sound_dir
         self._timer: asyncio.Task | None = None
 
     def cleanup_stale(self) -> None:
@@ -146,15 +149,19 @@ class Housekeeping:
             await asyncio.sleep(tick_seconds)
             self.maybe_cleanup()
             from ..audio.store import sweep_audio_store
-            from ..tools.sound import sweep_clips
 
             try:
                 await asyncio.to_thread(sweep_audio_store)
             except ValueError:
                 # An unavailable optional store must not stop other cleanup.
                 log.debug("Audio store unavailable during expiry sweep")
+            # Never fall back to a library relative to the launch directory.
+            if self._sound_dir is None:
+                continue
+            from ..tools.sound import sweep_clips
+
             try:
-                await asyncio.to_thread(sweep_clips)
+                await asyncio.to_thread(sweep_clips, self._sound_dir)
             except (OSError, sqlite3.Error) as error:
                 log.debug("Sound clip cleanup failed: %s", type(error).__name__)
 
