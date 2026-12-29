@@ -12,7 +12,8 @@ import pytest
 
 from src.config.schema import ToolHost, ToolsConfig
 from src.tools import ssh
-from src.tools.executor import ToolExecutor
+from tests.desktop_adapters.tools_cases import owner_fixture
+from tests.windows_pc import desktop_executor
 
 
 def _program(path, body):
@@ -55,11 +56,12 @@ exit "$rc"''')
     monkeypatch.setenv("TEST_SHELL", "/bin/bash")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
-    return ToolExecutor(ToolsConfig(
-        hosts={os_name: ToolHost(address="remote.test", os=os_name)
-               for os_name in ("linux", "macos")},
-        ssh_pool={"enabled": False}, audit_log_path=str(tmp_path / "audit.log"),
-    ))
+    with owner_fixture(tmp_path / "owner"):
+        yield desktop_executor(ToolsConfig(
+            hosts={os_name: ToolHost(address="remote.test", os=os_name)
+                   for os_name in ("linux", "macos")},
+            ssh_pool={"enabled": False}, audit_log_path=str(tmp_path / "audit.log"),
+        ))
 
 
 async def _check(box, host, kind, target, **options):

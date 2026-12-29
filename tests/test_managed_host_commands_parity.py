@@ -5,11 +5,8 @@ the same processes, arguments, stdin and answers, so each case here drives a rea
 with only the process start replaced, and compares everything with a recording made on
 v4.44.1 (``12b268be``), before the first change.
 
-A deliberate change to what those hosts get is recorded again with
-
-    python -m tests.test_managed_host_commands_parity
-
-(``--exact PATH`` also keeps the embedded programs' text, to compare two trees.)
+Keep the recording from Odin, not a new baseline made by Desktop. ``--exact PATH``
+captures the embedded programs' text to compare two trees.
 """
 
 from __future__ import annotations
@@ -36,6 +33,8 @@ from src.tools.executor import ToolExecutor
 from src.tools.handlers import audio_source
 from src.tools.hosts import HostRegistry, control
 from src.tools.output_delivery import delivery_scope
+from tests.desktop_adapters.tools_cases import owner_fixture, owner_id
+from tests.windows_pc import desktop_executor
 
 _GOLDEN = Path(__file__).parent / "fixtures" / "managed_host_commands_parity.json"
 _KEY = "ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519" + bytes(36)).decode()
@@ -172,7 +171,7 @@ def _executor(root: Path, *, pool: bool = False, stream: bool = False) -> ToolEx
 
         streamer = SimpleNamespace(is_enabled=lambda _tool: True,
                                    create_callback=lambda *_a, **_k: (None, ignore, ignore))
-    return ToolExecutor(config, host_registry=registry, output_streamer=streamer)
+    return desktop_executor(config, host_registry=registry, output_streamer=streamer)
 
 
 # --- The cases: (tool, input, scripted answers) ----------------------------------------------
@@ -241,7 +240,7 @@ _ON_A_HOST.update({
 
 
 async def _tool(recorder, executor, tool, inp):
-    result = await executor.execute(tool, inp, user_id="42")
+    result = await executor.execute(tool, inp, user_id=owner_id())
     return {"output": result.output, "ok": result.ok, "error": result.error,
             "uncertain": result.uncertain_outcome}
 
@@ -286,7 +285,7 @@ async def _shared_cases(recorder, root):
 
 async def _jobs(recorder, root, patch):
     seen = {}
-    job_token = delivery_scope.set(("42", "7"))
+    job_token = delivery_scope.set((owner_id(), "7"))
     try:
         for host in _HOSTS:
             patch.chdir(tempfile.mkdtemp(dir=root))  # where finished jobs are kept
@@ -324,13 +323,15 @@ async def _media(recorder, root):
         executor = _executor(root)
         posted = []
 
-        async def send(content=None, file=None, **_other):
-            posted.append([content, file.filename, len(file.fp.read())])
+        async def publish(request, data, filename, caption=""):
+            assert request is message and data == _PNG
+            posted.append([caption, filename, len(data)])
 
-        message = SimpleNamespace(author=SimpleNamespace(id=42), channel=SimpleNamespace(send=send))
+        message = SimpleNamespace(owner_id=owner_id())
         media = MediaTools(
             get_config=lambda: None, browser_manager=None, tool_executor=executor,
             image_selector=None)
+        media._publish_attachment = publish
         path = str(root / "a picture.png") if host == "localhost" else "/srv/a\\b's.png"
         recorder.calls, recorder.answers = [], [("", 0, _PNG)]
         results = [
@@ -417,19 +418,30 @@ async def _record(name: str, patch: pytest.MonkeyPatch, root: Path, *, exact=Fal
     def opened(stream, filetype):
         raise ValueError(f"{filetype} of {len(stream)} bytes")
 
-    patch.setattr("src.tools.pdf_library.load_pdf_library", lambda: SimpleNamespace(open=opened))
+    patch.setattr("src.runtime.pdf_resources.ensure_pdf",
+                  AsyncMock(return_value=SimpleNamespace(open=opened)))
     patch.setattr(audio_source, "_prepare_source",
                   AsyncMock(side_effect=lambda _e, _i, source, raw: [source, *raw]))
     run, options = _CASES[name]
     if run is _jobs:
         options = {"patch": patch}
-    return _plain(await run(recorder, root, **options), root, exact)
+    with owner_fixture(root / "owner"):
+        return _plain(await run(recorder, root, **options), root, exact)
 
 
 @pytest.mark.parametrize("name", _CASES)
-async def test_other_hosts_get_what_they_got(name, tmp_path, monkeypatch):
+async def test_other_hosts_get_what_they_got(name):
     recorded = json.loads(_GOLDEN.read_text())[name]
-    assert json.loads(json.dumps(await _record(name, monkeypatch, tmp_path))) == recorded
+    if name == "whole files":
+        # Only the destination label differs. Keep Odin's recording untouched.
+        for host in _HOSTS:
+            results = recorded[host]["result"]
+            assert results[0].endswith(" to channel.")
+            results[0] = results[0].removesuffix(" to channel.") + " to conversation."
+    # Use a short path for OpenSSH's socket (including its temporary suffix).
+    with tempfile.TemporaryDirectory() as folder, pytest.MonkeyPatch.context() as patch:
+        actual = await _record(name, patch, Path(folder))
+    assert json.loads(json.dumps(actual)) == recorded
 
 
 def _capture(path: Path, exact: bool) -> None:
@@ -446,6 +458,6 @@ def _capture(path: Path, exact: bool) -> None:
 
 if __name__ == "__main__":
     options = argparse.ArgumentParser()
-    options.add_argument("--exact", type=Path)
+    options.add_argument("--exact", type=Path, required=True)
     chosen = options.parse_args(sys.argv[1:])
-    _capture(chosen.exact or _GOLDEN, exact=chosen.exact is not None)
+    _capture(chosen.exact, exact=True)

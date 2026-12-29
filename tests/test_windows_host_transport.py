@@ -22,6 +22,7 @@ from src.tools.ssh_pool import SSHConnectionPool
 from src.tools.windows_host import calls, transport
 from src.tools.windows_host.calls import NothingStarted, WindowsCall, WindowsRead
 from tests import windows_pc
+from tests.desktop_adapters.tools_cases import owner_fixture
 from tests.windows_pc import PYTHON, WindowsPc
 
 REFUSED = (255, "ssh: connect to host pc.test port 22: Connection refused\r\n")
@@ -80,7 +81,13 @@ async def test_the_command_is_never_on_the_command_line(pc, target):
     assert pc.requests[0]["text"] == text and "echo" not in pc.lines[0]
 
 
-async def test_ssh_is_called_exactly_as_for_other_hosts(pc, tmp_path):
+@pytest.fixture
+def desktop_owner(tmp_path):
+    with owner_fixture(tmp_path / "owner") as state:
+        yield state
+
+
+async def test_ssh_is_called_exactly_as_for_other_hosts(pc, tmp_path, desktop_owner):
     key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 43
     pinned = dict(port=2222, trust_mode="pinned", host_keys=[key],
                   host_id="11111111-2222-4333-8444-555555555555")
@@ -91,7 +98,7 @@ async def test_ssh_is_called_exactly_as_for_other_hosts(pc, tmp_path):
         pc.argv.clear()
         assert (await ours.execute("run_command", {"command": "true"})).ok
         pc.runs = [(0, "")]
-        await theirs.execute("run_command", {"command": "true"})
+        assert (await theirs.execute("run_command", {"command": "true"})).ok
         looked, on_windows, on_linux = (
             [word.replace("/linux/", "/windows/") for word in argv[:-1]] for argv in pc.argv)
         never_shared = ["-o", "ControlMaster=no", "-o", "ControlPath=none"]

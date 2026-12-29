@@ -18,9 +18,9 @@ import sys
 from pathlib import Path
 
 from src.config.schema import ToolHost, ToolsConfig
-from src.tools.executor import ToolExecutor
 from src.tools.hosts import HostRegistry
 from src.tools.windows_host import calls, transport
+from tests.desktop_adapters.tools_cases import ToolExecutor
 
 PYTHON = r"C:\Program Files\Python314\python.exe"
 
@@ -198,6 +198,15 @@ def registry(folder: Path, **hosts: ToolHost) -> HostRegistry:
         default_host=next(iter(hosts), "pc"), trust_dir=folder / "trust")
 
 
+def desktop_executor(config: ToolsConfig, **options) -> ToolExecutor:
+    """Use Desktop's authenticated owner and the actual executor handler table."""
+    tools = ToolExecutor(config, **options)
+    for name in ("run_command", "run_command_multi", "run_script", "read_file", "apply_patch",
+                 "manage_process", "http_probe", "validate_action", "analyze_pdf"):
+        tools.readiness[name] = callable(tools._resolve_handler(name))
+    return tools
+
+
 def executor(folder: Path, *, hosts: dict[str, ToolHost] | None = None, **tools) -> ToolExecutor:
     (folder / "work").mkdir(mode=0o700, parents=True, exist_ok=True)
     config = ToolsConfig(**{
@@ -206,4 +215,4 @@ def executor(folder: Path, *, hosts: dict[str, ToolHost] | None = None, **tools)
         "local_working_dir": str(folder / "work"),
         "audit_log_path": str(folder / "state" / "audit.log"),
         **tools})
-    return ToolExecutor(config, host_registry=registry(folder, **(hosts or {})))
+    return desktop_executor(config, host_registry=registry(folder, **(hosts or {})))

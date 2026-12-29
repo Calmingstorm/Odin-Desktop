@@ -27,6 +27,7 @@ from src.tools.skill_context import SkillContext
 from src.tools.windows_host.transport import forget
 from src.tools.windows_host.windows_read import answer, read_request, read_windows_file
 from tests import windows_pc
+from tests.desktop_adapters.tools_cases import owner_fixture, owner_id
 from tests.windows_pc import WindowsPc
 
 LINUX = ToolHost(address="linux.test", ssh_user="ops", os="linux")
@@ -41,12 +42,18 @@ def pc(monkeypatch):
 
 
 @pytest.fixture
-def tools(tmp_path, pc):
+def desktop_owner(tmp_path):
+    with owner_fixture(tmp_path / "owner") as state:
+        yield state
+
+
+@pytest.fixture
+def tools(tmp_path, pc, desktop_owner):
     return windows_pc.executor(tmp_path, hosts=HOSTS)
 
 
 async def call(executor, tool, **inp):
-    return await executor.execute(tool, inp, user_id="42")
+    return await executor.execute(tool, inp, user_id=owner_id())
 
 
 # --- Commands and scripts ---------------------------------------------------------------------
@@ -57,6 +64,7 @@ async def test_a_result_reads_like_one_from_linux(pc, tools, code, said):
     ours = await call(tools, "run_command", host="pc", command="Get-Thing")
     pc.runs = [(code, said)]
     theirs = await call(tools, "run_command", host="linux", command="get-thing")
+    assert ours.ok is (code == 0), ours.output
     assert (ours.output, ours.ok, ours.error) == (theirs.output, theirs.ok, theirs.error)
     assert pc.requests == [{**pc.requests[0], "text": "Get-Thing", "files": {}, "watch": True}]
 
@@ -116,7 +124,7 @@ def test_the_folder_a_test_command_goes_to(command, directory):
 
 # --- Which commands are allowed ---------------------------------------------------------------
 
-async def test_a_windows_command_is_rated_as_one(pc, tmp_path):
+async def test_a_windows_command_is_rated_as_one(pc, tmp_path, desktop_owner):
     strict = {"host_overrides": dict.fromkeys(HOSTS, "strict")}
     tools = windows_pc.executor(tmp_path, hosts=HOSTS, governor=strict)
     rated = {host: tools._govern_command("python tool.py", host)[0] for host in HOSTS}
@@ -168,6 +176,8 @@ async def test_read_file_says_what_it_says_on_linux(pc, tools, tmp_path):
     for case, (ours, theirs) in zip(
             cases, await asyncio.gather(*(both(*case) for case in cases)), strict=True):
         assert ours == theirs, case
+        if case == ("one ended line", {"raw": False}):
+            assert ours == ("1: alpha\n\n[returned 1-1]", True)
 
 
 async def test_read_file_wants_a_windows_path(pc, tools):
@@ -239,12 +249,14 @@ async def test_whole_files_are_fetched_and_named(pc, tools, tmp_path, monkeypatc
     pc.files[path] = str(tmp_path / "p")
     posted = []
 
-    async def send(content=None, file=None, **_other):
-        posted.append((content, file.filename, file.fp.read()))
+    async def publish(request, data, filename, caption=""):
+        assert request is message
+        posted.append((caption, filename, data))
 
-    message = SimpleNamespace(author=SimpleNamespace(id=42), channel=SimpleNamespace(send=send))
+    message = SimpleNamespace(owner_id=owner_id())
     media = MediaTools(get_config=lambda: None, browser_manager=None, tool_executor=tools,
                        image_selector=None)
+    monkeypatch.setattr(media, "_publish_attachment", publish)
     await media._handle_post_file(message, dict(host="pc", path=path, caption="Look"))
     assert posted == [("Look", "a picture.png", picture)]
     shown = await media._handle_analyze_image(message, dict(host="pc", path=path, prompt="What?"))
@@ -253,8 +265,8 @@ async def test_whole_files_are_fetched_and_named(pc, tools, tmp_path, monkeypatc
     assert "Could not find file" in said and len(posted) == 1
 
     opened = []
-    monkeypatch.setattr("src.tools.pdf_library.load_pdf_library", lambda: SimpleNamespace(
-        open=lambda stream, filetype: opened.append(stream) or 1 / 0))
+    pdf = SimpleNamespace(open=lambda stream, filetype: opened.append(stream) or 1 / 0)
+    monkeypatch.setattr("src.runtime.pdf_resources.ensure_pdf", AsyncMock(return_value=pdf))
     await call(tools, "analyze_pdf", host="pc", path=path)
     assert opened == [picture]
 
@@ -330,7 +342,7 @@ _JOB = {"pid": 77, "pgid": 77, "sid": 77, "start_id": "job:77", "supervisor_pid"
 
 
 @pytest.fixture
-def job(pc, tmp_path, monkeypatch):
+def job(pc, tmp_path, monkeypatch, desktop_owner):
     def reply(**fields):
         return 0, json.dumps({"ok": True, "ready": _JOB, "exit": None, **fields})
 
@@ -342,7 +354,7 @@ def job(pc, tmp_path, monkeypatch):
         "write": reply(written="<typed>"),
         "kill": reply(killed=True, empty=True, group_empty=True, containment="owned_descendants"),
     })
-    token = delivery_scope.set(("42", "7"))
+    token = delivery_scope.set((owner_id(), "7"))
     yield pc.answers
     delivery_scope.reset(token)
 
@@ -398,18 +410,22 @@ async def test_a_start_with_no_clear_answer_is_ended(pc, tools, job):
     assert (kill["operation"], kill["root"]) == ("kill", start["root"])
 
 
-async def test_what_is_typed_into_a_job_need_not_be_a_command(pc, tools, job):
+async def test_what_is_typed_into_a_job_need_not_be_a_command(pc, tmp_path, job):
+    # The owner normally gets the admin override. Require actual command denial here.
+    tools = windows_pc.executor(tmp_path, hosts=HOSTS, governor={"owner_can_override": False})
     started = await manage(tools, action="start", host="pc", command="Read-Host")
+    assert started.ok, started.output
     pid = int(started.output.split("(PID ")[1].split(")")[0])
     assert not tools._govern_command("it's done", "pc")[0]  # as a command it can't be read
     assert (await manage(tools, action="write", pid=pid, input_text="it's done")).ok
+    assert base64.b64decode(pc.requests[-1]["payload"]) == b"it's done"
 
 
 # --- What a skill may read ---------------------------------------------------------------------
 
 async def skill_reads(tools, host, path):
     """Both ways a skill has to read a file."""
-    context = SkillContext(tools, "a_skill", requester_id="42")
+    context = SkillContext(tools, "a_skill", requester_id=owner_id())
     said = [await context.read_file(host, path),
             await context.execute_tool("read_file", {"host": host, "path": path})]
     assert said[0] == said[1]
