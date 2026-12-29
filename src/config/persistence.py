@@ -384,12 +384,21 @@ def _retain_flow_items(old, new, bindings, staged_env):
 
 def _load_document(config_path: Path, *, for_dump: bool = False) -> tuple[Any, int]:
     """Round-trip load the config file. Returns (document, original mode)."""
+    try:
+        text = config_path.read_text()
+    except (OSError, UnicodeError) as exc:
+        log.warning("config file read failed: %s", type(exc).__name__)
+        raise ConfigPersistError("config file unreadable or malformed") from None
+    return _parse_document(text, for_dump=for_dump), os.stat(config_path).st_mode & 0o777
+
+
+def _parse_document(text: str, *, for_dump: bool = False) -> Any:
+    """Use the same strict, binding-aware reader for input and finished output."""
     from ruamel.yaml import YAML
 
     ry = YAML()
     ry.preserve_quotes = True
     try:
-        text = config_path.read_text()
         # Preserve YAML-escaped dollars through later round-trip dumps. A
         # literal password must never turn into a live environment binding.
         dollar = f"odin-dollar-{uuid.uuid4().hex}"
@@ -413,7 +422,7 @@ def _load_document(config_path: Path, *, for_dump: bool = False) -> tuple[Any, i
         raise ConfigPersistError("config file unreadable or malformed") from None
     if existing is None:
         raise ConfigPersistError("config file is empty")
-    return existing, os.stat(config_path).st_mode & 0o777
+    return existing
 
 
 @windows_variant("src.desktop.platform.windows_engine:dump_atomic")
@@ -645,6 +654,7 @@ def _assert_startup_reader_loads(text: str) -> None:
             "refusing to save: the result would not load at the next start "
             f"({type(exc).__name__})"
         ) from None
+    _parse_document(text)
 
 
 def _flatten(data: Any, prefix: tuple = ()) -> Any:
@@ -774,7 +784,8 @@ def _dotted(path: tuple) -> str:
 
 def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
                      expected: list[tuple[tuple, Any]], *,
-                     staged_env: Mapping[str, str] | None = None, offline: bool = False) -> None:
+                     staged_env: Mapping[str, str] | None = None, offline: bool = False,
+                     preview: bool = False) -> None:
     """Refuse a write that does not load at startup as the save intends.
 
     Outside the edited paths (every spelling), the new file must load exactly
@@ -803,6 +814,10 @@ def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
         raise ConfigPersistError(
             f"refusing to save: the result would not load at the next start ({type(exc).__name__})"
         ) from None
+    # PyYAML silently takes the last duplicate. Both platform writers must
+    # also be able to reopen the final text for the next save, before I/O.
+    if not preview:
+        _parse_document(new_text)
     if old is not _MISSING:
         changed = _first_change_outside(old, new, edited)
         if changed is not None:
@@ -1525,7 +1540,7 @@ def _patch_config_paths(
                 for marker, spelling in bindings.items():
                     raw_text = raw_text.replace(marker, spelling)
                 _assert_lossless(old_text, raw_text, edited, expected,
-                                 staged_env=staged_env, offline=offline)
+                                 staged_env=staged_env, offline=offline, preview=True)
             except Exception:
                 # Source spans can be misleading (aliases, tags). Fall back to
                 # the independently checked round-trip dump, never retry I/O.
