@@ -49,9 +49,12 @@ async def check_responsive(broker, monkeypatch):
         finished.set()
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", port or 0))]
 
-    async def check():
+    async def check(*, list_webhooks=False):
         try:
             await asyncio.wait_for(started.wait(), 5)
+            if list_webhooks:
+                listed = await request(reader, writer, "webhooks.outbound.list", timeout=5)
+                assert listed["ok"] and listed["result"]["webhook_count"] == 1
             # Use the same socket and a dispatched read, not the transport's ping shortcut.
             status = await request(reader, writer, "status.get", timeout=5)
             assert status["ok"] and status["result"]["phase"] == "ready"
@@ -93,7 +96,7 @@ async def test_webhook_test_does_not_block_core(broker, check_responsive, monkey
     await send(writer, {"t": "req", "id": ident, "method": "webhooks.outbound.test", "params": {
         "id": saved["result"]["id"], "expected_revision": core.settings.revision,
     }})
-    await check_responsive()
+    await check_responsive(list_webhooks=True)
     reply = await receive(reader)
     assert reply["id"] == ident and reply["ok"], reply
     assert not reply["result"]["success"]

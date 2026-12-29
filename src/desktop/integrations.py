@@ -338,17 +338,19 @@ class IntegrationsService:
                 ident = self._identifier(params)
                 if "expected_revision" in params:
                     await secret_call(self._check_test_revision, params)
-                # The public owner handles qualification, shutdown and statistics.
-                # No settings/file lock spans HTTP. A concurrent edit after the
-                # revision check may be adopted before the owner selects the ID.
-                result = await dispatcher.send_test_event(ident)
-                if result is None:
-                    raise MethodError("not_found", "webhook not found")
-                return result.to_dict()
-            # Keep keyring writes, config persistence, adoption and rollback in
-            # one settled worker transaction. Cancellation cannot release the
-            # service gate with an unfinished signing-key write behind it.
-            return await secret_call(self._mutate, dispatcher, method, params)
+            else:
+                # Keep keyring writes, config persistence, adoption and rollback in
+                # one settled worker transaction. Cancellation cannot release the
+                # service gate with an unfinished signing-key write behind it.
+                return await secret_call(self._mutate, dispatcher, method, params)
+
+        # The dispatcher owns qualification, shutdown and statistics. Let a
+        # following list or edit proceed while the test waits for DNS or HTTP.
+        # A concurrent edit may be adopted before the owner selects the ID.
+        result = await dispatcher.send_test_event(ident)
+        if result is None:
+            raise MethodError("not_found", "webhook not found")
+        return result.to_dict()
 
     def _check_test_revision(self, params):
         expected = params.get("expected_revision")
