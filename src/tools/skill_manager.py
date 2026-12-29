@@ -1025,15 +1025,15 @@ class SkillManager:
         if self._skills:
             log.info("Loaded %d skill(s): %s", len(self._skills), ", ".join(self._skills))
 
-    def _prepare_dependencies(self, path: Path, source: str) -> list[SkillDiagnostic]:
+    def _prepare_dependencies(self, path: Path, source: str) -> tuple[bool, list[SkillDiagnostic]]:
         deps = _extract_dependencies_from_source(source)
         if not deps:
-            return []
-        _, _, diagnostics = resolve_dependencies(deps, self._packages_dir)
+            return False, []
+        _, installed, diagnostics = resolve_dependencies(deps, self._packages_dir)
         for d in diagnostics:
             lvl = log.warning if d.level == "warn" else log.error
             lvl("Skill %s deps: %s", path.name, d.message)
-        return diagnostics
+        return bool(installed), diagnostics
 
     def _load_skill(
         self, path: Path, source: str | None = None,
@@ -1050,7 +1050,7 @@ class SkillManager:
                 log.error("Cannot read skill file %s: %s", path, e)
                 return type(e).__name__ + ": cannot read skill module"
 
-        dep_diagnostics = self._prepare_dependencies(path, source)
+        installed, dep_diagnostics = self._prepare_dependencies(path, source)
         try:
             spec = importlib.util.spec_from_file_location(module_name, path)
             if not spec or not spec.loader:
@@ -1106,7 +1106,17 @@ class SkillManager:
             if (isinstance(actual_deps, list)
                     and all(isinstance(dep, str) for dep in actual_deps)
                     and actual_deps != _extract_dependencies_from_source(source)):
-                _, _, dynamic_diagnostics = resolve_dependencies(actual_deps, self._packages_dir)
+                from ..desktop.skill_install import InstallCancelledError
+
+                try:
+                    _, _, dynamic_diagnostics = resolve_dependencies(
+                        actual_deps, self._packages_dir)
+                except InstallCancelledError as exc:
+                    # If the first install already changed the packages, a stop
+                    # during a second, dynamic install must not restore old code.
+                    if not installed:
+                        raise
+                    dynamic_diagnostics = [SkillDiagnostic("error", str(exc))]
                 dep_diagnostics.extend(dynamic_diagnostics)
                 for d in dynamic_diagnostics:
                     lvl = log.warning if d.level == "warn" else log.error

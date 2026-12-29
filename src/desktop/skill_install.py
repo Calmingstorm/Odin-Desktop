@@ -82,6 +82,7 @@ class SkillInstalls:
                             and leftover.is_dir() and leftover.stat().st_mtime < cutoff):
                         shutil.rmtree(leftover)
             root = Path(tempfile.mkdtemp(dir=self.target.parent, prefix=".pip-"))
+            promoted = False
             try:
                 stage = root / "new"
                 argv[argv.index("--target") + 1] = str(stage)
@@ -91,6 +92,7 @@ class SkillInstalls:
                 if not result.returncode:
                     try:
                         self._promote(stage, root / "old")
+                        promoted = True
                     except OSError as exc:
                         return subprocess.CompletedProcess(
                             argv, 1, stderr=("Packages were downloaded but could not replace "
@@ -105,7 +107,10 @@ class SkillInstalls:
                 # Keep old files for recovery if rollback itself failed.
                 if not self._unsettled:
                     shutil.rmtree(root, ignore_errors=True)
-                self._check_open()
+                # _promote's last stop check is the rollback boundary. After it
+                # returns, let the admitted save publish the matching source.
+                if not promoted:
+                    self._check_open()
 
     def _promote(self, stage: Path, backup: Path):
         # Match pip --target --upgrade: replace top-level entries, skip links,
