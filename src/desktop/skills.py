@@ -115,13 +115,14 @@ class SkillsService:
             )
 
     async def start(self):
-        """Load in a worker; bind the execution loop for publication."""
+        """Qualify in a worker, preserving the app's engine-thread module setup."""
         async with self._lock:
             if self._closed:
                 raise MethodError("unavailable", "skills service is closed")
             if self._started:
                 return
             loop = asyncio.get_running_loop()
+            composed = self.skill_manager is not None
 
             def construct():
                 if self.skill_manager is None:
@@ -136,7 +137,7 @@ class SkillsService:
                                                  self.paths.data_dir / "skills" / "config"),
                         defer_load=True,
                     )
-                self.skill_manager.start(loop)
+                self.skill_manager.start(loop, module_on_owner=composed)
 
             await to_thread_settled(construct)
             self._started = True

@@ -112,13 +112,13 @@ def pause_loading(manager, monkeypatch, name, inspect=None):
     loading, resume = threading.Event(), threading.Event()
     real_load = manager._load_skill
 
-    def load(path, source=None):
+    def load(path, source=None, **kwargs):
         if path.stem == name and not loading.is_set():
             if inspect:
                 inspect()
             loading.set()
             assert resume.wait(10)
-        return real_load(path, source)
+        return real_load(path, source, **kwargs)
 
     monkeypatch.setattr(manager, "_load_skill", load)
     return loading, resume
@@ -345,12 +345,12 @@ async def test_an_edit_holds_its_skill_against_delete_and_reimport(graph, monkey
     edit = {"updated": code(name="quiet", body="return 'edited'"),
             "name_mismatch": code(name="other"), "load_failure": "VALUE = 1\n"}[outcome]
 
-    def load(path, content=None):
+    def load(path, content=None, **kwargs):
         # Hold the native edit while it tries its new code, before it writes anything.
         if path == source and content == edit and not loading.is_set():
             loading.set()
             assert resume.wait(10)
-        return real_load(path, content)
+        return real_load(path, content, **kwargs)
 
     imported = code(name="quiet", body="return 'imported'")
     request = {"name": "quiet", "code": imported, "create": True, "enabled": False}
@@ -404,13 +404,13 @@ async def test_a_reload_waits_for_changes_and_never_shows_disabled_skills_on(gra
     seen = []
     real_load = manager._load_skill
 
-    def load(path, source=None):
+    def load(path, source=None, **kwargs):
         if path.stem == "zzz_late" and not loading.is_set():
             loading.set()  # the native create of zzz_late, held while it tries its code
             assert resume.wait(10)
         elif path.stem == "bbb_live":
             seen.append(manager.is_enabled("aaa_quiet"))
-        return real_load(path, source)
+        return real_load(path, source, **kwargs)
 
     creating = reloading = None
     try:
@@ -455,11 +455,11 @@ async def test_reloads_run_one_at_a_time(graph, monkeypatch):  # noqa: F811
     loading, resume = threading.Event(), threading.Event()
     real_load = manager._load_skill
 
-    def load(path, source=None):
+    def load(path, source=None, **kwargs):
         if not loading.is_set():
             loading.set()  # the first reload, held while it loads
             assert resume.wait(10)
-        return real_load(path, source)
+        return real_load(path, source, **kwargs)
 
     first = second = None
     try:
@@ -491,11 +491,11 @@ async def test_a_failed_module_delete_waits_for_a_create_of_its_name(graph, monk
     loading, resume = threading.Event(), threading.Event()
     real_load = manager._load_skill
 
-    def load(path, source=None):
+    def load(path, source=None, **kwargs):
         if path.stem == "broken" and not loading.is_set() and source is not None:
             loading.set()
             assert resume.wait(10)
-        return real_load(path, source)
+        return real_load(path, source, **kwargs)
 
     creating = None
     try:

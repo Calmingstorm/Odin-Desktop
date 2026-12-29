@@ -916,15 +916,15 @@ class SkillManager:
         if not defer_load:
             self._load_all()
 
-    def start(self, loop: asyncio.AbstractEventLoop) -> None:
+    def start(self, loop: asyncio.AbstractEventLoop, *, module_on_owner: bool = False) -> None:
         """Bind the shared chat/settings manager and qualify deferred files in this worker."""
         self._owner_loop = loop
         if self._deferred:
-            self._load_all()
+            self._load_all(module_on_owner=module_on_owner)
             self._deferred = False
 
     def _on_owner(self, callback: Callable[[], None]) -> None:
-        """Run catalog changes on the execution loop.
+        """Run module setup or catalog changes on the execution loop.
 
         Never hold the activation lock across this handoff. A callback, rather than
         a task, survives cancellation of the chat that submitted the worker. Do not
@@ -1031,13 +1031,13 @@ class SkillManager:
         self._session_manager = session_manager
         self._scheduler = scheduler
 
-    def _load_all(self) -> None:
+    def _load_all(self, *, module_on_owner: bool = False) -> None:
         # A refresh prepares a new generation privately. Until the last file has
         # qualified, prompts, dispatch and the editor all see the previous one.
         candidates = {}
         errors = {}
         for path in sorted(self.skills_dir.glob("*.py")):
-            loaded = self._load_skill(path)
+            loaded = self._load_skill(path, module_on_owner=module_on_owner)
             if isinstance(loaded, str):
                 errors[path.name] = loaded
             else:
@@ -1065,7 +1065,7 @@ class SkillManager:
         return bool(installed), diagnostics
 
     def _load_skill(
-        self, path: Path, source: str | None = None,
+        self, path: Path, source: str | None = None, *, module_on_owner: bool = False,
     ) -> tuple[LoadedSkill, ModuleType] | str:
         """Return a candidate or a diagnostic; neither is published here."""
         module_name = self._module_prefix + path.stem
@@ -1105,10 +1105,13 @@ class SkillManager:
                     else:
                         sys.modules[module_name] = previous_module
 
-            # Run once in source order in this worker, without the submitting
-            # chat's authority. Only publication moves to the execution loop.
+            # As in 1.13.1, app startup and link installs may open loop-bound
+            # resources here. Hand off only module execution, never pip or checks.
+            # Saves and reloads keep their worker and SQLite compatibility context.
             if self._owner_loop is None:
                 execute_module()
+            elif module_on_owner:
+                self._on_owner(execute_module)
             else:
                 context = contextvars.Context()
                 context.run(_loading_skill.set, True)
@@ -1214,7 +1217,8 @@ class SkillManager:
         return None
 
     def create_skill(
-        self, name: str, code: str, *, enabled: bool = True, exclusive: bool = False
+        self, name: str, code: str, *, enabled: bool = True, exclusive: bool = False,
+        module_on_owner: bool = False,
     ) -> str:
         """Load new code, then write its file and publish it.
 
@@ -1249,7 +1253,7 @@ class SkillManager:
                             return ToolFailure(f"Failed to record the skill as disabled: {e}")
                         self._disabled = candidate
             return self._create_reserved(name, code, enabled=enabled, exclusive=exclusive,
-                                         exists=exists)
+                                         exists=exists, module_on_owner=module_on_owner)
         finally:
             with self._activation_lock:
                 if recorded and name not in self._skills:
@@ -1262,7 +1266,8 @@ class SkillManager:
             self._release(name)
 
     def _create_reserved(
-        self, name: str, code: str, *, enabled: bool, exclusive: bool, exists: ToolFailure
+        self, name: str, code: str, *, enabled: bool, exclusive: bool, exists: ToolFailure,
+        module_on_owner: bool,
     ) -> str:
         path = self.skills_dir / f"{name}.py"
         with self._activation_lock:
@@ -1274,7 +1279,8 @@ class SkillManager:
         if exclusive and path.exists():
             return exists
         try:
-            result = self._save_skill(name, path, code, exclusive=exclusive, enabled=enabled)
+            result = self._save_skill(name, path, code, exclusive=exclusive, enabled=enabled,
+                                      module_on_owner=module_on_owner)
         except FileExistsError:
             return exists
         return result
@@ -1290,14 +1296,15 @@ class SkillManager:
             return self._save_skill(name, skill.file_path, code)
 
     def _save_skill(
-        self, name: str, path: Path, code: str, *, exclusive: bool = False, enabled: bool = True
+        self, name: str, path: Path, code: str, *, exclusive: bool = False, enabled: bool = True,
+        module_on_owner: bool = False,
     ) -> str:
         previous = self._skills.get(name)
         # A file that failed to load is not in _skills. Preserve its own
         # diagnostic if a proposed repair also fails, just as we preserve its source.
         repair = not previous and path.exists()
         note = f" The previous {path.name} was kept unchanged." if repair else ""
-        loaded = self._load_skill(path, code)
+        loaded = self._load_skill(path, code, module_on_owner=module_on_owner)
         if isinstance(loaded, str):
             if not repair:
                 self._on_owner(lambda: self.definition_errors.update({path.name: loaded}))
@@ -1926,7 +1933,7 @@ class SkillManager:
 
         # Create the skill (handles name validation, duplicate checks, loading)
         if self._owner_loop is not None:
-            return await to_thread_settled(self.create_skill, name, code)
+            return await to_thread_settled(self.create_skill, name, code, module_on_owner=True)
         return self.create_skill(name, code)
 
     # -- Export --

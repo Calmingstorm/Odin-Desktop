@@ -1,19 +1,21 @@
-"""Skill setup runs once in a worker; its SQLite connections survive publication."""
+"""Skill setup runs once, on the thread used by each Desktop entry point."""
 from __future__ import annotations
 
 import asyncio
 import sqlite3
 import sys
 import threading
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
+from src.desktop.authority import OwnerAuthority
 from src.desktop.management import MethodError
 from src.discord.native_tools.skills_tools import SkillTools
 from src.tools import skill_manager as runtime
+from tests.test_desktop_core_lifecycle import profile, request
 from tests.test_desktop_odin_4410_skills_owner import (
     in_chat,
     install,  # noqa: F401 - pytest fixture
@@ -21,6 +23,7 @@ from tests.test_desktop_odin_4410_skills_owner import (
     refused,
     signed_in,
 )
+from tests.test_desktop_skill_package_exit import running_core, write_package
 from tests.test_desktop_skills import code
 from tests.test_desktop_skills import graph as graph
 
@@ -91,7 +94,11 @@ async def test_sqlite_on_execution_thread_and_qualify_in_worker(graph, monkeypat
                 return_value=SimpleNamespace(status=200, body=source.encode())))
             assert "successfully" in await in_chat(service.skill_manager)(
                 entry, url="https://example.com/demo.py")
-        assert len(imports) == 1 and imports[0] != owner_thread
+        assert len(imports) == 1
+        if entry in ("composed", "install_skill"):
+            assert imports[0] == owner_thread
+        else:
+            assert imports[0] != owner_thread
         assert not closes
         expected = ["schema"] if entry == "install_skill" else []  # static URL preflight
         assert [label for label, _ in workers] == [*expected, ["anything"], "schema", ["dynamic"]]
@@ -100,6 +107,111 @@ async def test_sqlite_on_execution_thread_and_qualify_in_worker(graph, monkeypat
             "result": "42", "is_error": False}
         module = sys.modules[service.skill_manager._skills["demo"].module_name]
         module.db.close()
+
+
+@asynccontextmanager
+async def saved_skill(tmp_path, source):
+    # Seed an existing profile before Core composes the shared chat/settings manager.
+    location = profile(tmp_path)
+    paths = location[0]
+    OwnerAuthority(paths, app_bootstrap=True)
+    folder = paths.data_dir / "skills"
+    folder.mkdir()
+    (folder / "demo.py").write_text(source)
+    async with running_core(*location) as connection:
+        yield connection
+
+
+@pytest.fixture(params=["future", "web-session", "factory", "direct", "default", "cursor"])
+def bound_skill(request, tmp_path):
+    """Keep a resource from module initialization until the user clicks Test."""
+    if request.param == "future":
+        return """import asyncio
+loop = asyncio.get_running_loop()
+ready = loop.create_future()
+loop.call_soon(ready.set_result, 'blue')
+""" + code(body="return await ready")
+    if request.param == "web-session":
+        # A real client session needs a running loop. Don't send any requests.
+        return """import aiohttp
+session = aiohttp.ClientSession(headers={'Color': 'blue'})
+""" + code(body="async with session:\n        return session.headers['Color']")
+
+    catalog = tmp_path / "catalog.sqlite"
+    with closing(sqlite3.connect(catalog)) as db:
+        db.execute("create table colors as select 'blue' as color")
+        db.commit()
+
+    def query(setup, *, rows="db", key=0):
+        imports = f"import sqlite3\nfrom contextlib import closing\npath = {str(catalog)!r}\n"
+        return imports + setup + "\n" + code(
+            body="with closing(db):\n"
+                 f"        return {rows}.execute('select color from colors').fetchone()[{key!r}]")
+
+    if request.param == "factory":
+        return query("""class Catalog(sqlite3.Connection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.row_factory = sqlite3.Row
+        self.execute('pragma foreign_keys=on')
+db = sqlite3.connect(path, factory=Catalog)""", key="color")
+    if request.param == "cursor":
+        return query("db = sqlite3.Connection(path)\nrows = db.cursor()", rows="rows")
+    if request.param == "direct":
+        return query("db = sqlite3.Connection(path)")
+    return query("db = sqlite3.connect(path)")
+
+
+async def test_saved_skill_keeps_its_resource_on_the_engine(tmp_path, bound_skill):
+    async with saved_skill(tmp_path, bound_skill) as (core, reader, writer):
+        manager = core.engine.deps.skill_manager
+        assert manager.has_skill("demo"), manager.definition_errors
+        reply = await request(reader, writer, "skills.test", {"name": "demo"})
+        assert reply["ok"], reply
+        assert reply["result"] == {"result": "blue", "is_error": False}
+
+
+async def test_link_install_keeps_its_resource_on_the_engine(graph, monkeypatch, bound_skill):
+    response = SimpleNamespace(status=200, body=bound_skill.encode())
+    monkeypatch.setattr("src.tools.safe_fetch.safe_fetch", AsyncMock(return_value=response))
+    with signed_in(graph) as service:
+        await service.start()
+        installed = await in_chat(service.skill_manager)(
+            "install_skill", url="https://example.com/demo.py")
+        assert "successfully" in installed, installed
+        assert await service.handle("skills.test", {"name": "demo"}) == {
+            "result": "blue", "is_error": False}
+
+
+async def test_start_installs_in_worker_then_runs_once_on_engine(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    installers = []
+
+    def install_package(target, argv, *, timeout, env=None):
+        installers.append(threading.get_ident())
+        write_package(target, 1, "runs = []\n")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("src.desktop.skill_install.run_pip", install_package)
+    source = """import threading
+from skill_exit_fixture import runs
+runs.append(threading.get_ident())
+""" + code(dependencies=["skill-exit-fixture"], body="return str(runs)")
+    async with saved_skill(tmp_path, source) as (_, reader, writer):
+        owner = threading.get_ident()
+        assert installers and owner not in installers
+        reply = await request(reader, writer, "skills.test", {"name": "demo"})
+        assert reply["ok"], reply
+        assert reply["result"] == {"result": str([owner]), "is_error": False}
+
+
+async def test_broken_saved_skill_does_not_prevent_startup(tmp_path):
+    source = "raise RuntimeError('unavailable')\n" + code()
+    async with saved_skill(tmp_path, source) as (core, reader, writer):
+        assert (await request(reader, writer, "status.get"))["ok"]
+        manager = core.engine.deps.skill_manager
+        assert not manager.has_skill("demo")
+        assert manager.definition_errors["demo.py"].startswith("RuntimeError")
 
 
 async def test_sqlite_startup_records_one_entry(graph, tmp_path):
