@@ -9,7 +9,7 @@ import pytest
 from src.llm import codex_auth as ca
 from src.llm.account_key import opaque_account_key
 from tests.test_codex_account_mutation_regressions import creds
-from tests.test_codex_refresh_chain_reload import SingleUseOAuth
+from tests.test_desktop_codex_refresh_chain_reload import SingleUseOAuth
 
 
 def make_pool(tmp_path, rows):

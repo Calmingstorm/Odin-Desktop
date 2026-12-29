@@ -22,6 +22,7 @@ from .cache_session import current_session_id
 from .circuit_breaker import CircuitBreaker, breaker_call
 from .client_lifecycle import ClientLifecycle, leased_call
 from .codex_auth import CodexAuth, CodexAuthPool
+from .codex_quota import CodexQuotaTracker
 from .codex_refusal import classify_refusal
 from .codex_throttle import ThrottleRoute, current_route
 from .cost_tracker import CostTracker, estimate_tokens
@@ -1111,7 +1112,7 @@ class CodexChatClient(ClientLifecycle):
     # request so failure marking hits the account that actually served it.
     # ------------------------------------------------------------------
 
-    def _record_quota_headers(self, headers: object, account_id: str | None) -> None:
+    def _record_quota_headers(self, headers: object, account_id: str | None, *, defer=False):
         """Total: quota telemetry can never affect the request it rode on."""
         tracker = getattr(self.auth, "quota", None)
         if tracker is None:
@@ -1119,9 +1120,33 @@ class CodexChatClient(ClientLifecycle):
         try:
             from .account_key import opaque_account_key
 
-            tracker.record_headers(opaque_account_key(account_id), headers)
+            key = opaque_account_key(account_id)
+            if defer and isinstance(tracker, CodexQuotaTracker):
+                snapshot = tracker.record_headers(key, headers, defer_bare_limit=True)
+                if snapshot and snapshot.primary is None and snapshot.secondary is None:
+                    return tracker, snapshot
+            else:
+                tracker.record_headers(key, headers)
         except Exception:
             log.debug("Codex quota header capture failed (non-fatal)", exc_info=True)
+
+    @asynccontextmanager
+    async def _capture_quota(self, resp, account_id):
+        # Only a windowless limit needs the verdict from the HTTP body or SSE.
+        # All measured windows publish at header time against the pinned login.
+        pending = self._record_quota_headers(
+            getattr(resp, "headers", None), account_id, defer=resp.status in (200, 429),
+        )
+        throttled = False
+        try:
+            yield
+        except _ThrottleRetryError:
+            throttled = True
+            raise
+        finally:
+            if pending:
+                tracker, snapshot = pending
+                tracker.settle_limit(snapshot, throttled=throttled)
 
     async def _token_for(self, index: int) -> tuple[str, str | None]:
         """Re-fetch the (token, account_id) pair for a pinned account."""
@@ -1808,11 +1833,7 @@ class CodexChatClient(ClientLifecycle):
                         sock_connect=CONNECT_TIMEOUT,
                         sock_read=self.stream_stall_timeout,
                     ),
-                ) as resp:
-                    # Quota headers ride every reply (200, 401, 429, 5xx alike).
-                    # Record them now, keyed to the account pinned for THIS
-                    # attempt, before status handling can rotate the pool.
-                    self._record_quota_headers(getattr(resp, "headers", None), account_id)
+                ) as resp, self._capture_quota(resp, account_id):
                     if resp.status == 200:
                         try:
                             privacy = _private_audio.set(private)
