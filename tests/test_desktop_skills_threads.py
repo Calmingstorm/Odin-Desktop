@@ -99,6 +99,32 @@ async def test_import_once_on_execution_thread_and_qualify_in_worker(graph, monk
         module.db.close()
 
 
+@pytest.mark.parametrize("existing", [False, True], ids=["create", "edit"])
+async def test_failed_save_records_load_reason_until_wrong_name_or_success(graph, existing):
+    await graph.service.start()
+    manager = graph.service.skill_manager
+    path = manager.skills_dir / "demo.py"
+    with signed_in(graph) as service:
+        async def save(source):
+            return await service.handle("skills.save", {"name": "demo", "code": source})
+
+        if existing:
+            await save(code())
+        await refused(save("raise ImportError('private details')"), "bad_request", "failed to load")
+        assert manager.definition_errors == {
+            "demo.py": "ImportError: invalid skill definition or module"}
+        assert [row["name"] for row in manager.list_skills()] == (["demo"] if existing else [])
+        await refused(save(code("other")), "bad_request", "doesn't match")
+        assert not manager.definition_errors
+        assert (path.read_text() if path.exists() else None) == (code() if existing else None)
+        assert not manager.has_skill("other")
+
+        await refused(save("bad syntax"), "bad_request", "failed to load")
+        assert manager.definition_errors["demo.py"].startswith("SyntaxError:")
+        await save(code())
+        assert manager.has_skill("demo") and not manager.definition_errors
+
+
 async def test_slow_import_leaves_loop_free_and_sqlite_on_owner(graph, tmp_path, monkeypatch):
     module = "slow_skill_dependency"
     (tmp_path / f"{module}.py").write_text("import time\ntime.sleep(0.5)\nvalue = 42\n")

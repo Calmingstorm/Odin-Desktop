@@ -1262,6 +1262,8 @@ class SkillManager:
         note = f" The previous {path.name} was kept unchanged." if repair else ""
         loaded = self._load_skill(path, code)
         if isinstance(loaded, str):
+            if not repair:
+                self._on_owner(lambda: self.definition_errors.update({path.name: loaded}))
             if previous:
                 return ToolFailure("New code failed to load. Reverted to previous version.")
             return ToolFailure(
@@ -1270,6 +1272,11 @@ class SkillManager:
             )
         skill, module = loaded
         if skill.name != name:
+            if not repair:
+                def clear_error() -> None:
+                    self.definition_errors.pop(path.name, None)
+
+                self._on_owner(clear_error)
             if previous:
                 note = " Reverted to previous version."
             return ToolFailure(
