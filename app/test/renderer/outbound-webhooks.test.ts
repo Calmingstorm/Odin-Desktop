@@ -80,6 +80,29 @@ describe('outbound webhook owner workflow', () => {
     pending = invoke(v, 'test', target()); await flush(); bridge.settingsSchema.mockResolvedValue(ok({ revision: 'external-newer', fields: [] })); await answer(); await pending
     expect(bridge.outboundWebhooksTest).not.toHaveBeenCalled()
   })
+  it('checks a reopened target against the revision announced while the page was closed', async () => {
+    const first = await open()
+    first.unmount()
+    const { state } = await import('../../src/renderer/src/store')
+    state.settingsRevision = 'rev2'
+    bridge.settingsSchema.mockResolvedValue(ok({ revision: 'rev2', fields: [] }))
+    const reopened = await open()
+    reopened.root.named('Test outbound webhook Operations').fire('click')
+    await answer()
+    await flush()
+    expect(bridge.outboundWebhooksTest).toHaveBeenCalledExactlyOnceWith({ id: 'target1', expected_revision: 'rev2' })
+  })
+  it('reports a broken delivery bridge without blocking settings or sending twice', async () => {
+    const v = await open()
+    bridge.outboundWebhooksTest.mockRejectedValue(new Error('disconnected'))
+    const pending = invoke(v, 'test', target())
+    await flush(); await answer(); await pending
+    expect(v.root.textContent()).toContain('Test delivery could not be confirmed')
+    expect(v.root.button('Refresh outgoing webhooks').props.disabled).toBe(false)
+    expect(bridge.outboundWebhooksTest).toHaveBeenCalledOnce()
+    const { settings } = await import('../../src/renderer/src/stores/settings')
+    expect(settings.unknownSave).toBe(false)
+  })
   it('external test binds expected revision and unknown receipt never replays', async () => {
     const v = await open(); bridge.outboundWebhooksTest.mockResolvedValue(fail('no_receipt', { command_id: 'unknown-test' }))
     const pending = invoke(v, 'test', target()); await flush(); await answer(); await pending

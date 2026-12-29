@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import type { BuiltinTool } from '../../../../shared/api'
 import { loadTools, management, saveTimeouts, setToolEnabled } from '../../stores/management'
 import { settingsUnavailableText as unavailableText } from '../../capability'
@@ -11,7 +11,7 @@ import SettingsSection from '../../components/settings/SettingsSection.vue'
 import SettingsRow from '../../components/settings/SettingsRow.vue'
 import SettingsSwitch from '../../components/settings/SettingsSwitch.vue'
 import { settingsFields } from '../../settings-presentation'
-import { settings } from '../../stores/settings'
+import { onSettingsMount, settings } from '../../stores/settings'
 import { ask } from '../../dialog'
 import { CLEANUP_PROOF_TEXT, computerCleanupProof, computerReadiness, computerReleaseUncertain, computerSession, isDesktopComputer, legacyComputer, loadComputer, reasonText, reconcileComputer, records, X11_KEYBOARD_HELP } from '../../stores/records'
 
@@ -125,10 +125,14 @@ async function save(): Promise<void> {
   if (await saveTimeouts({ default_timeout: fallback, overrides: parsed }) && JSON.stringify([defaultTimeout.value, overrides.value]) === draft) editTimeouts()
 }
 
-onMounted(async () => {
-  await Promise.all([loadTools(), loadBrowserStatus(), loadComputer()])
+const timeoutsReady = ref(false)
+onSettingsMount(async () => {
+  await loadTools()
   editTimeouts()
+  timeoutsReady.value = true
 })
+onSettingsMount(loadBrowserStatus)
+onSettingsMount(loadComputer)
 </script>
 
 <template>
@@ -244,7 +248,7 @@ onMounted(async () => {
   <SettingsSection title="Timeouts" aria-label="Tool timeouts" description="Changes apply to new calls; running calls keep their deadlines.">
     <p v-if="management.unavailable.timeouts" class="capability-unavailable" role="status">{{ unavailableText('Tool timeout management') }}</p>
     <p v-else-if="management.errors.timeouts" class="warn">{{ management.errors.timeouts }}</p>
-    <template v-if="!management.unavailable.timeouts">
+    <template v-if="timeoutsReady && !management.unavailable.timeouts">
     <SettingsRow label="Default" description="How long any tool may run before it times out." control-id="tool-timeout-default">
       <input id="tool-timeout-default" v-model="defaultTimeout" class="narrow" type="number" min="1" aria-label="Default, in seconds" :aria-invalid="timeoutErrorField === 'default' || undefined" :aria-describedby="timeoutErrorField === 'default' ? 'tool-timeout-error' : undefined" />
       <span class="control-suffix" aria-hidden="true">seconds</span>

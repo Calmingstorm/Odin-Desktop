@@ -1,6 +1,6 @@
 // The settings menu's state: Odin's settings as the core describes them (GET /api/config/meta shape), saved one field
 // at a time through settings.set or the field's dedicated method, plus the Codex accounts with their device login.
-import { reactive } from 'vue'
+import { onBeforeUnmount, onMounted, reactive } from 'vue'
 import { odin } from '../bridge'
 import {
   SETTINGS_SHAPED,
@@ -212,6 +212,13 @@ export function aheadOfSaves<T>(run: () => Promise<Result<T>>): Promise<Result<T
     })
     .catch(() => before)
   return answer
+}
+/** Register on the same save as aheadOfSaves, after earlier clicks. Start the read (including its
+ * request number) in dispatch order, without adding the read itself to the write queue. */
+export function onSettingsMount(read: () => Promise<void>): void {
+  let active = true
+  onBeforeUnmount(() => { active = false })
+  onMounted(() => pendingSave ? pendingSave.then(() => { if (active) return read() }) : read())
 }
 /** A management command may bind its own projection instead of the settings schema. */
 export function settingsCommand<T>(run: (revision: string) => Promise<Result<T>>, revision = () => settings.meta?.revision): Promise<Result<T>> {

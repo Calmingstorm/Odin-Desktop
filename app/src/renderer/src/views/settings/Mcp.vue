@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { onSettingsMount } from '../../stores/settings'
 import type { McpServer } from '../../../../shared/api'
 import { blank, mcpBody, type Form } from '../../mcp-form'
 import { ask } from '../../dialog'
@@ -23,7 +24,7 @@ import {
   setMcpLimits
 } from '../../stores/management'
 
-onMounted(loadMcp)
+onSettingsMount(loadMcp)
 
 // Anchor elapsed time to the core's attempt, including time before the page
 // opened. A slow status read must neither freeze the clock nor queue more reads.

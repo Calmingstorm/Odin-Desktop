@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import ObservabilityDetails from '../../components/ObservabilityDetails.vue'
 import TrajectoryDetails from '../../components/TrajectoryDetails.vue'
 import RecordDetails from '../../components/RecordDetails.vue'
@@ -9,9 +9,10 @@ import { settingsUnavailableText as unavailableText } from '../../capability'
 import { basis, count, percent } from '../../format'
 import { state } from '../../store'
 import { management } from '../../stores/management'
+import { onSettingsMount } from '../../stores/settings'
 import { auditVerificationNote, CLEANUP_PROOF_TEXT, computerCleanupProof, computerGeneration, computerReadiness, computerReleaseUncertain, computerSession, legacyComputer, loadAudit, loadComputer, loadHealth, loadRecords, loadTurns, loadUsage, logLevel, logMessage, reasonText, records, searchLogs, verifyAudit, X11_KEYBOARD_HELP } from '../../stores/records'
 
-onMounted(loadRecords)
+onSettingsMount(loadRecords)
 
 const PERIODS = { '24h': 'the last 24 hours', '7d': 'the last 7 days', '30d': 'the last 30 days', all: 'all time' } as const
 const period = ref<keyof typeof PERIODS>('7d')

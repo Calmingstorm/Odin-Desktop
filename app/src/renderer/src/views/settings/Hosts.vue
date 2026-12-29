@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { odin } from '../../bridge'
 import type { HostRow } from '../../../../shared/api'
 import { ask } from '../../dialog'
@@ -25,7 +25,7 @@ import {
 import { management } from '../../stores/management'
 import { settingsUnavailableText as unavailableText } from '../../capability'
 import { settingsFields } from '../../settings-presentation'
-import { saveField, settings } from '../../stores/settings'
+import { onSettingsMount, saveField, settings } from '../../stores/settings'
 import SettingsSection from '../../components/settings/SettingsSection.vue'
 import SettingsRow from '../../components/settings/SettingsRow.vue'
 import SettingsSwitch from '../../components/settings/SettingsSwitch.vue'
@@ -33,7 +33,7 @@ import type { ConfigField } from '../../../../shared/api'
 import { editableHere } from '../../settings-form'
 import { state } from '../../store'
 
-onMounted(loadHosts)
+onSettingsMount(loadHosts)
 
 const TRUST: Record<string, string> = {
   pinned: 'Pinned key',
