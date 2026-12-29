@@ -7,14 +7,15 @@
 
 - **Sound.** Ask Odin for instrumental music, ambience, sound effects or speech, up to 180 seconds a clip
   (`generate_audio`, `audio_library`).
-  - Play the WAV file right in the chat or save it with **Save as…**. Other audio files Odin posts get the same player
-    up to 50 MiB.
+  - Play the WAV in chat or choose **Save as…**. The player also appears for other files up to 50 MiB that Odin
+    posts as audio, even if the name ends in `.bin` or `.webm`.
   - OpenAI Sound uses your ChatGPT login and the Sound allowance on your plan. There is no extra key to add. With Codex
     on and an account signed in, both tools work whichever model you chat with. Switch either off in Settings → Tools.
   - Describe a voice to find one, or ask Odin to make one. You can hear samples of the ready-made voices. To hear a voice
     you saved, ask for a short line of speech. New voices stay in your ChatGPT account and can't be deleted from Odin.
   - You can continue an earlier clip, including speech in the same voice. The 180 seconds include the original clip.
-    Odin keeps his copies for 30 days in the `sound` folder of his workspace. Files posted in chat stay there separately.
+  - If you edit a WAV in the workspace's `sound` folder, fetching the original saves it under a new name.
+    After 30 days Odin removes only unchanged copies from that folder. Your edits and copies in chat stay put.
   - If a download breaks off, ask Odin to fetch the clip again, even after a restart. Once OpenAI accepts an order, Odin
     won't automatically place it again, even if you edit the schedule or restart the app during a retry.
 - **Windows PCs as hosts.** In Settings → Hosts, choose **Windows** to add a PC with Windows' own OpenSSH Server.
@@ -40,8 +41,9 @@
     as text. They could change meaning or stop the app from starting.
   - Editing lists, time limits, hosts and servers keeps the comments around them. New profiles use `search_db_path` for
     the search index folder. A save updates the name already in your file.
-  - Settings → Tools groups the tools by what they do. Quick changes save in click order instead of one being refused
-    because the settings had "changed elsewhere".
+  - Saving next to a blank value in `config.yml` could duplicate the next setting and block later edits. That's fixed.
+  - Settings → Tools groups tools by what they do. Quick changes save in click order, even if you switch pages.
+    Reopening Tools now shows the timeout you just saved. You can change settings while a webhook test is in progress.
 - **Schedules, loops and background tasks.**
   - If you change where a running one-time schedule sends its result, it won't run again after it succeeds. A failed
     run can still be retried. Restarting during a retry no longer repeats work that may already have taken effect.
@@ -56,8 +58,10 @@
   - A loop whose runs all failed says why and shows as failed instead of completed. A silent loop no longer announces
     that it is slowing down.
 - **Skills and MCP servers.**
-  - A skill that opens a SQLite database as it loads can now use that connection when it runs. If downloaded packages
-    can't replace the ones in use, Odin tells you to restart the app and try again.
+  - Skills run their setup steps in the order you wrote them. A skill can now use a SQLite connection it opens
+    as it loads. If it keeps that connection, its setup may run twice.
+  - If you quit just after Odin installs a skill's new packages, he finishes saving the updated skill first.
+    If the packages can't replace the ones in use, Odin tells you to restart the app and try again.
   - An MCP server Odin starts himself now has 60 seconds instead of 20 to start, allowing time for a first download
     by Docker, `uvx` or `npx`. The page shows the elapsed time. **Cancel** stops the attempt without disabling the server.
 - **Hosts and commands.**
@@ -67,7 +71,8 @@
   - On Windows, Odin also rates the commands behind `if`, `start` and similar words in `cmd`. On Windows 10,
     `apply_patch` can add or move files into a folder the same patch creates.
 - **Images and recordings.** Like Sound, `generate_image` and `analyze_audio` need Codex on and a ChatGPT account
-  signed in. Settings → Tools explains when they're unavailable. After sign-in, enabled tools return on the next message.
+  signed in. `analyze_audio` also needs a Codex chat. Settings → Tools explains what's missing. Once ready, enabled
+  tools return on the next message.
   - A voice note you finish while the app reconnects stays in the message box. You can play it there. Once Odin knows
     the upload failed, **Retry voice note upload** lets you try again without recording it again. You choose when to send it.
 - **Smaller fixes.** A paused turn on a custom endpoint with reasoning can resume after its context was shortened.

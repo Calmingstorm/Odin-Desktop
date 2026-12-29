@@ -399,7 +399,7 @@
     "src/desktop/platform/windows_safety.py": "6b5030863c0bce5a89f1a68390fd927f9f9e2fe8df5f258d99b17a3bc145bc4a",
     "src/desktop/platform/windows_secrets.py": "5192bd47ac1ff125ad2b927601092c1ea9eb662b2017ff47a49c41fe6bc318bb",
     "src/desktop/platform/windows_ssh.py": "fe98f7b4c1ba726f8291b49a9eff6032b37ac28fcb7eecc876087ed75d12a9d4",
-    "src/desktop/platform/windows_tools.py": "8c3842eef50d7eb816832bcaea9a85fa3b021857c76cc201a85745bd1b78f047",
+    "src/desktop/platform/windows_tools.py": "2a7e30311292c3015b8d33034705592c530fb3e70ea4f516cbfa90cd3444d0ff",
     "src/desktop/platform/windows_validate.py": "d3fb6b65125c4c4233b9e776f58b33dd91a9ff5274299d0bfcb7fe545fb856f8",
     "src/desktop/platform/windows_workspace.py": "25493a9f6480133c058613532b78dbee39d77dce336544184b5c8192baf2a737",
     "src/desktop/provisioning.py": "90547fd6054ef475393f645fa274bfc61d0105b057b15f9680d2b0214de57d52",
