@@ -1,10 +1,11 @@
+import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AttachmentProgress, CoreEvent } from '../src/shared/api'
 import { AttachmentManager, mimeFor, type AttachmentLimits } from '../src/main/attachments'
-import { Broker } from '../src/main/broker'
+import { Broker, type Settled } from '../src/main/broker'
 import { startFixture, waitFor, type FixtureCore } from './fixture-harness'
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -94,6 +95,109 @@ describe('attachment manager against the fixture core', () => {
     expect(mimeFor('photo.JPG')).toBe('image/jpeg')
     expect(mimeFor('report.pdf')).toBe('application/pdf')
     expect(mimeFor('mystery')).toBe('application/octet-stream')
+  })
+})
+
+describe('recording reconnect', () => {
+  // The development fixture does not implement the real core's client_attachment_id binding or tombstones.
+  function recording(lose: 'check' | 'begin' | 'commit' = 'commit') {
+    const calls: Array<{ method: string; params: Record<string, unknown>; id?: string }> = []
+    const events = new EventEmitter()
+    let active = true
+    const core = {
+      on: events.on.bind(events),
+      async request(method: string, params: Record<string, unknown> = {}, id?: string): Promise<Settled> {
+        calls.push({ method, params, id })
+        if (method === 'attachments.begin' && ((lose === 'check' && calls.length === 4) || (lose === 'begin' && calls.length === 1))) {
+          return { ok: false, error: { code: 'no_receipt', message: 'Lost again', disposition: 'outcome_unknown' } }
+        }
+        if (method === 'attachments.begin') return active
+          ? { ok: true, result: { upload_id: 'u1', chunk_bytes: 8 } }
+          : { ok: false, error: { code: 'expired', message: 'Upload is no longer available', disposition: 'rejected' } }
+        if (method === 'attachments.commit') return { ok: false, error: { code: 'no_receipt', message: 'Pending', disposition: 'outcome_unknown' } }
+        if (method === 'attachments.cancel') active = false
+        return { ok: true, result: {} }
+      }
+    }
+    const manager = new AttachmentManager(core, () => ({ attachment_bytes: 1024, chunk_bytes: 8 }))
+    const staged = manager.stageBytes('note.webm', 'audio/webm', Buffer.from('take'))
+    if (!staged.ok) throw new Error('not staged')
+    const { id } = staged.result
+    const upload = manager.upload(id, 'c1')
+    const commit = () => calls.find((c) => c.method === 'attachments.commit')
+    const receipt = (commandId = commit()?.id, settled: Settled = {
+      ok: true, result: { attachment: { ref: 'original', name: 'note.webm', mime: 'audio/webm', size: 4 } }
+    }) => events.emit('receipt', { id: commandId, settled })
+    return { manager, id, upload, calls, commit, receipt, expire: () => { active = false } }
+  }
+
+  it('waits for the original commit, checks that exact upload is still active and keeps it removable', async () => {
+    const { manager, id, upload, calls, commit, receipt } = recording()
+    await waitFor(() => !!commit())
+    expect(commit()?.id).toBeTruthy()
+    receipt('another-command')
+    await Promise.resolve()
+    expect(calls.map((c) => c.method)).toEqual(['attachments.begin', 'attachments.chunk', 'attachments.commit'])
+    expect(await manager.upload(id, 'c1')).toMatchObject({ ok: false, error: { code: 'busy' } })
+    receipt()
+    await expect(upload).resolves.toMatchObject({ ok: true, result: { ref: 'original' } })
+    expect(calls[3]).toMatchObject({ method: 'attachments.begin', params: calls[0]!.params })
+    expect(calls[3]!.id).not.toBe(calls[0]!.id)
+    expect(calls).toHaveLength(4)
+    await manager.cancel(id)
+    expect(calls.at(-1)).toMatchObject({ method: 'attachments.cancel', params: { upload_id: 'u1' } })
+  })
+
+  it('removal wins even while the commit is missing', async () => {
+    const { manager, id, upload, calls, commit, receipt } = recording()
+    await waitFor(() => !!commit())
+    await manager.cancel(id)
+    await expect(upload).resolves.toMatchObject({ ok: false, error: { code: 'cancelled' } })
+    expect(await manager.upload(id, 'c1')).toMatchObject({ ok: false, error: { code: 'not_found' } })
+    receipt()
+    expect(calls.map((c) => c.method)).toEqual(['attachments.begin', 'attachments.chunk', 'attachments.commit', 'attachments.cancel'])
+  })
+
+  it.each(['expired', 'removed'])('rechecks after a second lost reply unless removed: %s', async (outcome) => {
+    const { manager, id, upload, calls, commit, receipt, expire } = recording('check')
+    await waitFor(() => !!commit())
+    receipt()
+    await waitFor(() => calls.length === 4)
+    if (outcome === 'removed') {
+      await manager.cancel(id)
+      await expect(upload).resolves.toMatchObject({ ok: false, error: { code: 'cancelled' } })
+    } else expire()
+    receipt(calls[3]!.id, { ok: true, result: { upload_id: 'u1' } })
+    if (outcome === 'expired') {
+      await expect(upload).resolves.toMatchObject({ ok: false, error: { code: 'expired' } })
+      expect(calls[4]).toMatchObject({ method: 'attachments.begin', params: calls[0]!.params })
+      expect(calls[4]!.id).not.toBe(calls[3]!.id)
+    } else expect(calls).toHaveLength(5)
+    expect(calls.at(-1)).toMatchObject({ method: 'attachments.cancel', params: { upload_id: 'u1' } })
+  })
+
+  it('allows retry after a pruned begin receipt without having transferred bytes', async () => {
+    const { upload, calls, receipt } = recording('begin')
+    receipt(calls[0]!.id, { ok: false, error: { code: 'receipt_expired', disposition: 'outcome_unknown', message: 'Pruned' } })
+    await expect(upload).resolves.toMatchObject({ ok: false, error: { code: 'expired', disposition: 'not_dispatched' } })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('allows another upload after a pruned commit receipt only once the core confirms expiry', async () => {
+    const { upload, calls, commit, receipt, expire } = recording()
+    await waitFor(() => !!commit())
+    expire()
+    receipt(commit()!.id, { ok: false, error: { code: 'receipt_expired', disposition: 'outcome_unknown', message: 'Pruned' } })
+    await expect(upload).resolves.toMatchObject({ ok: false, error: { code: 'expired', disposition: 'rejected' } })
+    expect(calls[3]).toMatchObject({ method: 'attachments.begin', params: calls[0]!.params })
+  })
+
+  it('never offers a replayed reference after the core discarded the upload', async () => {
+    const { upload, commit, receipt, expire } = recording()
+    await waitFor(() => !!commit())
+    expire()
+    receipt()
+    await expect(upload).resolves.toMatchObject({ ok: false, error: { code: 'expired' } })
   })
 })
 

@@ -291,23 +291,61 @@ describe('review round 2: drafts and attachment places', () => {
   })
 })
 
-describe('a voice note that cannot be kept', () => {
-  it('says why and attaches nothing, whether the bridge refuses it or fails', async () => {
+describe('voice note recovery', () => {
+  it('keeps a playable recording in its one slot if staging refuses or throws, even on retry', async () => {
     const take = new Blob([new Uint8Array(8)], { type: 'audio/webm' })
+    perTurn = 1
+    expect(await composer.holdPlace('c1')).toBeNull()
     failBytes = true
     await composer.addVoiceNote('c1', take, 3)
-    expect(composer.attachmentsFor('c1')).toEqual([])
-    expect(composer.composer.errors.at(-1)).toMatch(/^Couldn't keep Voice note .+\.webm\.$/)
+    const note = composer.attachmentsFor('c1')[0]!
+    const preview = note.previewUrl
+    expect(preview).toMatch(/^blob:/)
+    expect(note.error).toMatch(/^Couldn't keep Voice note .+\.webm\.$/)
+    expect(await composer.holdPlace('c1')).toMatch(/already has 1/)
     failBytes = false
     throwBytes = true
-    await composer.addVoiceNote('c1', take, 3)
-    expect(composer.attachmentsFor('c1')).toEqual([])
-    expect(composer.composer.errors.at(-1)).toBe("Couldn't attach the voice note.")
-    // Its place is given back: a later note still fits.
+    await composer.retryVoiceNote('c1', note.id)
+    expect(note.error).toBe("Couldn't attach the voice note.")
+    expect(bridge.uploads).toEqual([])
     throwBytes = false
-    perTurn = 1
-    await composer.addVoiceNote('c1', take, 3)
-    expect(composer.attachmentsFor('c1')).toHaveLength(1)
+    const retry = composer.retryVoiceNote('c1', note.id)
+    await composer.retryVoiceNote('c1', note.id)
+    await until(() => bridge.uploads.length === 1)
+    bridge.uploads[0]!.resolve(uploaded('retry'))
+    await retry
+    expect(composer.attachmentsFor('c1')).toEqual([expect.objectContaining({ previewUrl: preview, seconds: 3, status: 'ready' })])
+    expect(composer.readyAttachments('c1')).toEqual([{ ref: 'ref-retry', voice_note: true, add_to_knowledge: false }])
+    composer.removeAttachment('c1', note.id)
+    expect(await composer.holdPlace('c1')).toBeNull()
+  })
+
+  it('does not upload or resurrect a take deleted while the retry is staging', async () => {
+    await composer.addVoiceNote('c1', new Blob(['take']), 3)
+    bridge.uploads[0]!.resolve({ ok: false, error: { code: 'not_connected', disposition: 'not_dispatched', message: 'Offline' } })
+    const note = composer.attachmentsFor('c1')[0]!
+    await until(() => note.status === 'failed')
+    holdBytes = true
+    const retry = composer.retryVoiceNote('c1', note.id)
+    await until(() => heldBytes.length === 1)
+    composer.forgetConversation('c1')
+    heldBytes[0]!()
+    await retry
+    expect(bridge.calls.cancel).toHaveLength(2)
+    expect(bridge.uploads).toHaveLength(1)
+    expect(composer.attachmentsFor('c1')).toEqual([])
+  })
+
+  it('does not restage an uncertain upload under a new identity', async () => {
+    await composer.addVoiceNote('c1', new Blob(['take']), 3)
+    bridge.uploads[0]!.resolve({ ok: false, error: { code: 'receipt_expired', disposition: 'outcome_unknown', message: 'Unknown' } })
+    const note = composer.attachmentsFor('c1')[0]!
+    await until(() => note.status === 'failed')
+    await composer.retryVoiceNote('c1', note.id)
+    expect(bridge.calls.attachBytes).toHaveLength(1)
+    expect(note.previewUrl).toMatch(/^blob:/)
+    expect(composer.readyAttachments('c1')).toBeNull()
+    composer.removeAttachment('c1', note.id)
   })
 })
 
