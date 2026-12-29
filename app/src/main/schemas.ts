@@ -361,6 +361,10 @@ export const MANAGEMENT_SCHEMAS: Record<ManagementMethod, z.ZodType> = {
     .refine((v) => !v.events?.includes('all') || v.events.length === 1, 'All must be selected alone'),
   outboundWebhooksDelete: z.object({ id: coreId, expected_revision: z.string().min(1).max(128) }).strict(),
   outboundWebhooksTest: z.object({ id: coreId, expected_revision: z.string().min(1).max(128) }).strict(),
+  emailLoginTest: z.object({
+    protocol: z.enum(['imap', 'smtp']), password: secretSetSchema.shape.value.optional(),
+    expected_revision: settingsSetSchema.shape.expected_revision
+  }).strict(),
   auditDiffs: z.object({ tool: z.string().optional(), user: z.string().optional(), date: z.string().optional(), limit: z.union([z.number(), z.string()]).optional() }).strict(),
   auditFailures: z.object({ window: z.union([z.number(), z.string()]).optional() }).strict(),
   auditTail: z.object({ cursor: z.string().optional(), lines: z.number().int().optional() }).strict(),

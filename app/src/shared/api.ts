@@ -1045,6 +1045,7 @@ export interface ManagementCalls {
   outboundWebhooksSave: [OutboundWebhookSave, OutboundWebhookTarget]
   outboundWebhooksDelete: [{ id: string; expected_revision: string }, { status: string; webhook_id: string }]
   outboundWebhooksTest: [{ id: string; expected_revision: string }, OutboundWebhookDelivery]
+  emailLoginTest: [{ protocol: 'imap' | 'smtp'; password?: string; expected_revision: string }, { accepted: boolean }]
   auditDiffs: [{ tool?: string; user?: string; date?: string; limit?: number | string }, ManagementRecord]
   auditFailures: [{ window?: number | string }, ManagementRecord]
   auditTail: [{ cursor?: string; lines?: number }, FollowRead]
@@ -1163,6 +1164,7 @@ export const MANAGEMENT: { [K in ManagementMethod]: { channel: string; core: str
   outboundWebhooksSave: { channel: 'odin:manage:webhooks.outbound.save', core: 'webhooks.outbound.save', command: true },
   outboundWebhooksDelete: { channel: 'odin:manage:webhooks.outbound.delete', core: 'webhooks.outbound.delete', command: true },
   outboundWebhooksTest: { channel: 'odin:manage:webhooks.outbound.test', core: 'webhooks.outbound.test', command: true },
+  emailLoginTest: { channel: 'odin:manage:integrations.email.test', core: 'integrations.email.test', command: true },
   auditDiffs: { channel: 'odin:manage:audit.diffs', core: 'audit.diffs', command: false },
   auditFailures: { channel: 'odin:manage:audit.failures', core: 'audit.failures', command: false },
   auditTail: { channel: 'odin:manage:audit.tail', core: 'audit.tail', command: false },
