@@ -1380,6 +1380,11 @@
         "missing": 8,
         "total": 390
       },
+      "src/config/collection_text.py": {
+        "total": 239,
+        "covered": 236,
+        "missing": 3
+      },
       "src/config/env_text.py": {
         "total": 128,
         "covered": 126,
