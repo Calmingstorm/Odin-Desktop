@@ -54,9 +54,36 @@ const STATES: Record<BuiltinTool['state'], string> = {
   unavailable: 'Not configured here'
 }
 
-const tools = computed(() => {
+function stateLabel(tool: BuiltinTool): string {
+  const reason = tool.state === 'unavailable' && typeof tool.unavailable_reason === 'string' && tool.unavailable_reason.trim()
+  return reason ? `Unavailable: ${reason}` : STATES[tool.state]
+}
+
+// Odin's Tools page groups by first matching prefix, not by registry section.
+const categories = [
+  ['System & Commands', /^(run_command|run_script|read_file|apply_patch|list_directory|search_files|manage_process|file_|post_file|computer_)/],
+  ['DevOps & Infrastructure', /^http_probe/],
+  ['Agents & Orchestration', /^(spawn_agent|send_to_agent|wait_for_agents|get_agent_results|kill_agent|list_agents|report_to_parent)/],
+  ['Workflows & Tasks', /^(delegate_task|cancel_task|list_tasks|schedule_|start_loop|stop_loop|list_loops|delete_schedule|list_schedules|update_schedule|parse_time)/],
+  ['Network & Web', /^(web_|browser_|search_web|fetch_url|http_)/],
+  ['Knowledge & Search', /^(search_knowledge|ingest_|knowledge_|search_history|search_audit|bulk_ingest|delete_knowledge|list_knowledge)/],
+  ['Skills', /^(create_skill|edit_skill|delete_skill|enable_skill|disable_skill|install_skill|export_skill|skill_status|invoke_skill|list_skills)/],
+  ['Memory & State', /^(memory_manage|manage_list)/],
+  ['AI & Generation', /^(generate_|analyze_|vision_|audio_)/],
+  ['Integrations', /^(mcp_|email_)/],
+  ['Other Tools', /.*/]
+] as const
+
+const toolGroups = computed(() => {
+  if (management.unavailable.tools) return []
   const words = filter.value.trim().toLowerCase()
-  return (management.tools?.tools ?? []).filter((t) => !words || `${t.name} ${t.description}`.toLowerCase().includes(words))
+  const groups = categories.map(([label, match]) => ({ label, match, tools: [] as BuiltinTool[] }))
+  for (const tool of management.tools?.tools ?? []) {
+    if (words && !`${tool.name} ${tool.description}`.toLowerCase().includes(words)) continue
+    groups.find(({ match }) => match.test(tool.name))!.tools.push(tool)
+  }
+  for (const group of groups) group.tools.sort((a, b) => a.name.localeCompare(b.name))
+  return groups.filter((group) => group.tools.length)
 })
 
 // Timeouts: the default, and one line per tool that has its own.
@@ -180,29 +207,33 @@ onMounted(async () => {
     </SettingsRow>
     <p v-if="management.unavailable.tools" class="capability-unavailable" role="status">{{ unavailableText('Tool management') }}</p>
     <p v-else-if="management.errors.tools" class="warn">{{ management.errors.tools }}</p>
-    <ul v-if="!management.unavailable.tools" class="manage-list">
-      <li v-for="tool in tools" :key="tool.name" :class="['manage-row', tool.state]">
-        <div class="manage-line">
-          <SettingsSwitch
+    <template v-for="group in toolGroups" :key="group.label">
+      <header><h4 class="sub-head">{{ group.label }}</h4></header>
+      <ul class="manage-list" :aria-label="group.label">
+        <li v-for="tool in group.tools" :key="tool.name" :class="['manage-row', tool.state]">
+          <div class="manage-line">
+            <SettingsSwitch
               :id="`tool-enable-${encodeURIComponent(tool.name)}`"
               :label="`${tool.name} on or off`"
+              :described-by="`tool-state-${encodeURIComponent(tool.name)}`"
               :checked="tool.enabled"
               :disabled="management.busy[`tool:${tool.name}`]"
               @change="setToolEnabled(tool.name, $event)"
             />
-          <label :for="`tool-enable-${encodeURIComponent(tool.name)}`" class="manage-name">{{ tool.name }}</label>
-          <span :class="['state-chip', tool.state]">{{ STATES[tool.state] }}</span>
-          <button class="ghost manage-more" :aria-label="`${expanded[tool.name] ? 'Hide parameters' : 'Parameters'} for ${tool.name}`" :aria-expanded="!!expanded[tool.name]" :aria-controls="`tool-parameters-${encodeURIComponent(tool.name)}`" @click="expanded[tool.name] = !expanded[tool.name]">
-            {{ expanded[tool.name] ? 'Hide parameters' : 'Parameters' }}
-          </button>
-        </div>
-        <p class="manage-desc">{{ tool.description }}</p>
-        <p v-if="tool.cost || tool.risk" class="panel-hint"><template v-if="tool.cost">Cost: {{ tool.cost }}.</template> <template v-if="tool.risk">Risk: {{ tool.risk }}.</template></p>
-        <div :id="`tool-parameters-${encodeURIComponent(tool.name)}`"><pre v-if="expanded[tool.name]" class="manage-json">{{ JSON.stringify(tool.input_schema, null, 2) }}</pre></div>
-        <p v-if="management.notes[`tool:${tool.name}`]" class="manage-note" role="status">{{ management.notes[`tool:${tool.name}`] }}</p>
-      </li>
-    </ul>
-    <p v-if="management.tools && !tools.length && !management.unavailable.tools" role="status">No matching tools. <button class="ghost" @click="filter = ''">Clear filter</button></p>
+            <label :for="`tool-enable-${encodeURIComponent(tool.name)}`" class="manage-name">{{ tool.name }}</label>
+            <span :id="`tool-state-${encodeURIComponent(tool.name)}`" :class="['state-chip', tool.state]">{{ stateLabel(tool) }}</span>
+            <button class="ghost manage-more" :aria-label="`${expanded[tool.name] ? 'Hide parameters' : 'Parameters'} for ${tool.name}`" :aria-expanded="!!expanded[tool.name]" :aria-controls="`tool-parameters-${encodeURIComponent(tool.name)}`" @click="expanded[tool.name] = !expanded[tool.name]">
+              {{ expanded[tool.name] ? 'Hide parameters' : 'Parameters' }}
+            </button>
+          </div>
+          <p class="manage-desc">{{ tool.description }}</p>
+          <p v-if="tool.cost || tool.risk" class="panel-hint"><template v-if="tool.cost">Cost: {{ tool.cost }}.</template> <template v-if="tool.risk">Risk: {{ tool.risk }}.</template></p>
+          <div :id="`tool-parameters-${encodeURIComponent(tool.name)}`"><pre v-if="expanded[tool.name]" class="manage-json">{{ JSON.stringify(tool.input_schema, null, 2) }}</pre></div>
+          <p v-if="management.notes[`tool:${tool.name}`]" class="manage-note" role="status">{{ management.notes[`tool:${tool.name}`] }}</p>
+        </li>
+      </ul>
+    </template>
+    <p v-if="management.tools && !toolGroups.length && !management.unavailable.tools" role="status">No matching tools. <button class="ghost" @click="filter = ''">Clear filter</button></p>
   </SettingsSection>
 
   <details class="settings-more"><summary>More options</summary>

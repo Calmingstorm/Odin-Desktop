@@ -98,6 +98,72 @@ describe('curated Tools', () => {
     expect(v.setup.filter).toBe('')
   })
 
+  it('groups filtered switches as in Odin without dropping unmatched built-ins or changing the timeout list', async () => {
+    const names = ['generate_audio', 'read_file', 'email_read', 'audio_library', 'http_probe', 'manage_list', 'computer_click', 'generate_image', 'get_tool_output', 'analyze_audio']
+    const tools = names.map(name => ({ name, description: name === 'audio_library' ? 'Find saved voices.' : '', enabled: true, state: 'available', input_schema: {} }))
+    bridge.toolsList!.mockResolvedValue(ok({ tools, disabled_count: 0 }))
+    const v = await view('Tools')
+    const groups = () => v.root.findAll(n => n.tag === 'ul' && n.props.class === 'manage-list').map(group => [
+      group.props['aria-label'], group.findAll(n => n.props.role === 'switch').map(n => n.props['aria-label'])
+    ])
+    expect(groups()).toEqual([
+      ['System & Commands', ['computer_click on or off', 'read_file on or off']],
+      ['DevOps & Infrastructure', ['http_probe on or off']],
+      ['Memory & State', ['manage_list on or off']],
+      ['AI & Generation', ['analyze_audio on or off', 'audio_library on or off', 'generate_audio on or off', 'generate_image on or off']],
+      ['Integrations', ['email_read on or off']],
+      ['Other Tools', ['get_tool_output on or off']]
+    ])
+    input(v.root, 'tool-filter').type('  SAVED VOICES  ')
+    await flush()
+    expect(groups()).toEqual([['AI & Generation', ['audio_library on or off']]])
+    expect(input(v.root, 'tool-names').options.map(option => option.value)).toEqual(names)
+    expect(bridge.toolsSetEnabled).not.toHaveBeenCalled()
+  })
+
+  it.each(['generate_audio', 'audio_library'])('can switch %s off and back on independently even without a login', async (name) => {
+    const other = name === 'generate_audio' ? 'audio_library' : 'generate_audio'
+    const inventory = (enabled: boolean, reason: string) => ok({
+      tools: [
+        { name, description: 'Sound', enabled, state: enabled ? 'unavailable' : 'disabled', unavailable_reason: reason, input_schema: {} },
+        { name: other, description: 'Sound', enabled: true, state: 'unavailable', unavailable_reason: 'No ChatGPT account is logged in.', input_schema: {} }
+      ], disabled_count: enabled ? 0 : 1
+    })
+    bridge.toolsList!.mockResolvedValue(inventory(true, 'No ChatGPT account is logged in.'))
+    bridge.toolsSetEnabled!.mockResolvedValueOnce(inventory(false, 'stale')).mockResolvedValueOnce(inventory(true, 'Codex is switched off.'))
+    const v = await view('Tools')
+    const toggle = () => input(v.root, `tool-enable-${name}`)
+    const state = () => input(v.root, String(toggle().props['aria-describedby'])).textContent()
+    expect(state()).toBe('Unavailable: No ChatGPT account is logged in.')
+    for (const enabled of [false, true]) {
+      expect(toggle().props.disabled).toBeFalsy()
+      toggle().fire('change', { target: { checked: enabled } })
+      await flush()
+      expect(bridge.toolsSetEnabled).toHaveBeenLastCalledWith({ name, enabled })
+      expect(toggle().checked).toBe(enabled)
+      expect(input(v.root, `tool-enable-${other}`).checked).toBe(true)
+      expect(state()).toBe(enabled ? 'Unavailable: Codex is switched off.' : 'Off')
+    }
+    expect(bridge.toolsSetEnabled).toHaveBeenCalledTimes(2)
+  })
+
+  it('explains unavailable media from the inventory only, preserving the fallback for older cores', async () => {
+    const tools = [
+      { name: 'generate_image', state: 'unavailable', unavailable_reason: ' Native image generation is switched off. ' },
+      { name: 'analyze_audio', state: 'unavailable', unavailable_reason: 'The FFmpeg audio worker is unavailable.' },
+      { name: 'audio_library', state: 'global_disabled', unavailable_reason: 'stale' },
+      { name: 'generate_audio', state: 'available', unavailable_reason: 'stale' },
+      { name: 'browser_click', state: 'unavailable' },
+      { name: 'email_read', state: 'unavailable', unavailable_reason: '  ' }
+    ].map(tool => ({ ...tool, description: '', enabled: true, input_schema: {} }))
+    bridge.toolsList!.mockResolvedValue(ok({ tools, disabled_count: 0 }))
+    const v = await view('Tools')
+    expect(tools.map(tool => input(v.root, `tool-state-${tool.name}`).textContent())).toEqual([
+      'Unavailable: Native image generation is switched off.', 'Unavailable: The FFmpeg audio worker is unavailable.',
+      'Tools are off', 'Available', 'Not configured here', 'Not configured here'
+    ])
+  })
+
   it('retains consent, native unavailable guidance and unknown input-release quarantine', async () => {
     await install([field('computer.enabled')])
     bridge.computerStatus!.mockResolvedValue(ok({ readiness: { management_available: true, foreground_available: false, native_qualified: false, input_supported: false, dispatch: 'none', reason: 'wayland_unavailable' }, session: { session_id: 's1', generation: 3, state: 'quarantined', cleanup: { unknown_release: true }, recovery: { status: 'unknown', reason: 'controller_lost', complete: false } } }))

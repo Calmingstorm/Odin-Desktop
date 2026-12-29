@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC, SETTINGS_SHAPED } from '../src/shared/api'
 import { DeviceLoginBoundary, CODEX_VERIFICATION_URL } from '../src/main/device-login'
 import { registerIpc, type IpcDeps } from '../src/main/ipc'
+import { ArtifactStore } from '../src/main/artifacts'
 
 const handlers = vi.hoisted(() => new Map<string, (event: any, value?: any) => any>())
 vi.mock('electron', () => ({ ipcMain: { handle: (channel: string, handler: any) => handlers.set(channel, handler) } }))
@@ -34,6 +35,35 @@ beforeEach(() => {
   registerIpc(deps as IpcDeps);
 })
 describe('named IPC behavior through the real validation boundary', () => {
+  it('allows a full 180s WAV only on the bounded audio preview route, in core-sized chunks', async () => {
+    const size = 44 + 180 * 48_000 * 2 * 2
+    const chunk = 512 * 1024
+    const full = Buffer.alloc(chunk).toString('base64')
+    let reported = size
+    deps.broker.request.mockImplementation(async (method: string, { ref, offset, length }: { ref: string; offset: number; length: number }) => {
+      expect([method, ref, length]).toEqual(['artifacts.read', 'clip', chunk])
+      const eof = offset + length >= reported
+      const data = eof ? Buffer.alloc(reported - offset, 7).toString('base64') : full
+      return ok({ data_b64: data, size: reported, eof })
+    })
+    deps.artifacts = new ArtifactStore(deps.broker, '', () => chunk, deps.artifacts)
+    const audio = { ref: 'clip', preview: 'audio' }
+    const tooLarge = { ok: false, error: { code: 'too_large' } }
+    expect(await call(IPC.fetchArtifact, { ...audio, maxBytes: size })).toMatchObject({ ok: false, error: { code: 'bad_request' } })
+    expect(await call(IPC.fetchArtifact, { ...audio, preview: 'video' })).toMatchObject({ ok: false, error: { code: 'bad_request' } })
+    expect(await call(IPC.checkArtifact, audio)).toMatchObject({ ok: false, error: { code: 'bad_request' } })
+    expect(deps.broker.request).not.toHaveBeenCalled()
+    expect(await call(IPC.fetchArtifact, { ref: 'clip' })).toMatchObject(tooLarge)
+    expect(deps.broker.request).toHaveBeenCalledTimes(1)
+    deps.broker.request.mockClear()
+    const answer = await call(IPC.fetchArtifact, audio)
+    expect(answer.ok).toBe(true)
+    expect(answer.result.data.byteLength).toBe(size)
+    expect(answer.result.data.at(-1)).toBe(7)
+    expect(deps.broker.request).toHaveBeenCalledTimes(Math.ceil(size / chunk))
+    reported = 50 * 1024 * 1024 + 1
+    expect(await call(IPC.fetchArtifact, audio)).toMatchObject(tooLarge)
+  })
   it('maps conversation/control/read methods with stable command IDs and bounded default limits', async () => {
     for (const [channel, method, payload, params, command] of [
       [IPC.createConversation, 'conversations.create', { command_id: id, title: 'Title' }, { title: 'Title' }, id],

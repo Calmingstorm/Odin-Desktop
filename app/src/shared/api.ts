@@ -157,6 +157,9 @@ export interface ToolOutputPage {
   expires_at: string
 }
 
+/** Room for a full 180 s stereo, 48 kHz, 16-bit WAV (34,560,044 bytes), including a continued clip. */
+export const INLINE_AUDIO_BYTES = 50 * 1024 * 1024
+
 /** A file, image or stored report Odin produced, by core reference. */
 export interface ArtifactRef {
   ref: string
@@ -461,6 +464,7 @@ export interface BuiltinTool {
   enabled: boolean
   /** What the model experiences: the switch, the global switch, or a backend that hides the tool. */
   state: 'available' | 'disabled' | 'global_disabled' | 'unavailable'
+  unavailable_reason?: string
   input_schema: Record<string, unknown>
 }
 
@@ -1506,8 +1510,8 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
   }): Promise<Result<{ disposition: 'admitted' | 'rejected'; reason?: string }>>
   toolDetail(params: { request_id: string; invocation_id: string }): Promise<Result<ToolDetail>>
   toolOutput(params: { cursor: string; limit: number }): Promise<Result<ToolOutputPage>>
-  /** An image's bytes, for showing it inline. */
-  fetchArtifact(ref: string): Promise<Result<{ data: Uint8Array }>>
+  /** Bytes for an inline image (default) or audio player. The main process sets both limits. */
+  fetchArtifact(ref: string, preview?: 'audio'): Promise<Result<{ data: Uint8Array }>>
   /** Whether the core still has a file: one byte read. A file it no longer has is dropped from the private cache. */
   checkArtifact(ref: string): Promise<Result<{ available: boolean }>>
   openArtifact(params: { ref: string; name: string }): Promise<Result<{ opened: boolean }>>

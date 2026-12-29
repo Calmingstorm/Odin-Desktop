@@ -191,7 +191,8 @@ export const toolOutputSchema = z
   .object({ cursor: z.string().min(1).max(512), limit: z.number().int().min(1).max(65_536) })
   .strict()
 
-export const fetchArtifactSchema = z.object({ ref: coreId }).strict()
+export const checkArtifactSchema = z.object({ ref: coreId }).strict()
+export const fetchArtifactSchema = checkArtifactSchema.extend({ preview: z.literal('audio').optional() })
 
 export const artifactActionSchema = z.object({ ref: coreId, name: z.string().min(1).max(255) }).strict()
 

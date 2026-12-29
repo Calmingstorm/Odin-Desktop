@@ -1,6 +1,6 @@
 // Files Odin produced, by core reference (protocol.md, Results). The main process fetches them in bounded chunks and
 // keeps a private copy in the profile cache (owner-only), which it opens, saves or reveals. The window never executes
-// their content; it shows images and offers files.
+// their content; it shows images, plays audio and offers files.
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createWriteStream } from 'node:fs'
@@ -59,17 +59,22 @@ export class ArtifactStore {
     private readonly desktop: DesktopActions
   ) {}
 
-  /** The whole artifact in memory, for showing an image inline. */
+  /** The whole artifact in memory for an inline image or audio player. */
   async fetchBytes(ref: string, maxBytes = INLINE_IMAGE_BYTES): Promise<Result<Buffer>> {
+    const generation = this.generationOf(ref)
     const parts: Buffer[] = []
     let total = 0
     const done = await this.read(ref, async (chunk, size) => {
-      if (size > maxBytes) return failure('too_large', 'Too large to show here; open or save it instead.')
+      if (generation !== this.generationOf(ref)) return GONE
+      if (size > maxBytes || total + chunk.length > maxBytes) {
+        return failure('too_large', 'Too large to show here; open or save it instead.')
+      }
       parts.push(chunk)
       total += chunk.length
       return null
     })
     if (!done.ok) return done
+    if (generation !== this.generationOf(ref)) return GONE
     return { ok: true, result: Buffer.concat(parts, total) }
   }
 

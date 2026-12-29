@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { odin } from '../bridge'
-import type { ArtifactRef } from '../../../shared/api'
+import { INLINE_AUDIO_BYTES, type ArtifactRef } from '../../../shared/api'
+import ArtifactAudio from './ArtifactAudio.vue'
 
 const props = defineProps<{ artifact: ArtifactRef; /** Only the buttons, under an image already on screen. */ actionsOnly?: boolean }>()
 const busy = ref(false)
 const status = ref('')
+
+const playable = computed(() => {
+  const a = props.artifact
+  return !props.actionsOnly && a.available && a.kind === 'file' && a.size > 0 && a.size <= INLINE_AUDIO_BYTES &&
+    /^audio\//i.test(a.mime)
+})
 
 const extension = computed(() => props.artifact.name.split('.').pop()?.slice(0, 4).toUpperCase() || 'FILE')
 const size = computed(() => {
@@ -40,12 +47,13 @@ async function act(kind: 'open' | 'save' | 'reveal'): Promise<void> {
 </script>
 
 <template>
-  <div :class="['file-card', { unavailable: !artifact.available, 'actions-only': actionsOnly }]">
+  <div :class="['file-card', { unavailable: !artifact.available, 'actions-only': actionsOnly, playable }]">
     <span v-if="!actionsOnly" class="file-icon" aria-hidden="true">{{ extension }}</span>
     <div v-if="!actionsOnly" class="file-body">
       <span class="file-name" :title="artifact.name">{{ artifact.name }}</span>
       <span class="file-meta">{{ artifact.available ? `${size} · ${artifact.mime}` : 'No longer available' }}</span>
     </div>
+    <ArtifactAudio v-if="playable" :key="artifact.ref" :artifact="artifact" />
     <span class="file-status" role="status" aria-atomic="true">{{ status }}</span>
     <div class="file-actions">
       <button type="button" class="ghost" :aria-disabled="busy || !artifact.available" :aria-label="`Open ${artifact.name}`" title="Open with your default app" @click="act('open')">Open</button>
@@ -54,3 +62,8 @@ async function act(kind: 'open' | 'save' | 'reveal'): Promise<void> {
     </div>
   </div>
 </template>
+
+<style scoped>
+.playable .file-actions { max-width: 100%; margin-left: auto; }
+.playable .file-meta, .playable .file-status { overflow-wrap: anywhere; }
+</style>
