@@ -9,7 +9,9 @@ provider never sees the section and the transcript has no note.
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
+from contextlib import AsyncExitStack
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +20,8 @@ from src.desktop.core import CoreService, profile_config
 from src.discord.live_updates import LIVE_UPDATES_SECTION, note_text
 from src.llm.types import LLMResponse, ToolCall
 from tests.test_desktop_core_lifecycle import connect, profile, request
+from tests import test_desktop_live_updates_off_parity as parity
+from tests import test_desktop_live_updates_resume as resume
 
 NOTE = "Update: Checking tomorrow's date first."
 
@@ -73,11 +77,15 @@ async def _turn(tmp_path, *, on: bool, final: str = "Tomorrow at 9am is noted.")
     core = CoreService(paths, socket_path, token_file, config_provider=_configured(on),
                        runtime_provider=lambda *_args: SimpleNamespace(compatible_client=provider))
     provider.core = core
-    read_fd, _write_fd = os.pipe()
-    writer = None
-    try:
+    async with AsyncExitStack() as cleanup:
+        read_fd, write_fd = os.pipe()
+        cleanup.callback(os.close, write_fd)
+        cleanup.callback(os.close, read_fd)
+        cleanup.push_async_callback(core.close)
         await core.start(read_fd)
         reader, writer, _welcome = await connect(socket_path)
+        cleanup.push_async_callback(writer.wait_closed)
+        cleanup.callback(writer.close)
         created = await request(reader, writer, "conversations.create", {})
         cid = created["result"]["conversation"]["id"]
         sent = await request(reader, writer, "submission.send", {
@@ -96,11 +104,37 @@ async def _turn(tmp_path, *, on: bool, final: str = "Tomorrow at 9am is noted.")
                                {"query": "tomorrow's date", "role": "update"})
         notifications = core.delivery.notifications.pending()
         return provider, messages, listed, search, notifications, sent["result"]["request_id"], cid
-    finally:
-        if writer is not None:
-            writer.close()
-            await writer.wait_closed()
-        await core.stop() if hasattr(core, "stop") else None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("helper", ["turn", "resume", "parity"])
+async def test_failed_start_closes_core_and_parent_pipe(tmp_path, monkeypatch, helper):
+    read_fd, write_fd = os.pipe()
+    started = []
+
+    async def fail_start(core, fd):
+        assert fd == read_fd
+        started.append(core)
+        raise RuntimeError("interrupted startup")
+
+    monkeypatch.setattr(CoreService, "start", fail_start)
+    # Replace only the selected helper's os binding, not asyncio's own pipes.
+    pipe_os = SimpleNamespace(pipe=lambda: (read_fd, write_fd), close=os.close)
+    with pytest.raises(RuntimeError, match="interrupted startup"):
+        if helper == "turn":
+            monkeypatch.setitem(_turn.__globals__, "os", pipe_os)
+            await _turn(tmp_path, on=True)
+        elif helper == "resume":
+            monkeypatch.setattr(resume, "os", pipe_os)
+            await resume._resumed_turn(tmp_path, monkeypatch, on=True)
+        else:
+            monkeypatch.setattr(parity, "os", pipe_os)
+            await parity.capture(tmp_path)
+    assert started[0]._close_complete
+    for fd in (read_fd, write_fd):
+        with pytest.raises(OSError) as error:
+            os.fstat(fd)
+        assert error.value.errno == errno.EBADF
 
 
 @pytest.mark.asyncio
