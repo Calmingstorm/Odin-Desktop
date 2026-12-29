@@ -24,7 +24,7 @@ function status(...servers: McpServer[]): McpStatus {
 let page: Mounted | undefined
 const api = {
   mcpStatus: vi.fn(), mcpCancelStart: vi.fn(), mcpReconnect: vi.fn(), mcpSave: vi.fn(),
-  mcpSetEnabled: vi.fn(), mcpSetGlobalEnabled: vi.fn()
+  mcpSetEnabled: vi.fn(), mcpSetGlobalEnabled: vi.fn(), mcpTools: vi.fn(), mcpSetLimits: vi.fn()
 }
 beforeEach(() => {
   vi.resetModules()
@@ -47,6 +47,24 @@ async function open(initial: McpStatus) {
 }
 
 describe('MCP startup in Settings', () => {
+  it('updates expanded tools after discovery without rebinding a limits draft', async () => {
+    const root = await open(status(starting('start', 0)))
+    root.findAll((node) => node.props.id === 'mcp-limit-server')[0]!.type('17')
+    api.mcpTools.mockResolvedValueOnce({ ok: true, result: { tools: [] } })
+    root.named('More actions for docs').fire('click')
+    await flush()
+    root.named('Tools for docs').fire('click')
+    await flush()
+    api.mcpTools.mockResolvedValue({ ok: true, result: { tools: [{ original_name: 'lookup', published: true, published_name: 'mcp_docs_lookup' }] } })
+    api.mcpStatus.mockResolvedValue(ok({ ...status(row('connected')), revision: 'r2' }))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.textContent()).toContain('lookup')
+    root.button('Save limits').fire('click')
+    await flush()
+    expect(api.mcpSetLimits).not.toHaveBeenCalled()
+    expect(root.textContent()).toContain('Check the current limits')
+  })
+
   it('shows the first launch after Add, cancels well past 20s and reconnects without disabling or resaving', async () => {
     const root = await open(status())
     const launched = { ...status(starting('first', 0)), revision: 'r2' }

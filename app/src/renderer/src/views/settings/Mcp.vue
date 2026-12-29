@@ -67,6 +67,18 @@ watch(pollInterval, (interval, _, cleanup) => {
 const shownTools = reactive<Record<string, boolean | undefined>>({})
 const limits = reactive<{ perServer: string | number; global: string | number }>({ perServer: '', global: '' })
 const limitsError = ref('')
+let limitsRevision: string | undefined
+watch(() => Boolean(String(limits.perServer) || String(limits.global)), (editing) => {
+  limitsRevision = editing ? management.mcp?.revision : undefined
+}, { flush: 'sync' })
+
+watch(() => management.mcp?.servers, (servers, previous) => {
+  for (const server of servers ?? []) {
+    if (!shownTools[server.name]) continue
+    const old = previous?.find((item) => item.name === server.name)
+    if (old?.state !== server.state || old.startup_id !== server.startup_id) void loadMcpTools(server.name)
+  }
+})
 
 
 const form = ref<Form | null>(null)
@@ -144,6 +156,11 @@ async function saveLimits(): Promise<void> {
   if (String(limits.perServer).trim()) change.max_published_tools_per_server = Number(limits.perServer)
   if (String(limits.global).trim()) change.max_published_tools_global = Number(limits.global)
   if (!Object.keys(change).length) return
+  if (limitsRevision !== undefined && limitsRevision !== management.mcp?.revision) {
+    limitsRevision = management.mcp?.revision
+    limitsError.value = 'Settings changed. Check the current limits before saving again.'
+    return
+  }
   const sent = { ...limits }
   await setMcpLimits(change)
   if (management.notes['mcp-limits'] === 'Saved.') {

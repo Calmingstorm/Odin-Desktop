@@ -449,8 +449,10 @@ export async function saveMcp(change: McpSave): Promise<boolean> {
 export async function loadMcpTools(name: string): Promise<void> {
   if (management.unavailable.mcp) return
   const epoch = mcpToolsEpoch
+  const before = management.mcp?.servers.find((row) => row.name === name)
   const result = await odin.mcpTools({ name })
-  if (epoch !== mcpToolsEpoch) return
+  const after = management.mcp?.servers.find((row) => row.name === name)
+  if (epoch !== mcpToolsEpoch || before?.state !== after?.state || before?.startup_id !== after?.startup_id) return
   if (!result.ok && isUnavailable(result.error)) {
     delete management.mcpTools[name]
     management.notes[`mcp:${name}`] = result.error.message
