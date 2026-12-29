@@ -10190,9 +10190,9 @@
             "tests/test_desktop_odin_4461_hosts_control_plane.py::test_validate_host_details_accepts_clean_values_and_rejects_unsafe_input"
           ],
           "replacement_cases": [],
-          "collection_evidence": ".test-state/qualification-collected.json",
+          "collection_evidence": ".test-state/desktop-boundary-tests.xml",
           "triage_source": null,
-          "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+          "reason": "Odin 4.46.1 accepts Windows hosts. The replacement tests an unsupported operating system separately from unsafe host details.",
           "blocks_phase1": false
         },
         {
@@ -10646,9 +10646,9 @@
             "tests/test_desktop_odin_4461_image_backends.py::test_native_backend_rotates_accounts_only_before_generation"
           ],
           "replacement_cases": [],
-          "collection_evidence": ".test-state/qualification-collected.json",
+          "collection_evidence": ".test-state/desktop-boundary-tests.xml",
           "triage_source": null,
-          "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+          "reason": "The Odin 4.46.1 carrier checks pre-generation rotation with the caller's account recovery policy.",
           "blocks_phase1": false
         },
         {
@@ -10797,7 +10797,7 @@
           "replacement_cases": [],
           "collection_evidence": ".test-state/qualification-collected.json",
           "triage_source": null,
-          "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+          "reason": "Odin 4.46.1 requires a signed-in account for the two positive visibility rows. Both negative controls still run through the frozen foundation adapter.",
           "blocks_phase1": false
         },
         {
@@ -10808,9 +10808,9 @@
             "tests/test_desktop_odin_4461_image_backends.py::test_selector_delegates_prompt_only_and_keeps_audit_shape"
           ],
           "replacement_cases": [],
-          "collection_evidence": ".test-state/qualification-collected.json",
+          "collection_evidence": ".test-state/desktop-boundary-tests.xml",
           "triage_source": null,
-          "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+          "reason": "The Odin 4.46.1 carrier verifies delegation and audit shape with a signed-in account.",
           "blocks_phase1": false
         },
         {
@@ -10821,9 +10821,9 @@
             "tests/test_desktop_odin_4461_image_backends.py::test_selector_has_no_fallback_and_propagates_native_failure"
           ],
           "replacement_cases": [],
-          "collection_evidence": ".test-state/qualification-collected.json",
+          "collection_evidence": ".test-state/desktop-boundary-tests.xml",
           "triage_source": null,
-          "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+          "reason": "The Odin 4.46.1 carrier uses a signed-in account so the native failure is reached and still propagates without fallback.",
           "blocks_phase1": false
         },
         {
@@ -10835,9 +10835,9 @@
             "tests/test_desktop_odin_4461_image_backends.py::test_selector_rejects_unavailable_native_configuration[config1]"
           ],
           "replacement_cases": [],
-          "collection_evidence": ".test-state/qualification-collected.json",
+          "collection_evidence": ".test-state/desktop-boundary-tests.xml",
           "triage_source": null,
-          "reason": "Actual isolated collection matches original code filename, qualname and parameter identity. Execution and independent review remain separate acceptance gates.",
+          "reason": "Both configurations run against Odin 4.46.1's signed-in media availability check in the replacement carrier.",
           "blocks_phase1": false
         }
       ]

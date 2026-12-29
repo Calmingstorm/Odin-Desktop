@@ -539,9 +539,6 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         "(test_native_result_survives_tool_cycle_only_within_its_run and loop))) or "
         "(test_config_yaml11_quoting and "
         "test_mcp_env_strings_survive_a_save_and_a_startup_load) or "
-        "(test_loop_stop_long_report and "
-        "(test_a_cut_at_the_marker_never_posts_a_fragment_of_it or "
-        "test_loop_stops_after_one_iteration_whatever_the_report_length)) or "
         "(test_model_agnostic_failures and "
         "(test_a_bad_index_on_any_item_never_settles_silence or "
         "test_a_completion_with_a_malformed_item_releases_no_call or "
@@ -747,6 +744,16 @@ MERGED_SELECTOR_ADAPTERS = {
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _matches_inherited_test(path: str, original: str, actual: str) -> bool:
+    # 1.14.0: the shared fixture discards only audit observers whose event loop
+    # has already closed. Pin both versions; do not admit any other fixture edit.
+    return actual == original or (
+        path == "tests/conftest.py"
+        and original == "a41c89a1621930745babc30d81c4f2802b5da1742d3f89895e57379b9e1fecc9"
+        and actual == "ad35a1b5179e7f5c386b325152aaf1ce5efa760496d5ddeb2d2639833e2b57c1"
+    )
 
 
 def _json(data: str | bytes):
@@ -1565,7 +1572,8 @@ def _check(root: Path, documents: dict | None = None) -> tuple[list[str], dict]:
             errors.append(f"test-plan: immutable inherited_sha256 mismatch {path}")
         if kind != "excluded" or (root / path).exists() or (root / path).is_symlink():
             try:
-                if _digest(_regular(root, path).read_bytes()) != sha:
+                actual_sha = _digest(_regular(root, path).read_bytes())
+                if not _matches_inherited_test(path, sha, actual_sha):
                     errors.append(f"original bytes changed: {path}")
             except (OSError, ValueError) as exc:
                 errors.append(str(exc))
