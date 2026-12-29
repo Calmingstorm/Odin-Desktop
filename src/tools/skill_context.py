@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import json as _json  # http_post's `json=` parameter shadows the module (TS-0005)
 import re
+import sys
 import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -180,9 +181,14 @@ class SkillContext:
         )
 
     def _is_restricted(self, host: str | None, path: str) -> bool:
+        # Unlike shell commands, read_file requires an explicit alias. Leave
+        # missing or unknown hosts to the executor rather than guessing a default.
         registry = getattr(self._executor, "host_registry", None)
         target = registry.get(host) if registry is not None and host else None
-        return is_path_denied(path, windows=runs_windows(target))
+        # runs_windows covers SSH only. Local aliases use this desktop's OS,
+        # even if their saved OS predates the Windows port.
+        local_windows = sys.platform == "win32" and target is not None and target.local
+        return is_path_denied(path, windows=local_windows or runs_windows(target))
 
     async def read_file(
         self,
