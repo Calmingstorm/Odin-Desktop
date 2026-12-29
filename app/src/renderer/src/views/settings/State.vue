@@ -5,6 +5,7 @@ import { settingsUnavailableText as unavailableText } from '../../capability'
 import { management } from '../../stores/management'
 import KnowledgeDetails from '../../components/KnowledgeDetails.vue'
 import { reportParts } from '../../../../shared/report-text'
+import type { ListTarget, NamedList } from '../../../../shared/api'
 import SettingsSection from '../../components/settings/SettingsSection.vue'
 import SettingsRow from '../../components/settings/SettingsRow.vue'
 import {
@@ -31,6 +32,7 @@ onMounted(() => void Promise.all([loadMemory(), loadKnowledge()]))
 
 const scopeName = (scope: string): string => scope === 'global' ? 'Everywhere' : scope === 'owner' || scope.startsWith('user_') ? 'You' : scope
 const show = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value))
+const listLabel = (list: NamedList): string => list.scope ? `${list.list_name ?? list.name} [${list.scope}]` : list.name
 const listItem = (value: unknown): string => {
   if (value && typeof value === 'object' && 'name' in value && typeof value.name === 'string') {
     return `${'done' in value && value.done ? 'Done: ' : ''}${value.name}`
@@ -52,9 +54,13 @@ async function toggleScope(scope: string): Promise<void> {
   await openScope(scope)
 }
 
-function toggleList(name: string): void {
-  if (stateStore.listItems[name]) stateStore.listItems[name] = undefined
-  else void openList(name)
+function listTarget({ name, list_name, scope }: NamedList): ListTarget | string {
+  return list_name && scope ? { name, list_name, scope } : name
+}
+
+function toggleList(list: NamedList): void {
+  if (stateStore.listItems[list.name]) stateStore.listItems[list.name] = undefined
+  else void openList(listTarget(list))
 }
 
 function toggleVersions(source: string): void {
@@ -83,9 +89,10 @@ async function removePicked(scope: string): Promise<void> {
   if (confirmed && (await deleteMemory(scope, keys))) picked[scope] = (picked[scope] ?? []).filter((key) => !keys.includes(key))
 }
 
-async function removeList(name: string): Promise<void> {
-  const confirmed = await ask({ title: 'Delete this list?', message: `${name} and everything on it is removed.`, confirmLabel: 'Delete', danger: true })
-  if (confirmed) await deleteList(name)
+async function removeList(list: NamedList): Promise<void> {
+  const target = listTarget(list)
+  const confirmed = await ask({ title: 'Delete this list?', message: `${listLabel(list)} and everything on it is removed.`, confirmLabel: 'Delete', danger: true })
+  if (confirmed) await deleteList(target)
 }
 
 // Knowledge: a new source, and the search.
@@ -172,13 +179,13 @@ async function removeSource(name: string): Promise<void> {
     <ul class="manage-list">
       <li v-for="list in stateStore.lists" :key="list.name" class="manage-row">
         <div class="manage-line">
-          <code class="manage-name">{{ list.name }}</code>
+          <code class="manage-name">{{ listLabel(list) }}</code>
           <span class="manage-count">{{ list.count }} items, changed {{ changedAt(list.updated_at) }}</span>
           <span class="manage-actions">
-            <button class="ghost" :aria-label="`${stateStore.listItems[list.name] ? 'Close' : 'Open'} list ${list.name}`" :aria-expanded="Boolean(stateStore.listItems[list.name])" :aria-controls="`named-list-${encodeURIComponent(list.name)}`" @click="toggleList(list.name)">
+            <button class="ghost" :aria-label="`${stateStore.listItems[list.name] ? 'Close' : 'Open'} list ${listLabel(list)}`" :aria-expanded="Boolean(stateStore.listItems[list.name])" :aria-controls="`named-list-${encodeURIComponent(list.name)}`" @click="toggleList(list)">
               {{ stateStore.listItems[list.name] ? 'Close' : 'Open' }}
             </button>
-            <button class="ghost danger-item" :aria-label="`Delete list ${list.name}…`" @click="removeList(list.name)">Delete…</button>
+            <button class="ghost danger-item" :aria-label="`Delete list ${listLabel(list)}…`" @click="removeList(list)">Delete…</button>
           </span>
         </div>
         <ul v-if="stateStore.listItems[list.name]" :id="`named-list-${encodeURIComponent(list.name)}`" class="refs">

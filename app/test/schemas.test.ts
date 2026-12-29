@@ -139,6 +139,17 @@ describe('review round 1: no limits Odin does not have', () => {
 })
 
 describe('management methods', () => {
+  it('accepts the list alias suffix even when the original name filled the old IPC limit', () => {
+    for (const schema of [MANAGEMENT_SCHEMAS.listsGet, MANAGEMENT_SCHEMAS.listsDelete]) {
+      const request = { name: `${'a'.repeat(200)} (2)` }
+      expect(schema.parse(request)).toEqual(request)
+      const scoped = { ...request, list_name: 'a'.repeat(200), scope: 'personal' }
+      expect(schema.parse(scoped)).toEqual(scoped)
+      expect(schema.safeParse({ ...request, scope: 'personal' }).success).toBe(false)
+      expect(schema.safeParse({ name: '' }).success).toBe(false)
+    }
+  })
+
   it('give every bridge method its own channel, one core method and its own strict schema', () => {
     const names = Object.keys(MANAGEMENT)
     expect(Object.keys(MANAGEMENT_SCHEMAS).sort()).toEqual([...names].sort())

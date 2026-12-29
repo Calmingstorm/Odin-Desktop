@@ -46,6 +46,11 @@ async def test_a_personal_label_is_not_an_access_control_on_desktop(tmp_path):
         {"action": "add", "list_name": "secret", "items": ["x"], "owner": "personal"},
         user_id="owner",
     )
+    before = (tmp_path / "lists.json").read_bytes()
+    assert "doesn't exist" in await tools._handle_manage_list(
+        {"action": "delete", "list_name": "secret", "owner": "shared_only"}, user_id="owner"
+    )
+    assert (tmp_path / "lists.json").read_bytes() == before
     assert "Deleted" in await tools._handle_manage_list(
         {"action": "delete", "list_name": "secret"}, user_id="another-caller"
     )

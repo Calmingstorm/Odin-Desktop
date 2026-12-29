@@ -329,6 +329,12 @@ const fingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{20,64}$/)
 const scheduleId = z.string().min(1).max(64)
 const memoryScope = z.string().min(1).max(128)
 const memoryKey = z.string().min(1).max(256)
+// Older cores list only the wire name. Newer ones include the logical identity
+// as well. Alias suffixes can take a valid name past the former 200-char cap.
+const listTarget = z.union([
+  z.object({ name: z.string().min(1) }).strict(),
+  z.object({ name: z.string().min(1), list_name: z.string().min(1), scope: z.enum(['personal', 'shared']) }).strict()
+])
 // Existing source labels are exact store identities. Only new ingestion trims and caps them.
 const knowledgeSource = z.string().refine((value) => value.trim().length > 0, 'source is required')
 const scheduleFields = {
@@ -511,8 +517,8 @@ export const MANAGEMENT_SCHEMAS: Record<ManagementMethod, z.ZodType> = {
   memoryDelete: z.object({ scope: memoryScope, key: memoryKey }).strict(),
   memoryBulkDelete: z.object({ entries: z.array(z.object({ scope: memoryScope, key: memoryKey }).strict()).min(1).max(1000) }).strict(),
   listsList: empty,
-  listsGet: z.object({ name: z.string().min(1).max(200) }).strict(),
-  listsDelete: z.object({ name: z.string().min(1).max(200) }).strict(),
+  listsGet: listTarget,
+  listsDelete: listTarget,
   knowledgeList: empty,
   knowledgeSearch: z.object({ q: z.string().trim().min(1), limit: z.number().int().min(1).max(100).optional() }).strict(),
   knowledgeIngest: z.object({ source: z.string().trim().min(1).max(100), content: z.string().trim().min(1).max(500_000) }).strict(),

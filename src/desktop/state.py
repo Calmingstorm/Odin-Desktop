@@ -144,6 +144,8 @@ class StateService:
         raise MethodError("bad_request", "each entry must contain a scope and key")
 
     async def _handle_lists(self, method: str, params: dict):
+        from ..tools.handlers.state import _visible_lists
+
         # Normalize identically to manage_list, not the fixture's parallel map.
         name = None if method == "lists.list" else _string(params, "name").strip().lower()
         if name == "":
@@ -153,14 +155,27 @@ class StateService:
             # A corrupt corpus must not masquerade as an empty list of names.
             data = await to_thread_settled(backend._load_lists_for_write)
             if method == "lists.list":
-                return {"items": [{
-                    "name": key, "count": len(value.get("items", [])),
-                    "updated_at": value.get("updated_at") or max(
-                        (item.get("added_at", "") for item in value.get("items", [])),
-                        default=""),
-                } for key, value in sorted(data.items())]}
+                # Keep the 1.13.1 wire key for exact open/delete, even if the
+                # other scope disappears between rendering and confirmation.
+                rows = []
+                for (label, scope), key in sorted(_visible_lists(data).items()):
+                    value = data[key]
+                    rows.append({
+                        "name": key, "list_name": label, "scope": scope,
+                        "count": len(value.get("items", [])),
+                        "updated_at": value.get("updated_at") or max(
+                            (item.get("added_at", "") for item in value.get("items", [])),
+                            default=""),
+                    })
+                return {"items": rows}
             if name not in data:
                 raise MethodError("not_found", "list not found")
+            if "list_name" in params or "scope" in params:
+                # An alias can be reused for a different list while the owner
+                # is confirming deletion. Compare under the same lock as the write.
+                identity = (_string(params, "list_name"), _string(params, "scope"))
+                if _visible_lists(data).get(identity) != name:
+                    raise MethodError("conflict", "List changed. Refresh and try again.")
             if method == "lists.get":
                 return {"name": name, "items": data[name].get("items", [])}
             del data[name]

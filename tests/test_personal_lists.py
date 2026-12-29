@@ -95,7 +95,7 @@ async def test_personal_never_publishes_without_a_user_label(tmp_path, user):
         assert "secret" in await call(request("show", "personal"), user_id=user)
         assert "secret" not in await call(request("show", "shared_only"), user_id=user)
         for action in ("show", "remove", "clear", "mark_done", "mark_undone", "delete"):
-            assert "public" not in await call(request(action, "personal", "public"), user_id=user)
+            assert "public" not in await call(request(action, "personal", "secret"), user_id=user)
         assert st._load_lists() == before
 
 

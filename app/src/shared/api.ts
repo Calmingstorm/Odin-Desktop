@@ -812,8 +812,14 @@ export interface PersonalitySet {
 /** Memory scopes and their keys (GET /api/memory). */
 export type MemoryIndex = Record<string, { keys: string[]; count: number }>
 
-export interface NamedList {
+export interface ListTarget {
+  /** Exact key for get/delete; display the logical name and scope when available. */
   name: string
+  list_name?: string
+  scope?: 'personal' | 'shared'
+}
+
+export interface NamedList extends ListTarget {
   count: number
   updated_at: string
 }
@@ -1138,8 +1144,8 @@ export interface ManagementCalls {
   memoryDelete: [{ scope: string; key: string }, { status: string; scope: string; key: string }]
   memoryBulkDelete: [{ entries: Array<{ scope: string; key: string }> }, { status: string; count: number }]
   listsList: [Empty, { items: NamedList[] }]
-  listsGet: [{ name: string }, { name: string; items: unknown[] }]
-  listsDelete: [{ name: string }, { status: string; name: string }]
+  listsGet: [ListTarget, { name: string; items: unknown[] }]
+  listsDelete: [ListTarget, { status: string; name: string }]
   knowledgeList: [Empty, KnowledgeSource[]]
   knowledgeSearch: [{ q: string; limit?: number }, KnowledgeHit[]]
   knowledgeIngest: [{ source: string; content: string }, KnowledgeIngest]

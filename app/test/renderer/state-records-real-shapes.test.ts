@@ -58,6 +58,64 @@ async function view(name: 'State' | 'Records'): Promise<Mounted> {
 }
 
 describe('Step 5 renderer integration shapes', () => {
+  it('opens and confirms deletion by scope without using a display name as the key', async () => {
+    const rows = [
+      { name: 'todo', list_name: 'todo', scope: 'shared', count: 1, updated_at: '' },
+      { name: 'todo (2)', list_name: 'todo (2)', scope: 'shared', count: 1, updated_at: '' },
+      { name: 'todo (3)', list_name: 'todo', scope: 'personal', count: 1, updated_at: '' }
+    ]
+    odin.listsList!.mockImplementation(async () => ok({ items: rows }))
+    odin.listsGet!.mockImplementation(async ({ name }) => ok({ name, items: [name === 'todo' ? 'bread' : 'paper'] }))
+    odin.listsDelete = vi.fn(async ({ name }) => {
+      rows.splice(rows.findIndex((row) => row.name === name), 1)
+      return ok({ name, status: 'deleted' })
+    })
+    const v = await view('State')
+    const { dialog } = await import('../../src/renderer/src/dialog')
+    expect(v.root.textContent()).not.toContain('todo (3)')
+    await v.root.named('Open list todo [personal]').fire('click')
+    await v.root.named('Open list todo [shared]').fire('click')
+    await flush()
+    expect(odin.listsGet).toHaveBeenNthCalledWith(1, { name: 'todo (3)', list_name: 'todo', scope: 'personal' })
+    expect(odin.listsGet).toHaveBeenNthCalledWith(2, { name: 'todo', list_name: 'todo', scope: 'shared' })
+    expect(v.root.textContent()).toContain('bread')
+    expect(v.root.textContent()).toContain('paper')
+    const pending = v.root.named('Delete list todo [personal]…').fire('click')
+    expect(dialog.current?.message).toContain('todo [personal]')
+    expect(odin.listsDelete).not.toHaveBeenCalled()
+    dialog.current!.resolve(true)
+    await pending
+    await flush()
+    expect(odin.listsDelete).toHaveBeenCalledWith({ name: 'todo (3)', list_name: 'todo', scope: 'personal' })
+    expect(v.root.textContent()).not.toContain('paper')
+    expect(v.root.textContent()).toContain('bread')
+    expect(v.root.textContent()).toContain('todo (2) [shared]')
+  })
+
+  it('never transfers cached contents or an ongoing confirmation to a recycled alias', async () => {
+    const old = { name: 'todo (2)', list_name: 'todo', scope: 'personal' }
+    const replacement = { name: 'todo (2)', list_name: 'todo (2)', scope: 'shared' }
+    let current = old
+    odin.listsList!.mockImplementation(async () => ok({ items: [{ ...current, count: 1, updated_at: '' }] }))
+    odin.listsDelete = vi.fn(async () => ({ ok: false, error: { code: 'conflict', message: 'List changed.' } }))
+    const v = await view('State')
+    const { dialog } = await import('../../src/renderer/src/dialog')
+    const store = await import('../../src/renderer/src/stores/state')
+    await v.root.named('Open list todo [personal]').fire('click')
+    await flush()
+    expect(v.root.textContent()).toContain('coffee')
+    const pending = v.root.named('Delete list todo [personal]…').fire('click')
+    current = replacement
+    await store.loadMemory()
+    await flush()
+    expect(v.root.textContent()).not.toContain('coffee')
+    expect(v.root.textContent()).toContain('todo (2) [shared]')
+    dialog.current!.resolve(true)
+    await pending
+    await flush()
+    expect(odin.listsDelete).toHaveBeenCalledWith(old)
+  })
+
   it('keeps the styled native file chooser accessible and loads a document without ingesting it', async () => {
     const v = await view('State')
     const input = v.root.findAll((node) => node.tag === 'input' && node.props.type === 'file')[0]!
@@ -178,6 +236,8 @@ describe('Step 5 renderer integration shapes', () => {
     expect(odin.memorySet).toHaveBeenCalledWith({ scope: 'user_profile_owner', key: 'new', value: 'new value' })
     const store = await import('../../src/renderer/src/stores/state')
     await store.openList('shopping')
+    await store.loadMemory()
+    expect(odin.listsGet!.mock.calls.at(-1)?.[0]).toStrictEqual({ name: 'shopping' })
     await flush()
     expect(v.root.textContent()).toContain('coffee')
     expect(v.root.textContent()).toContain('Done: paper')

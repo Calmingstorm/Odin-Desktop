@@ -181,6 +181,7 @@ class TestManageListRefusalsAreFailures:
         await call({"action": "add", "list_name": "todo", "items": ["a"]}, user_id="u1")
         refusals = [
             ({"action": "show", "list_name": ""}, "list_name is required"),
+            ({"action": "delete", "list_name": "todo", "owner": "personal"}, "doesn't exist"),
             ({"action": "add", "list_name": "todo", "items": []}, "No items specified to add"),
             ({"action": "remove", "list_name": "nope", "items": ["x"]}, "doesn't exist"),
             ({"action": "mark_done", "list_name": "nope", "items": ["x"]}, "doesn't exist"),
