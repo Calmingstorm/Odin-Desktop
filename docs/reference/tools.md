@@ -9,6 +9,8 @@ Descriptions are the complete affordance-decorated output of `get_documentation_
 This is the static catalog, not a snapshot of a running installation: backend availability, permissions and disabled-tool policy can reduce visibility. Agent limits and model/effort fields are conditioned on configuration at catalog build time.
 No installed extensions or externally published tools are enumerated.
 
+**Windows SSH targets:** The Bash and `/bin/sh` defaults in the static descriptions below are for Unix hosts. On a Windows PC, `run_script` defaults to Windows PowerShell, not Bash, and `manage_process` starts jobs in PowerShell. Bash and `sh` are not supported on these targets.
+
 **Dynamic native tools are outside this static catalog:** `computer_session`, `computer_observe`, and `computer_act` are registered separately. See [Computer use](../user/settings.md#check-computer-use-without-granting-input) for platform support, status and consent.
 
 **Agent-only built-in outside this static catalog:** `report_to_parent` is offered only to spawned agents, never to the main turn, loops, schedules or skills. It is listed after the static catalog and is not part of the count above.
