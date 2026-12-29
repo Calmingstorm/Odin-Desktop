@@ -1,13 +1,17 @@
 """Real offline pip, including its source-build children, during Core shutdown."""
 import asyncio
 import os
+import subprocess
 import sys
+import threading
 import uuid
+from pathlib import Path
 
 import pytest
 
 from src.desktop.core import CoreService
 from src.desktop.skill_install import InstallCancelledError, SkillInstalls
+from src.tools.local_supervisor import SupervisorError
 from src.tools.skill_manager import _install_packages
 from tests import test_desktop_skills as fixtures
 from tests.test_desktop_core_lifecycle import connect, profile, receive, request, send
@@ -44,6 +48,88 @@ async def test_owner_is_profile_scoped_and_stopped_install_aborts(offline):
     finally:
         await first.close()
         await second.close()
+
+
+async def test_same_profile_serializes_and_shutdown_rolls_back_promotion(offline, monkeypatch):
+    owner = SkillInstalls(offline)
+    owner.target.mkdir()
+    old = owner.target / "existing.py"
+    old.write_text("old")
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    async def staged(argv, timeout, env):
+        stage = Path(argv[argv.index("--target") + 1])
+        calls.append(stage)
+        stage.mkdir()
+        (stage / old.name).write_text("new")
+        return subprocess.CompletedProcess(argv, 0)
+
+    rename = Path.rename
+
+    def during_rename(path, dest):
+        moved = rename(path, dest)
+        if path == old:
+            entered.set()
+            assert release.wait(5)
+        return moved
+
+    monkeypatch.setattr(owner, "_install", staged)
+    monkeypatch.setattr(Path, "rename", during_rename)
+    workers = []
+    try:
+        for name in ("first", "second"):
+            workers.append(asyncio.create_task(asyncio.to_thread(
+                _install_packages, [name], target=owner.target)))
+            assert await asyncio.to_thread(entered.wait, 3)
+        owner.stop()
+    finally:
+        release.set()
+        results = await asyncio.gather(*workers, return_exceptions=True)
+        await owner.close()
+    assert len(calls) == 1 and all(isinstance(r, InstallCancelledError) for r in results)
+    assert old.read_text() == "old" and not list(offline.glob(".pip-*"))
+
+
+async def test_real_pip_timeout_remains_a_diagnostic(offline):
+    owner = SkillInstalls(offline)
+    try:
+        ok, message = await asyncio.to_thread(
+            _install_packages, ["example"], timeout=0, target=owner.target,
+        )
+        assert not ok and "timed out" in message
+        assert not list(offline.glob(".pip-*"))
+    finally:
+        await owner.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux supervisor seam")
+async def test_unsettled_pipe_fails_closed_instead_of_hanging(offline, monkeypatch):
+    # Failed cleanup intentionally retains the profile fence.
+    monkeypatch.setattr("src.desktop.skill_install._owners", {})
+    owner = SkillInstalls(offline)
+    started = asyncio.Event()
+
+    class OpenPipe:
+        async def communicate(self):
+            started.set()
+            await asyncio.Future()
+
+        async def terminate_tree(self, grace):
+            return True
+
+    async def launch(*args, **kwargs):
+        return OpenPipe()
+
+    monkeypatch.setattr("src.tools.local_supervisor.create_supervised_shell", launch)
+    worker = asyncio.create_task(asyncio.to_thread(
+        _install_packages, ["example"], target=owner.target))
+    async with asyncio.timeout(5):
+        await started.wait()
+        with pytest.raises(SupervisorError, match="cleanup unverified"):
+            await owner.close()
+        with pytest.raises(InstallCancelledError):
+            await worker
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Unix IPC and /proc process evidence")
@@ -89,6 +175,7 @@ def get_requires_for_build_wheel(config_settings=None):
         await asyncio.wait_for(core.close(), 5)
         assert core._close_complete
         assert not any(os.path.exists(f"/proc/{pid}") for pid in pids)
+        assert not list(paths.data_dir.glob(".pip-*"))
         receipt = await receive(reader)
         assert receipt["id"] == command_id and not receipt["ok"]
         assert (paths.data_dir / "skills" / "demo.py").read_text() == original["code"]

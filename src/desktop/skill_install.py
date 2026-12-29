@@ -3,11 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
+from contextlib import ExitStack
 from pathlib import Path
 
+from ..async_utils import to_thread_settled
 from ..tools.local_supervisor import SupervisorError
 
 # The synchronous dependency resolver is shared with standalone SkillManagers. Only
@@ -26,7 +30,7 @@ def run_pip(target: Path | None, argv: list[str], *, timeout: int, env=None):
                               **({"env": env} if env is not None else {}))
     if threading.get_ident() == owner.thread:
         raise InstallCancelledError("Skill installation requires a worker")
-    return asyncio.run_coroutine_threadsafe(owner.run(argv, timeout, env), owner.loop).result()
+    return owner.run(argv, timeout, env)
 
 
 class SkillInstalls:
@@ -37,7 +41,7 @@ class SkillInstalls:
         self.loop = asyncio.get_running_loop()
         self.thread = threading.get_ident()
         self._stopping = self.loop.create_future()
-        self._active = set()
+        self._writer = threading.Lock()
         self._unsettled = False
         _owners[self.target] = self
 
@@ -47,31 +51,75 @@ class SkillInstalls:
 
     async def close(self) -> None:
         self.stop()
-        if self._active:
-            await asyncio.wait(self._active)
+        if self._writer.locked():
+            await to_thread_settled(self._drain)
         if self._unsettled:
             raise SupervisorError("Skill installer cleanup unverified")
         if _owners.get(self.target) is self:
             del _owners[self.target]
 
-    async def run(self, argv, timeout, env):
+    def _drain(self):
+        with self._writer:
+            pass
+
+    def _check_open(self):
         if self._stopping.done():
             raise InstallCancelledError("Skills are shutting down")
-        task = asyncio.current_task()
-        self._active.add(task)
+        if self._unsettled:
+            raise InstallCancelledError("Skill installer cleanup unverified")
+
+    def run(self, argv, timeout, env):
+        # Serialize only pip and promotion, in the existing dependency worker. A
+        # killed pip --upgrade must never leave half a package in the import path.
+        with self._writer:
+            self._check_open()
+            root = Path(tempfile.mkdtemp(dir=self.target.parent, prefix=".pip-"))
+            try:
+                stage = root / "new"
+                argv[argv.index("--target") + 1] = str(stage)
+                call = self._install(argv, timeout, env)
+                result = asyncio.run_coroutine_threadsafe(call, self.loop).result()
+                self._check_open()
+                if not result.returncode:
+                    self._promote(stage, root / "old")
+                return result
+            except SupervisorError:
+                self._unsettled = True
+                raise
+            finally:
+                # Keep old files for recovery if rollback itself failed.
+                if not self._unsettled:
+                    shutil.rmtree(root, ignore_errors=True)
+                self._check_open()
+
+    def _promote(self, stage: Path, backup: Path):
+        # Match pip --target --upgrade: replace top-level entries, skip links,
+        # and leave unrelated entries alone. Renames stay on the same volume.
+        backup.mkdir()
+        undo = ExitStack()
         try:
-            return await self._install(argv, timeout, env)
-        except SupervisorError:
-            self._unsettled = True
-            raise InstallCancelledError("Skill installer cleanup unverified") from None
-        finally:
-            self._active.remove(task)
-            if self._stopping.done():
-                raise InstallCancelledError("Skills are shutting down")
+            for item in list(stage.iterdir()):
+                self._check_open()
+                dest = self.target / item.name
+                if dest.is_symlink():
+                    continue
+                if dest.exists():
+                    old = dest.rename(backup / item.name)
+                    undo.callback(old.rename, dest)
+                item.rename(dest)
+                undo.callback(dest.rename, item)
+            self._check_open()
+        except BaseException:
+            try:
+                undo.close()
+            except OSError as exc:
+                raise SupervisorError("Skill package rollback failed") from exc
+            raise
 
     async def _install(self, argv, timeout, env):
         # Never cancel a spawn between process creation and obtaining its owner.
         # A stop during that interval is observed immediately after launch.
+        self._check_open()
         if sys.platform == "win32":
             from .platform.windows_exec import release, spawn, terminate
 
@@ -105,11 +153,11 @@ class SkillInstalls:
                     settled = await process.terminate_tree(grace=0.2)
                 if not settled:
                     raise SupervisorError("Skill installer cleanup unverified")
+                await asyncio.wait_for(output, timeout=1)
             except Exception as exc:
-                self._unsettled = True
-                output.cancel()
                 raise SupervisorError("Skill installer cleanup unverified") from exc
             finally:
+                output.cancel()
                 await asyncio.gather(output, return_exceptions=True)
         stdout, stderr = output.result()
         if not done:
