@@ -19,9 +19,9 @@ import pytest
 from src.desktop.core import CoreService, profile_config
 from src.discord.live_updates import LIVE_UPDATES_SECTION, note_text
 from src.llm.types import LLMResponse, ToolCall
-from tests.test_desktop_core_lifecycle import connect, profile, request
 from tests import test_desktop_live_updates_off_parity as parity
 from tests import test_desktop_live_updates_resume as resume
+from tests.test_desktop_core_lifecycle import connect, profile, request
 
 NOTE = "Update: Checking tomorrow's date first."
 
@@ -107,31 +107,34 @@ async def _turn(tmp_path, *, on: bool, final: str = "Tomorrow at 9am is noted.")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("helper", ["turn", "resume", "parity"])
+@pytest.mark.parametrize("helper", [_turn, resume._resumed_turn, parity.capture])
 async def test_failed_start_closes_core_and_parent_pipe(tmp_path, monkeypatch, helper):
-    read_fd, write_fd = os.pipe()
+    real_pipe = os.pipe
+    descriptors = []
     started = []
 
+    def parent_pipe():
+        descriptors.extend(real_pipe())
+        return descriptors
+
     async def fail_start(core, fd):
-        assert fd == read_fd
+        assert fd == descriptors[0]
         started.append(core)
         raise RuntimeError("interrupted startup")
 
     monkeypatch.setattr(CoreService, "start", fail_start)
     # Replace only the selected helper's os binding, not asyncio's own pipes.
-    pipe_os = SimpleNamespace(pipe=lambda: (read_fd, write_fd), close=os.close)
-    with pytest.raises(RuntimeError, match="interrupted startup"):
-        if helper == "turn":
-            monkeypatch.setitem(_turn.__globals__, "os", pipe_os)
-            await _turn(tmp_path, on=True)
-        elif helper == "resume":
-            monkeypatch.setattr(resume, "os", pipe_os)
-            await resume._resumed_turn(tmp_path, monkeypatch, on=True)
+    pipe_os = SimpleNamespace(pipe=parent_pipe, close=os.close)
+    with monkeypatch.context() as patch, pytest.raises(RuntimeError, match="interrupted startup"):
+        patch.setattr(f"{helper.__module__}.os", pipe_os)
+        if helper is _turn:
+            await helper(tmp_path, on=True)
+        elif helper is resume._resumed_turn:
+            await helper(tmp_path, monkeypatch, on=True)
         else:
-            monkeypatch.setattr(parity, "os", pipe_os)
-            await parity.capture(tmp_path)
+            await helper(tmp_path)
     assert started[0]._close_complete
-    for fd in (read_fd, write_fd):
+    for fd in descriptors:
         with pytest.raises(OSError) as error:
             os.fstat(fd)
         assert error.value.errno == errno.EBADF

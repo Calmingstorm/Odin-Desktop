@@ -3,7 +3,7 @@
 StateTools instantiated via HandlerBase.__new__ with only the touched deps
 (memory_path / memory_lock / lists_lock accessors + load/save memory callables).
 manage_list runs against a REAL tmp lists.json; memory_manage runs against an
-in-memory dict. Covers every list action, profile isolation, and the
+in-memory dict. Covers every list action, the grocery migration, and the
 memory save/get/list/delete/eviction paths. SAFE: dict logic + tmp-file I/O only.
 """
 from __future__ import annotations
@@ -95,27 +95,21 @@ class TestManageList:
             {"action": "frobnicate", "list_name": "x"}, user_id="u1")
         assert "No lists exist yet" in await st._handle_manage_list(
             {"action": "list_all"}, user_id="u1")
-        # The authenticated profile owns both lists, regardless of legacy user labels.
+        # a personal list owned by someone else is invisible to another user
         await st._handle_manage_list(
             {"action": "add", "list_name": "secret", "items": ["x"], "owner": "personal"},
             user_id="owner")
-        assert "is empty" in await st._handle_manage_list(
-            {"action": "show", "list_name": "secret", "owner": "shared_only"}, user_id="owner")
-        await st._handle_manage_list(
-            {"action": "add", "list_name": "secret", "items": ["other"], "owner": "shared_only"},
-            user_id="owner")
-        result = await st._handle_manage_list(
-            {"action": "show", "list_name": "secret", "owner": "shared"}, user_id="new-id")
-        assert "[personal]" in result and "x" in result and "other" not in result
+        assert "don't have access" in await st._handle_manage_list(
+            {"action": "show", "list_name": "secret"}, user_id="intruder")
 
     async def test_grocery_migration(self, tmp_path):
         st, _ = _make(tmp_path)
-        # Desktop has never imported the server's legacy grocery file.
+        # legacy grocery_list.json next to memory.json is migrated on first load
         old = tmp_path / "grocery_list.json"
         old.write_text(json.dumps({"items": [{"name": "Bread", "added_by": "u1"}]}))
         out = await st._handle_manage_list({"action": "show", "list_name": "grocery"}, user_id="u1")
-        assert "Bread" not in out
-        assert not (tmp_path / "lists.json").exists()
+        assert "Bread" in out
+        assert (tmp_path / "lists.json").exists()   # migration persisted
 
 
 class TestManageListEdges:
