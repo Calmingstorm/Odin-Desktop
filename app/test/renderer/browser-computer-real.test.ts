@@ -90,6 +90,18 @@ describe('real browser health, not catalog availability', () => {
 })
 
 describe('real computer management, never foreground admission', () => {
+  it.each(['Tools', 'Records'] as const)('explains a missing X11 keyboard library in %s without disabling the mouse', async (name) => {
+    bridge.computerStatus!.mockResolvedValue(ok({ session: null, readiness: {
+      ...readiness, foreground_available: true, input_supported: true, dispatch: 'x11',
+      reason: 'available_on_x11', keyboard_blocker: 'libxkbcommon_x11_missing'
+    } }))
+    const text = (await view(name)).root.textContent()
+    expect(text).toContain('look and click')
+    expect(text).toContain('libxkbcommon-x11.so.0')
+    expect(text).toContain('libxkbcommon-x11-0')
+    expect(text).not.toContain('Desktop input is unavailable')
+  })
+
   it('reports available X11 without granting input from the management view', async () => {
     bridge.computerStatus!.mockImplementation(async () => ok({ session: null, readiness: {
       ...readiness, foreground_available: true, input_supported: true,

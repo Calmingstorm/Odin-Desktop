@@ -516,6 +516,9 @@ export interface McpServer {
   transport: 'stdio' | 'http'
   enabled: boolean
   state: string
+  startup_id?: string
+  startup_elapsed_ms?: number
+  retry_pending?: boolean
   discovered_count: number
   published_count: number
   excluded_count: number
@@ -985,6 +988,7 @@ export interface DesktopComputerStatus {
     foreground_available: boolean
     native_qualified: false
     input_supported: boolean
+    keyboard_blocker?: 'libxkbcommon_x11_missing'
     dispatch: 'none' | 'x11'
     reason: string
   }
@@ -1099,6 +1103,7 @@ export interface ManagementCalls {
   mcpSetEnabled: [{ name: string; enabled: boolean } & McpRevision, McpStatus]
   mcpDelete: [{ name: string } & McpRevision, McpMutationOutcome]
   mcpReconnect: [{ name: string } & McpRevision, McpMutationOutcome]
+  mcpCancelStart: [{ name: string; startup_id: string }, McpStatus]
   mcpRefreshTools: [{ name: string } & McpRevision, McpMutationOutcome]
   mcpTools: [{ name: string }, { server?: string; name?: string; tools: McpTool[] }]
   mcpSetGlobalEnabled: [{ enabled: boolean } & McpRevision, McpStatus | { saved: boolean; enabled: boolean; connected_count: number }]
@@ -1217,6 +1222,7 @@ export const MANAGEMENT: { [K in ManagementMethod]: { channel: string; core: str
   mcpSetEnabled: { channel: 'odin:manage:mcp.set_enabled', core: 'mcp.set_enabled', command: true },
   mcpDelete: { channel: 'odin:manage:mcp.delete', core: 'mcp.delete', command: true },
   mcpReconnect: { channel: 'odin:manage:mcp.reconnect', core: 'mcp.reconnect', command: true },
+  mcpCancelStart: { channel: 'odin:manage:mcp.cancel_start', core: 'mcp.cancel_start', command: true },
   mcpRefreshTools: { channel: 'odin:manage:mcp.refresh_tools', core: 'mcp.refresh_tools', command: true },
   mcpTools: { channel: 'odin:manage:mcp.tools', core: 'mcp.tools', command: false },
   mcpSetGlobalEnabled: { channel: 'odin:manage:mcp.set_global_enabled', core: 'mcp.set_global_enabled', command: true },

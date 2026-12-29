@@ -184,9 +184,9 @@ export const SHUTDOWN_READY_MS = 5_000
  */
 export const SHUTDOWN_REQUEST_MS = 10_000
 
-/** Exit's turn on the core's connection: a starting connection gets `boundMs` to become ready, then the requests sent
- * before Exit are answered first, since the core answers a connection's requests in order. While their answers keep
- * coming the core is answering and the wait goes on; `boundMs` without one, or any request sent before Exit without
+/** Exit's turn on the core's connection: a starting connection gets `boundMs` to become ready, then wait for earlier
+ * requests except skill saves, which the core can stop during shutdown. While the other answers keep coming the
+ * wait goes on; `boundMs` without one, or any of those other requests without
  * its answer (its receipt deadline passed or its connection was lost, before the turn or during it), means it isn't,
  * and no shutdown request is sent. Then the request has its own bound: a core still answering what it was asked is
  * not a core that doesn't answer.

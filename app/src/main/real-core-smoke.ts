@@ -69,7 +69,7 @@ export const realCoreCapabilities = ['status.get', 'events.subscribe', 'runtime.
   'skills.list', 'skills.get', 'skills.validate', 'skills.save', 'skills.delete', 'skills.test',
   'skills.set_enabled', 'skills.config.get', 'skills.config.set',
   'mcp.list', 'mcp.status', 'mcp.tools', 'mcp.save', 'mcp.set_enabled', 'mcp.delete',
-  'mcp.reconnect', 'mcp.refresh_tools', 'mcp.set_global_enabled', 'mcp.set_limits',
+  'mcp.reconnect', 'mcp.cancel_start', 'mcp.refresh_tools', 'mcp.set_global_enabled', 'mcp.set_limits',
   'computer.status', 'computer.activation.set', 'computer.stop', 'computer.pause',
   'computer.cancel', 'computer.close', 'computer.reconcile', 'computer.operator_reconcile',
   'computer.release_owned_input', 'computer.acknowledge_legacy_recovery',

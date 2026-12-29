@@ -13,7 +13,7 @@ import SettingsSwitch from '../../components/settings/SettingsSwitch.vue'
 import { settingsFields } from '../../settings-presentation'
 import { settings } from '../../stores/settings'
 import { ask } from '../../dialog'
-import { CLEANUP_PROOF_TEXT, computerCleanupProof, computerReadiness, computerReleaseUncertain, computerSession, isDesktopComputer, legacyComputer, loadComputer, reasonText, reconcileComputer, records } from '../../stores/records'
+import { CLEANUP_PROOF_TEXT, computerCleanupProof, computerReadiness, computerReleaseUncertain, computerSession, isDesktopComputer, legacyComputer, loadComputer, reasonText, reconcileComputer, records, X11_KEYBOARD_HELP } from '../../stores/records'
 
 const filter = ref('')
 const browserSetup = ref(false)
@@ -182,6 +182,7 @@ onMounted(async () => {
         <template v-if="readiness">
           <p v-if="readiness.foreground_available" role="status">Foreground computer use is available on X11. Each request still needs consent and a verified target.</p>
           <p v-else class="capability-unavailable" role="status">Desktop input is unavailable: {{ reasonText(readiness.reason) }}.</p>
+          <p v-if="readiness.keyboard_blocker === 'libxkbcommon_x11_missing'" class="warn" role="status">{{ X11_KEYBOARD_HELP }}</p>
           <p class="manage-desc">X11 requires your current signed-in desktop. Wayland input is not supported here; switching this on does not change that.</p>
           <p v-if="!session" class="manage-desc">No session is reported. This does not confirm that mouse and keyboard input was released.</p>
           <p v-else class="manage-desc">Check recovery only reviews the recorded session. It does not start a session or send input.</p>

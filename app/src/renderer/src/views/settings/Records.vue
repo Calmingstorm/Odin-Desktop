@@ -9,7 +9,7 @@ import { settingsUnavailableText as unavailableText } from '../../capability'
 import { basis, count, percent } from '../../format'
 import { state } from '../../store'
 import { management } from '../../stores/management'
-import { auditVerificationNote, CLEANUP_PROOF_TEXT, computerCleanupProof, computerGeneration, computerReadiness, computerReleaseUncertain, computerSession, legacyComputer, loadAudit, loadComputer, loadHealth, loadRecords, loadTurns, loadUsage, logLevel, logMessage, reasonText, records, searchLogs, verifyAudit } from '../../stores/records'
+import { auditVerificationNote, CLEANUP_PROOF_TEXT, computerCleanupProof, computerGeneration, computerReadiness, computerReleaseUncertain, computerSession, legacyComputer, loadAudit, loadComputer, loadHealth, loadRecords, loadTurns, loadUsage, logLevel, logMessage, reasonText, records, searchLogs, verifyAudit, X11_KEYBOARD_HELP } from '../../stores/records'
 
 onMounted(loadRecords)
 
@@ -205,6 +205,7 @@ const fullyVerified = computed(() => {
           <p class="manage-desc">Management: {{ readiness.management_available ? 'available' : 'unavailable' }}.</p>
           <p v-if="readiness.foreground_available" role="status">Desktop input is available on X11. Each request still needs consent and a verified target. Odin must also accept the request before sending input.</p>
           <p v-else class="capability-unavailable" role="status">Desktop input is unavailable. Input route: {{ readiness.dispatch }}. Reason: {{ reasonText(readiness.reason) }}.</p>
+          <p v-if="readiness.keyboard_blocker === 'libxkbcommon_x11_missing'" class="warn" role="status">{{ X11_KEYBOARD_HELP }}</p>
           <p v-if="!session" class="manage-desc">No computer-use session is reported. This does not confirm that mouse and keyboard input was released.</p>
           <p v-else class="manage-desc">Checking recovery in Tools only reviews the recorded session. It does not start a session, send input, or confirm that you checked the computer.</p>
         </template>

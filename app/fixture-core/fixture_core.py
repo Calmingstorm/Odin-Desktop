@@ -1208,6 +1208,11 @@ class Core:
         del self.mcp_servers[name]
         return {"saved": True, "connected": False, "state": "removed", "last_error": ""}
 
+    def m_mcp_cancel_start(self, params: dict, _writer) -> dict:
+        self.require_mcp(params)
+        # The fixture connects synchronously. No attempt is left to cancel.
+        raise CoreError("conflict", "This server is no longer starting.")
+
     def m_mcp_reconnect(self, params: dict, _writer) -> dict:
         name, server = self.require_mcp(params)
         if server["enabled"] and self.mcp["enabled"]:
@@ -2501,6 +2506,7 @@ METHODS = {
     "mcp.set_enabled": Core.m_mcp_set_enabled,
     "mcp.delete": Core.m_mcp_delete,
     "mcp.reconnect": Core.m_mcp_reconnect,
+    "mcp.cancel_start": Core.m_mcp_cancel_start,
     "mcp.refresh_tools": Core.m_mcp_refresh_tools,
     "mcp.tools": Core.m_mcp_tools,
     "mcp.set_global_enabled": Core.m_mcp_set_global_enabled,

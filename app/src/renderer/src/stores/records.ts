@@ -193,6 +193,8 @@ export function computerCleanupProof(session: ComputerSession | LegacyComputerSt
   return cleanup?.release_proof_scope === 'recorded_synthetic_devices_only' && cleanup.physical_release_proven === false
 }
 
+export const X11_KEYBOARD_HELP = 'Odin can still look and click. For typing and shortcuts, install the system package that provides libxkbcommon-x11.so.0, even when using the AppImage. On Debian or Ubuntu, install libxkbcommon-x11-0. Other distributions often call it libxkbcommon-x11.'
+
 export const CLEANUP_PROOF_TEXT =
   "Odin's own virtual input devices had every key and button up and its workers had stopped. " +
   'Your physical keyboard and mouse, and what the interrupted action did, are not proven.'

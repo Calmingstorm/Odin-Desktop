@@ -170,15 +170,19 @@ export class Broker extends EventEmitter {
     })
   }
 
-  /** Exit's turn: true once every request sent before it has its answer. Only answers count: while they keep coming the
-   * core is answering, and each renews `quietMs`. A request without its answer means the core isn't answering, so
-   * false: one already settled without it (its own receipt deadline passed or its connection was lost, before or
-   * during the wait, so it is kept as unreceipted), or `quietMs` with no answer at all. The core answers a connection's
-   * requests in order, so a shutdown request sent behind an unanswered one would only wait behind it.
+  /** Exit's turn: the core can stop an installing skill only once it receives shutdown, which it serves concurrently
+   * with skills.save. Ignore saves here only, not for receipt collection or cleanup evidence. A save's answer or
+   * timeout must neither renew nor end the quiet wait for other requests. Connection loss still ends the wait.
    */
   requestsAnswered(quietMs: number): Promise<boolean> {
-    if (this.unreceipted.size) return Promise.resolve(false)
-    if (!this.pending.size) return Promise.resolve(true)
+    const blocks = (method: unknown): boolean => method !== 'skills.save'
+    for (const frame of this.unreceipted.values()) {
+      if (blocks(frame.method)) return Promise.resolve(false)
+    }
+    // Quiescing has frozen admission. Only the requests already in flight can answer during this turn.
+    let waiting = 0
+    for (const { frame } of this.pending.values()) if (blocks(frame.method)) waiting++
+    if (!waiting) return Promise.resolve(true)
     return new Promise((resolve) => {
       let quiet = setTimeout(() => finish(false), quietMs)
       const finish = (answered: boolean): void => {
@@ -187,12 +191,13 @@ export class Broker extends EventEmitter {
         this.off('unanswered', unanswered)
         resolve(answered)
       }
-      const answer = (): void => {
-        if (!this.pending.size) return finish(this.unreceipted.size === 0)
+      const answer = (method: unknown): void => {
+        if (!blocks(method)) return
+        if (--waiting === 0) return finish(true)
         clearTimeout(quiet)
         quiet = setTimeout(() => finish(false), quietMs)
       }
-      const unanswered = (): void => finish(false)
+      const unanswered = (method: unknown): void => { if (blocks(method)) finish(false) }
       this.on('answered', answer)
       this.on('unanswered', unanswered)
     })
@@ -259,7 +264,7 @@ export class Broker extends EventEmitter {
         if (!this.pending.delete(id)) return
         if (!control) this.unreceipted.set(id, frame)
         resolve({ ok: false, error: NO_RECEIPT })
-        this.emit('unanswered')
+        this.emit('unanswered', method)
       }, timeoutMs)
       this.pending.set(id, { frame, resolve, timer, control })
       if (!this.write(socket, bytes)) {
@@ -485,7 +490,7 @@ export class Broker extends EventEmitter {
       clearTimeout(pending.timer)
       this.pending.delete(id)
       pending.resolve(settled)
-      this.emit('answered')
+      this.emit('answered', pending.frame.method)
       return
     }
     if (this.unreceipted.delete(id)) this.emit('receipt', { id, settled })

@@ -9,6 +9,7 @@ import SettingsRow from '../../components/settings/SettingsRow.vue'
 import SettingsSwitch from '../../components/settings/SettingsSwitch.vue'
 import McpMoreMenu from '../../components/settings/McpMoreMenu.vue'
 import {
+  cancelMcpStart,
   deleteMcp,
   loadMcp,
   loadMcpTools,
@@ -23,18 +24,60 @@ import {
 
 onMounted(loadMcp)
 
+// Anchor elapsed time to the core's attempt, including time before the page
+// opened. A slow status read must neither freeze the clock nor queue more reads.
+const now = ref(0)
+type Start = { id?: string; at: number }
+let starts = new Map<string, Start>()
+watch(() => management.mcp?.servers, (servers) => {
+  now.value = performance.now()
+  const next = new Map<string, Start>()
+  for (const server of servers ?? []) {
+    if (server.state !== 'connecting') continue
+    const previous = starts.get(server.name)
+    const at = now.value - (server.startup_elapsed_ms ?? 0)
+    next.set(server.name, {
+      id: server.startup_id,
+      at: previous && previous.id === server.startup_id ? Math.min(previous.at, at) : at
+    })
+  }
+  starts = next
+}, { immediate: true })
+function elapsedSeconds(name: string): number {
+  return Math.floor((now.value - (starts.get(name)?.at ?? now.value)) / 1000)
+}
+let polling = false
+const pollInterval = computed(() => {
+  const status = management.mcp
+  if (!status?.enabled) return 0
+  if (status.servers.some((server) => server.state === 'connecting')) return 1000
+  return status.servers.some((server) => server.enabled && server.retry_pending) ? 5000 : 0
+})
+watch(pollInterval, (interval, _, cleanup) => {
+  if (!interval) return
+  const timer = setInterval(async () => {
+    now.value = performance.now()
+    if (polling) return
+    polling = true
+    try { await loadMcp() } finally { polling = false }
+  }, interval)
+  cleanup(() => clearInterval(timer))
+}, { immediate: true })
+
 const shownTools = reactive<Record<string, boolean | undefined>>({})
 const limits = reactive<{ perServer: string | number; global: string | number }>({ perServer: '', global: '' })
 const limitsError = ref('')
 
 
 const form = ref<Form | null>(null)
+let formRevision: string | undefined
 const editorDialog = ref<HTMLDialogElement | null>(null)
 let opener: HTMLElement | null = null
 const formBusy = computed(() => Boolean(form.value && management.busy[`mcp:${form.value.name}`]))
 function edit(server?: McpServer): void {
   if (server && management.busy[`mcp:${server.name}`]) return
   opener = typeof HTMLElement !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null
+  formRevision = management.mcp?.revision
   form.value = blank(server)
 }
 function cancel(): void { if (!formBusy.value) form.value = null }
@@ -64,20 +107,31 @@ async function save(): Promise<void> {
     formError.value = change
     return
   }
-  // Closes only this form, and only if nothing was changed in it while the save was on its way.
+  // A status poll may have seen someone else's edit. Bind this draft to what
+  // was shown when it opened, not to a newer revision behind the dialog.
+  if (formRevision !== undefined) change.expected_revision = formRevision
   const sent = JSON.stringify(f)
-  if ((await saveMcp(change)) && form.value === f && JSON.stringify(f) === sent) form.value = null
+  const saved = await saveMcp(change)
+  if (form.value !== f) return
+  formRevision = management.mcp?.revision
+  if (saved && JSON.stringify(f) === sent) form.value = null
 }
 
 async function remove(server: McpServer): Promise<void> {
   if (management.busy[`mcp:${server.name}`]) return
+  const revision = management.mcp?.revision
   const confirmed = await ask({
     title: 'Remove this server?',
     message: `${server.name} is stopped and removed, and its tools are no longer offered to Odin.`,
     confirmLabel: 'Remove',
     danger: true
   })
-  if (confirmed) await deleteMcp(server.name)
+  if (!confirmed) return
+  if (revision !== management.mcp?.revision) {
+    management.notes[`mcp:${server.name}`] = 'Settings changed. Check the server before removing it.'
+    return
+  }
+  await deleteMcp(server.name)
 }
 
 async function saveLimits(): Promise<void> {
@@ -121,7 +175,7 @@ async function saveLimits(): Promise<void> {
         <div class="mcp-server-line">
           <div class="mcp-server-copy"><div class="manage-line">
           <label class="manage-name" :for="`mcp-enabled-${encodeURIComponent(server.name)}`">{{ server.name }}</label>
-          <span :class="['state-chip', server.state]">{{ server.state }}</span>
+          <span :class="['state-chip', server.state]">{{ server.state === 'connecting' ? 'Starting…' : server.state }}</span>
           </div><p class="manage-desc">{{ server.transport }} · {{ server.published_count }} of {{ server.discovered_count }} tools offered<span v-if="server.url_display"> · {{ server.url_display }}</span></p></div>
           <div class="mcp-server-actions">
               <SettingsSwitch :id="`mcp-enabled-${encodeURIComponent(server.name)}`" :label="`${server.enabled ? 'Turn off' : 'Turn on'} ${server.name}`" :checked="server.enabled" :disabled="management.busy[`mcp:${server.name}`]" @change="setMcpEnabled(server.name, $event)" />
@@ -129,6 +183,14 @@ async function saveLimits(): Promise<void> {
             <McpMoreMenu :name="server.name" :enabled="server.enabled" :busy="!!management.busy[`mcp:${server.name}`]" :shown-tools="!!shownTools[server.name]" @action="$event === 'reconnect' ? reconnectMcp(server.name) : $event === 'refresh' ? refreshMcpTools(server.name) : $event === 'tools' ? toggleTools(server.name) : remove(server)" />
           </div>
         </div>
+        <div v-if="server.state === 'connecting'" class="manage-line mcp-start">
+          <span role="timer">{{ elapsedSeconds(server.name) }}s elapsed</span>
+          <button v-if="server.startup_id" :key="server.startup_id" type="button" class="ghost"
+            :aria-label="`Cancel start for ${server.name}`" :disabled="management.busy[`mcp:${server.name}`]"
+            @click="cancelMcpStart(server)">Cancel</button>
+          <span v-if="server.transport === 'stdio'" class="manage-desc">The first start may need to download the server.</span>
+        </div>
+        <p v-else-if="server.state === 'cancelled'" class="manage-desc">To try again, choose More → Reconnect.</p>
         <p v-if="server.header_keys.length || server.env_keys.length" class="manage-desc">
           Saved securely: {{ [...server.header_keys, ...server.env_keys].join(', ') }}
         </p>
@@ -230,5 +292,6 @@ async function saveLimits(): Promise<void> {
 .mcp-server-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .mcp-server-copy { min-width: 0; }
 .mcp-server-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.mcp-start { margin-top: 6px; font-variant-numeric: tabular-nums; }
 @container (max-width: 440px) { .mcp-server-line { grid-template-columns: minmax(0, 1fr); } }
 </style>

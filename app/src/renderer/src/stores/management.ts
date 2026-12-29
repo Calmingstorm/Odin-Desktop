@@ -4,6 +4,7 @@ import { reactive } from 'vue'
 import { odin } from '../bridge'
 import type {
   McpSave,
+  McpServer,
   McpMutationOutcome,
   McpStatus,
   McpTool,
@@ -381,6 +382,9 @@ export async function loadMcp(): Promise<void> {
 }
 
 function mcpOutcome(answer: { state: string; last_error: string }): string {
+  // A connecting row will change without another command. A permanent
+  // “Now connecting.” note would outlive the attempt.
+  if (answer.state === 'connecting') return ''
   return answer.last_error ? `${answer.state}: ${answer.last_error}` : `Now ${answer.state}.`
 }
 
@@ -394,7 +398,7 @@ function mcpBound<T extends object>(change: T): T & { expected_revision?: string
 export function mcpSaveParams(change: McpSave): McpSave {
   if (management.mcp?.revision === undefined) return change
   const { create: _create, ...params } = change
-  return mcpBound(params)
+  return params.expected_revision === undefined ? mcpBound(params) : params
 }
 
 function adoptMcpOutcome(sent: number, name: string, answer: McpMutationOutcome): string {
@@ -424,6 +428,12 @@ export function setMcpEnabled(name: string, enabled: boolean): Promise<boolean> 
 }
 export const reconnectMcp = (name: string): Promise<boolean> => {
   return mcpAction(name, () => odin.mcpReconnect(mcpBound({ name })))
+}
+/** Stop only the observed launch, not the saved server or a later attempt with the same name. */
+export function cancelMcpStart({ name, startup_id }: McpServer): Promise<boolean> {
+  const row = management.mcp?.servers.find((server) => server.name === name)
+  if (!startup_id || row?.state !== 'connecting' || row.startup_id !== startup_id) return Promise.resolve(false)
+  return mcpAction(name, () => odin.mcpCancelStart({ name, startup_id }))
 }
 export const refreshMcpTools = (name: string): Promise<boolean> => {
   return mcpAction(name, () => odin.mcpRefreshTools(mcpBound({ name })))
@@ -461,6 +471,7 @@ export async function setMcpGlobal(enabled: boolean): Promise<void> {
       if ('servers' in answer) {
         showMcp(sent, answer)
         refresh = false
+        if (answer.enabled && answer.servers.some((server) => server.state === 'connecting')) return 'MCP is on.'
       }
       return answer.enabled ? `MCP is on: ${answer.connected_count} servers connected.` : 'MCP is off: no server runs and no MCP tool is offered.'
     },

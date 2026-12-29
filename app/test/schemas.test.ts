@@ -33,6 +33,15 @@ describe('bridge request validation', () => {
     expect(parseRequest(MANAGEMENT_SCHEMAS.mcpSave, { name: 'harmless', create: true, command: '/bin/true' }).ok).toBe(true)
   })
 
+  it('binds startup cancellation to one named attempt, not a settings revision', () => {
+    const schema = MANAGEMENT_SCHEMAS.mcpCancelStart
+    const attempt = { name: 'local', startup_id: uuid }
+    expect(parseRequest(schema, attempt)).toEqual({ ok: true, value: attempt })
+    expect(parseRequest(schema, { name: 'local' }).ok).toBe(false)
+    expect(parseRequest(schema, { ...attempt, startup_id: '' }).ok).toBe(false)
+    expect(parseRequest(schema, { ...attempt, expected_revision: '1' }).ok).toBe(false)
+  })
+
   it('accepts real reconcile without adding a fixture acknowledgment requirement', () => {
     const input = { session_id: 'retained-session', generation: 3 }
     expect(parseRequest(MANAGEMENT_SCHEMAS.computerReconcile, input)).toEqual({ ok: true, value: input })

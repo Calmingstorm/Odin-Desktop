@@ -437,6 +437,7 @@ export const MANAGEMENT_SCHEMAS: Record<ManagementMethod, z.ZodType> = {
   mcpSetEnabled: z.object({ name: mcpName, enabled: z.boolean(), ...mcpRevision }).strict(),
   mcpDelete: z.object({ name: mcpName, ...mcpRevision }).strict(),
   mcpReconnect: z.object({ name: mcpName, ...mcpRevision }).strict(),
+  mcpCancelStart: z.object({ name: mcpName, startup_id: z.string().min(1).max(128) }).strict(),
   mcpRefreshTools: z.object({ name: mcpName, ...mcpRevision }).strict(),
   mcpTools: z.object({ name: mcpName }).strict(),
   mcpSetGlobalEnabled: z.object({ enabled: z.boolean(), ...mcpRevision }).strict(),
