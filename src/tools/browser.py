@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 from weakref import WeakKeyDictionary
 
+from ..dns import run_dns
 from ..odin_log import get_logger
 from .execution_outcome import ToolFailure
 from .page_links import COLLECT_LINKS_JS, link_list, links_wanted
@@ -601,7 +602,7 @@ async def handle_browser_screenshot(
     full_page = inp.get("full_page", False)
     wait_seconds = min(inp.get("wait_seconds", 0), 10)
 
-    _validate_url(url, allowed_urls=manager.allowed_urls)
+    await run_dns(_validate_url, url, allowed_urls=manager.allowed_urls)
 
     async with manager.new_page() as page:
         response = await page.goto(url, wait_until="domcontentloaded")
@@ -632,7 +633,7 @@ async def handle_browser_read_page(
     with_links = links_wanted(inp.get("links"))
     links: list[list[str]] = []
 
-    _validate_url(url, allowed_urls=manager.allowed_urls)
+    await run_dns(_validate_url, url, allowed_urls=manager.allowed_urls)
 
     async with manager.new_page() as page:
         await page.goto(url, wait_until="domcontentloaded")
@@ -681,7 +682,7 @@ async def handle_browser_read_table(
     table_index = inp.get("table_index", 0)
     wait_seconds = min(inp.get("wait_seconds", 0), 10)
 
-    _validate_url(url, allowed_urls=manager.allowed_urls)
+    await run_dns(_validate_url, url, allowed_urls=manager.allowed_urls)
 
     async with manager.new_page() as page:
         await page.goto(url, wait_until="domcontentloaded")
@@ -741,7 +742,7 @@ async def handle_browser_click(
     wait_seconds = min(inp.get("wait_seconds", 0), 10)
     wait_timeout_ms = manager.wait_timeout_ms(inp.get("wait_timeout_seconds"))
 
-    _validate_url(url, allowed_urls=manager.allowed_urls)
+    await run_dns(_validate_url, url, allowed_urls=manager.allowed_urls)
 
     async with manager.new_page() as page:
         await page.goto(url, wait_until="domcontentloaded")
@@ -779,7 +780,7 @@ async def handle_browser_fill(
     submit = inp.get("submit", False)
     wait_timeout_ms = manager.wait_timeout_ms(inp.get("wait_timeout_seconds"))
 
-    _validate_url(url, allowed_urls=manager.allowed_urls)
+    await run_dns(_validate_url, url, allowed_urls=manager.allowed_urls)
 
     async with manager.new_page() as page:
         await page.goto(url, wait_until="domcontentloaded")
@@ -828,7 +829,7 @@ async def handle_browser_evaluate(
     expression = inp["expression"]
     wait_seconds = min(inp.get("wait_seconds", 0), 10)
 
-    _validate_url(url, allowed_urls=manager.allowed_urls)
+    await run_dns(_validate_url, url, allowed_urls=manager.allowed_urls)
 
     async with manager.new_page() as page:
         await page.goto(url, wait_until="domcontentloaded")

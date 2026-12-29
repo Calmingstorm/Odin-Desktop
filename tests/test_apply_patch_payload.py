@@ -69,7 +69,7 @@ async def test_small_command_identical_to_master(host):
     await files_docs.FilesDocsTools._handle_apply_patch(
         ex, dict(host=host, root=root, patch_text=text)
     )
-    ex._run_on_host.assert_awaited_once_with(host, master_command(root, text))
+    ex._run_on_host.assert_awaited_once_with(host, master_command(root, text), machine_reply=True)
 
 
 @pytest.mark.asyncio
@@ -147,7 +147,7 @@ async def test_compressed_budget_equality_and_one_byte_over(monkeypatch, tmp_pat
     ex._run_on_host.reset_mock()
     _, code = await files_docs.FilesDocsTools._handle_apply_patch(ex, inp)
     assert code == 0
-    ex._run_on_host.assert_awaited_once_with("local", command)
+    ex._run_on_host.assert_awaited_once_with("local", command, machine_reply=True)
     monkeypatch.setattr(files_docs, "_APPLY_PATCH_COMMAND_MAX_BYTES", size - 1)
     ex._run_on_host.reset_mock()
     result, code = await files_docs.FilesDocsTools._handle_apply_patch(ex, inp)

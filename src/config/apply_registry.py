@@ -321,7 +321,8 @@ MIXED_SECTIONS: frozenset[str] = frozenset(
 #: subgroup the schema actually produces.
 GROUP_DESCRIPTIONS: dict[str, str] = {
     "email.imap": "How Odin reads mail: server, credentials, and polling.",
-    "email.smtp": "How Odin sends mail: server, credentials, and identity.",
+    "email.smtp": "How Odin sends mail: server, credentials, and identity. Port 465 "
+    "uses TLS from the start, every other port STARTTLS.",
     "image.openai": "Native OpenAI image generation behaviour.",
     "mcp.servers": "Configured Model Context Protocol servers.",
     "observability.context_trace": "What each per-turn context trace records, "
@@ -835,6 +836,11 @@ FIELDS: dict[str, FieldSpec] = {
                 "generate_image tool visibility",
                 "live_read",
                 "Read from the tool catalogue, which the generic save invalidates.",
+            ),
+            Consumer(
+                "generate_audio and audio_library tool visibility",
+                "live_read",
+                "Read at every request, together with whether a login is there.",
             ),
         ),
     ),

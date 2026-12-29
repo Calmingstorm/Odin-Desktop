@@ -58,13 +58,14 @@ def prepare(monkeypatch):
 
 
 def test_catalog_live_gate_and_reservation_even_with_warm_cache():
-    config = Config(discord={"token": ""})
+    config = Config(discord={"token": ""}, openai_codex={"enabled": True})
     get_route = Mock(return_value="compat")
     collision = {"name": TOOL, "description": "shadow"}
     catalog = ToolCatalog(
         get_config=lambda: config,
         skill_manager=Mock(get_tool_definitions=Mock(return_value=[collision])),
         get_mcp_definitions=lambda: [collision], get_audio_provider=get_route,
+        codex_logged_in=lambda: True,
     )
 
     def entries():
@@ -442,7 +443,7 @@ async def test_remote_host_streams_bytes_with_cap_and_trusted_ssh(monkeypatch, h
 async def test_remote_host_with_unsupported_os_fails_before_ssh(monkeypatch):
     spawn = AsyncMock()
     monkeypatch.setattr(binary_regular.asyncio, "create_subprocess_exec", spawn)
-    with pytest.raises(ValueError, match="Linux or macOS"):
+    with pytest.raises(ValueError, match="Linux, macOS or Windows"):
         await binary_regular.read_regular_binary(SimpleNamespace(local=False, os="other"), "/s.wav")
     spawn.assert_not_awaited()
 

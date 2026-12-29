@@ -141,8 +141,8 @@ class ToolHost(NumericConfig):
     address: str
     ssh_user: str = "root"
     # Kept deliberately open at config-load time.  Older releases accepted
-    # arbitrary strings here; the admin control plane enforces linux/macos on
-    # every mutation without making an existing installation unbootable.
+    # arbitrary strings here; the admin control plane enforces linux/macos/
+    # windows on every mutation without making an existing installation unbootable.
     os: str = "linux"
     port: int = Field(default=22, strict=True, ge=1, le=65535)
     description: str = ""
@@ -1897,7 +1897,7 @@ def _substitute_env_vars(text: str, *, staged_env: Mapping[str, str] | None = No
             if default is not None:
                 return default
             raise ValueError(f"Environment variable {var_name} is not set")
-        return value
+        return value.rstrip("\r\n")
 
     return _ENV_PLACEHOLDER.sub(replacer, text)
 
@@ -1911,13 +1911,18 @@ def _substitute_config_env_vars(text: str, *, staged_env: Mapping[str, str] | No
     the shipped template's commented MCP examples (``${MCP_API_KEY}``)
     crash-looped every fresh package install from v3.78.0 to v4.27.5.
     """
+    from .env_text import quote_text
+
     unset: dict[str, re.Match] = {}
+    bindings: dict[str, str] = {}
 
     def replacer(match: re.Match) -> str:
         name = match.group(1)
         value = (staged_env or {}).get(name, os.environ.get(name))
         if value is not None:
-            return value
+            marker = f"odin-env-{uuid.uuid4().hex}"
+            bindings[marker] = value
+            return marker
         if match.group(2) is not None:
             return match.group(2)
         marker = f"odin-unset-env-{uuid.uuid4().hex}"
@@ -1926,7 +1931,7 @@ def _substitute_config_env_vars(text: str, *, staged_env: Mapping[str, str] | No
 
     substituted = _ENV_PLACEHOLDER.sub(replacer, text)
     if not unset:
-        return substituted
+        return quote_text(substituted, Config, bindings) if bindings else substituted
     # A marker outside every live span sat in a comment. Nothing is constructed:
     # no tag decoding (!!binary), merge override or alias expansion can hide or
     # multiply a placeholder (Odin's PR #757 review). Text that does not scan
@@ -1944,7 +1949,7 @@ def _substitute_config_env_vars(text: str, *, staged_env: Mapping[str, str] | No
             raise ValueError(f"Environment variable {match.group(1)} is not set")
     for marker, match in unset.items():
         substituted = substituted.replace(marker, match.group(0))
-    return substituted
+    return quote_text(substituted, Config, bindings) if bindings else substituted
 
 
 _LINE_BREAK = re.compile(r"\r\n|[\r\n\x85  ]")
