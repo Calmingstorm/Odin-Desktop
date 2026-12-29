@@ -8,7 +8,8 @@ import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import ExitStack
+import time
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 from ..async_utils import to_thread_settled
@@ -73,6 +74,13 @@ class SkillInstalls:
         # killed pip --upgrade must never leave half a package in the import path.
         with self._writer:
             self._check_open()
+            # The profile lease and writer lock exclude any live install here.
+            cutoff = time.time() - 86400
+            for leftover in self.target.parent.glob(".pip-*"):
+                with suppress(OSError):
+                    if (not leftover.is_symlink() and not leftover.is_junction()
+                            and leftover.is_dir() and leftover.stat().st_mtime < cutoff):
+                        shutil.rmtree(leftover)
             root = Path(tempfile.mkdtemp(dir=self.target.parent, prefix=".pip-"))
             try:
                 stage = root / "new"
@@ -81,7 +89,14 @@ class SkillInstalls:
                 result = asyncio.run_coroutine_threadsafe(call, self.loop).result()
                 self._check_open()
                 if not result.returncode:
-                    self._promote(stage, root / "old")
+                    try:
+                        self._promote(stage, root / "old")
+                    except OSError as exc:
+                        return subprocess.CompletedProcess(
+                            argv, 1, stderr=("Packages were downloaded but could not replace "
+                                             f"the ones in use: {exc.strerror or exc}. "
+                                             "Close and restart Odin, then try again."),
+                        )
                 return result
             except SupervisorError:
                 self._unsettled = True

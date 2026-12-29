@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -89,6 +90,63 @@ async def test_same_profile_serializes_and_shutdown_rolls_back_promotion(offline
         await owner.close()
     assert len(calls) == 1 and all(isinstance(r, InstallCancelledError) for r in results)
     assert old.read_text() == "old" and not list(offline.glob(".pip-*"))
+
+
+@pytest.mark.parametrize("reason", ["Permission denied", "The file is in use by another process"])
+async def test_downloaded_package_rename_failure_preserves_previous_version(
+    offline, monkeypatch, reason,
+):
+    owner = SkillInstalls(offline)
+    owner.target.mkdir()
+    previous = owner.target / "loaded.pyd"
+    previous.write_bytes(b"old")
+    rename = Path.rename
+
+    async def staged(argv, timeout, env):
+        stage = Path(argv[argv.index("--target") + 1])
+        stage.mkdir()
+        (stage / previous.name).write_bytes(b"new")
+        return subprocess.CompletedProcess(argv, 0)
+
+    def locked(path, dest):
+        if path == previous:
+            raise PermissionError(13, reason, path)
+        return rename(path, dest)
+
+    monkeypatch.setattr(owner, "_install", staged)
+    monkeypatch.setattr(Path, "rename", locked)
+    try:
+        ok, message = await asyncio.to_thread(_install_packages, ["example"], target=owner.target)
+        assert not ok and reason in message
+        assert "downloaded" in message and "restart Odin" in message
+        assert previous.read_bytes() == b"old" and not list(offline.glob(".pip-*"))
+    finally:
+        await owner.close()
+
+
+async def test_installer_removes_only_old_staging_directories(offline, monkeypatch):
+    owner = SkillInstalls(offline)
+    stale, recent, other = [offline / name for name in (".pip-stale", ".pip-recent", "other")]
+    for folder in (stale, recent, other):
+        folder.mkdir()
+        (folder / "keep").touch()
+    old = time.time() - 90000
+    for folder in (stale, other):
+        os.utime(folder, (old, old))
+    ordinary = offline / ".pip-file"
+    ordinary.touch()
+    os.utime(ordinary, (old, old))
+
+    async def failed(argv, timeout, env):
+        return subprocess.CompletedProcess(argv, 1, stderr="offline")
+
+    monkeypatch.setattr(owner, "_install", failed)
+    try:
+        await asyncio.to_thread(_install_packages, ["example"], target=owner.target)
+        assert not stale.exists() and ordinary.is_file()
+        assert (other / "keep").exists() and (recent / "keep").exists()
+    finally:
+        await owner.close()
 
 
 async def test_real_pip_timeout_remains_a_diagnostic(offline):
