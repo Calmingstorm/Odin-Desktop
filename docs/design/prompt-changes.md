@@ -161,3 +161,18 @@ that changes what Odin is told to do still goes to Aaron.
 until Phase 2" and "not implemented" gates, the readiness backstops, and the results that lost an attachment or URL
 because there is no delivery yet. Phase 2 must remove each one and restore Odin's behaviour, or bring it for approval
 under the rule above.
+
+## Desktop 1.14.0 catalogue (Odin 4.46.1)
+
+The [built-in tool reference](../reference/tools.md) gives the current descriptions and inputs. This is a
+record of what reaches the model, not a change to the approved substitutions above.
+
+- **Hosts.** The host list adds ` [Windows; shell=PowerShell 5.1]` after a Windows endpoint. The
+  `apply_patch` description specifies a fixed NTFS drive on that host.
+- **Mail and lists.** `email_read` can return links from HTML mail. `manage_list` accepts `shared_only`
+  to select a shared list even when a personal list has the same name.
+- **Media.** `generate_audio` and `audio_library` use OpenAI Sound. Like `generate_image`, they need
+  Codex enabled and a ChatGPT login, but the chat can use another provider. `analyze_audio` also needs
+  a Codex chat and the audio worker. Unavailable tools are omitted from the model's offer.
+- **History.** Odin's `read_channel` can select another Discord channel by name or mention. Desktop keeps
+  `read_conversation` with only `limit`, for the current conversation. Discord polls remain out of scope.

@@ -21,6 +21,9 @@ server to host and no Discord account to set up, and the app needs no network li
 
 - **The same Odin.** Desktop runs Odin's own engine, with its tools, memory, knowledge base, background
   work (schedules, agents, loops and processes), managed SSH hosts, MCP servers and skills.
+- **[66 built-in tools](docs/reference/tools.md).** Work with files on Linux, macOS or Windows hosts,
+  read mail, or make music, sound effects and speech with OpenAI Sound. **Settings → Tools** shows
+  which tools are available and why a media tool might be unavailable.
 - **Your choice of model.** A ChatGPT subscription through Codex, any OpenAI-compatible endpoint, or Ollama.
 - **An app, not a terminal.** Chats with live tool results, one view of everything running in the
   background, notifications, and an option to start at login.
