@@ -34,6 +34,8 @@ import regex as bounded_regex
 from ..desktop.platform.variants import windows_variant
 from ..odin_log import get_logger
 from .command_shell import CommandUnavailable
+from .windows_host import runs_windows
+from .windows_host.windows_validate import POWERSHELL_START, windows_probe
 
 log = get_logger("tools.post_validation")
 
@@ -412,6 +414,8 @@ def _build_command(check: Check, host_os: str = "linux") -> str | None:
     tgt = check.target
     timeout = check.timeout_seconds
     macos = host_os == "macos"
+    if host_os == "windows" and t != "command":
+        return windows_probe(check)
 
     if t == "http":
         # HTTP errors are received responses; only transport errors fail curl.
@@ -515,6 +519,10 @@ def _evaluate(check: Check, exit_code: int, output: str, host_os: str = "linux")
             return "error", f"timed out after {check.timeout_seconds}s"
     compare = check.compare or _default_compare_for(check.type)
     out_stripped = output.strip()
+
+    # Unlike a command with a settled exit, these probes need an actual value.
+    if check.type in ("http", "service") and not out_stripped:
+        return "error", f"{check.type} check produced no result (exit {exit_code})"
 
     if check.type == "http":
         # curl's stderr may precede or follow the marker, and a status code
@@ -722,7 +730,8 @@ async def run_bundle(
     context held from command construction through evaluation. Runtime callers
     use it to pin one target generation: its OS selects the probe and evaluation,
     and exec_command must dispatch on that same target. The tuple-only resolver
-    remains available for standalone callers with immutable fixture targets.
+    remains available for standalone callers with immutable fixture targets, and
+    tells a Windows PC from Odin's own computer.
     """
     start = time.monotonic()
     if grace_seconds > 0:
@@ -780,6 +789,10 @@ async def run_bundle(
                         result.error = f"unknown host alias: {resolved_host}"
                         return result
                     address, ssh_user, _os = resolved
+                    # ``bind_host`` gives the alias in place of the address, so the address
+                    # is looked up, in the same step as the lease above.
+                    if _os == "windows" and not runs_windows(resolve_host(resolved_host)):
+                        _os = "linux"  # Odin's own computer, whatever its entry says
                     command = _build_command(check, _os)
                     if command is None:
                         result.error = (
@@ -789,6 +802,8 @@ async def run_bundle(
                     limit = check.timeout_seconds
                     if check.type in ("http", "port"):
                         limit += PROBE_REPORT_SECONDS
+                    if _os == "windows":
+                        limit += POWERSHELL_START
                     try:
                         exit_code, output = await asyncio.wait_for(
                             exec_command(

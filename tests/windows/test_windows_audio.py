@@ -335,6 +335,15 @@ def test_run_uses_only_the_packaged_build(monkeypatch, tmp_path):
         file.close()
 
 
+def test_generated_sound_index_reopens_on_windows(tmp_path):
+    from src.tools.sound import Clip, ClipLibrary
+
+    directory = tmp_path / "sound"
+    clip = Clip("snd_sample", time.time(), "login", ("task",), "Rain", str(tmp_path / "a.wav"))
+    ClipLibrary(directory).add(clip)
+    assert ClipLibrary(directory).get(clip.id) == clip
+
+
 def test_the_clip_store_keeps_its_folder_private(tmp_path):
     from src.audio import store
 
@@ -365,10 +374,25 @@ async def test_a_local_source_is_a_regular_file_never_a_folder_or_device(tmp_pat
     assert source.host_path_ok(str(clip)) and source.host_path_ok("/srv/clip.wav")
     assert not source.host_path_ok("clip.wav") and not source.host_path_ok("C:\\")
     assert source.host_filename(str(clip)) == "clip.wav"
-    with pytest.raises(ValueError, match="Linux or macOS"):
-        await source.read_regular_binary(SimpleNamespace(local=False, os="windows"), "/x")
     with pytest.raises(ValueError, match="absolute"):
         await source.read_regular_binary(SimpleNamespace(local=False, os="linux"), "relative")
+
+
+async def test_remote_windows_audio_uses_the_same_unchanged_file_reader(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from src.desktop.platform import windows_audio_source as source
+    from src.tools.handlers import binary_regular
+    from src.tools.windows_host import windows_read
+
+    read = AsyncMock(return_value=(b"RIFF", None))
+    monkeypatch.setattr(windows_read, "read_windows_file", read)
+    target = SimpleNamespace(local=False, os="windows", address="192.0.2.1")
+    path = r"C:\audio\clip.wav"
+    assert await source.read_regular_binary(target, path, max_bytes=42) == b"RIFF"
+    read.assert_awaited_once_with(target, path, max_bytes=42,
+                                  timeout=binary_regular._WINDOWS_READ_SECONDS, unchanged=True)
 
 
 class _Stream:

@@ -55,15 +55,13 @@ def test_governor_manual_gates_remain_explicit_in_the_machine_readable_plan():
         assert records[path]["classification"] == "safety_manual_gated"
 
 
-# Desktop 1.1 carried Odin 4.14's governor fix (#638); Desktop 1.11.0 carries Odin 4.33.0 (PR #835),
-# whose one new line rates analyze_audio low risk. The classifier is Odin v4.33.0's file, byte for
-# byte (sha256 of `git show v4.33.0:src/tools/risk_classifier.py` in Odin's repository).
-ODIN_V4_33_0_GOVERNOR_SHA256 = "59edbb555cfdde8043c7f20e325fa98040e9b85d1526fe0da20c45c0e7eb2170"
+# SHA-256 of `git show v4.46.1:src/tools/risk_classifier.py` (both Sound tools are medium risk).
+ODIN_V4_46_1_GOVERNOR_SHA256 = "57db0fe5f81d78b3529291c0fadb02abb6181ef9b96ba5bd7845ab66d217b0c0"
 
 
 def test_governor_and_imports_keep_the_bytes_supported_by_upstream_ci():
     governor = (ROOT / "src/tools/risk_classifier.py").read_bytes()
-    assert hashlib.sha256(governor).hexdigest() == ODIN_V4_33_0_GOVERNOR_SHA256
+    assert hashlib.sha256(governor).hexdigest() == ODIN_V4_46_1_GOVERNOR_SHA256
     with tarfile.open(ROOT / "maintenance/odin-v4.13.0.tar.gz") as archive:
         for path in (
             "src/tools/command_shapes.py",
@@ -110,6 +108,18 @@ ODIN_4410_LINKS = {
     "fetch_url": (
         "true adds a list of the page's links after the text: link text and absolute address, at "
         "most 100, menus included (default false)"),
+}
+
+
+# Odin v4.46.1: complete canonical definitions, in insertion order after each anchor.
+ODIN_4461_ADDITIONS = {
+    "channel_process_loops": ("analyze_image", (
+        ("analyze_audio", "ebe04276e7456e587da29a05604937229a0b41d594de53a464fe80fcd4d62eea"),
+    )),
+    "integrations_email": ("generate_image", (
+        ("generate_audio", "d91ae834aeff781094efae37dc8ee2ed9b62d98f27f990146a30490d82739678"),
+        ("audio_library", "829b9dacc8556c46f2948252ff1bf152a96c2b5a436f7023f76ad6952676f202"),
+    )),
 }
 
 
@@ -245,6 +255,31 @@ def test_every_changed_catalog_name_description_and_schema_is_exact_c1_c3():
                         old, old + " 'clear' empties a list; 'delete' removes it.", 1)
                     actions = tool["input_schema"]["properties"]["action"]["enum"]
                     actions.insert(actions.index("clear") + 1, "delete")
+                    # Odin v4.46.1: disambiguate same-named personal and shared lists.
+                    owner = tool["input_schema"]["properties"]["owner"]
+                    assert owner["enum"] == ["personal", "shared"]
+                    owner["enum"].append("shared_only")
+                    assert owner["description"] == (
+                        "'personal' = this user only, 'shared' = everyone (default). "
+                        "Only applies on first add (list creation).")
+                    owner["description"] = (
+                        "Omit or 'shared': own first, then shared; add creates shared. "
+                        "'personal': own only. 'shared_only': shared list only. "
+                        "Ignored by list_all.")
+                if name == "email_read":  # Odin v4.46.1: HTML as text, optional links.
+                    old = "plain-text body (truncated to configured limit)"
+                    assert tool["description"].count(old) == 1
+                    tool["description"] = tool["description"].replace(
+                        old, "the body as text (HTML mail is converted; "
+                        "truncated to configured limit)", 1)
+                    properties = tool["input_schema"]["properties"]
+                    assert "links" not in properties
+                    properties["links"] = {
+                        "anyOf": [{"type": "boolean"}, {"type": "string", "pattern": r"^\s*$"}],
+                        "description": (
+                            "true adds a list of an HTML mail's links after the text: "
+                            "link text and address, at most 100 (default false)"),
+                    }
                 if name == "validate_action":  # Odin 4.15 (#655), carried: launchd targets
                     old = ("  service         target=systemd unit name, "
                            "expected='active' or list of states\n")
@@ -347,16 +382,15 @@ def test_every_changed_catalog_name_description_and_schema_is_exact_c1_c3():
                         properties["conversation_id"] = destination
                 expected.append(tool)
             actual = _definition_section((ROOT / path).read_bytes(), path)
-            if module == "channel_process_loops":
-                # Odin 4.33.0 (PR #835), carried: analyze_audio, the new built-in after
-                # analyze_image, is Odin's own definition: its canonical JSON hashes to the pin in
-                # Odin 4.34.0's tests/characterization/test_tool_parity.py.
-                at = [tool["name"] for tool in expected].index("analyze_image") + 1
-                audio = actual[at]
-                assert audio["name"] == "analyze_audio"
-                canonical = json.dumps(audio, sort_keys=True, separators=(",", ":")).encode()
-                assert hashlib.sha256(canonical).hexdigest()[:16] == "ebe04276e7456e58"
-                expected.insert(at, audio)
+            if module in ODIN_4461_ADDITIONS:
+                anchor, additions = ODIN_4461_ADDITIONS[module]
+                start = [tool["name"] for tool in expected].index(anchor) + 1
+                for at, (name, digest) in enumerate(additions, start):
+                    added = actual[at]
+                    assert added["name"] == name
+                    canonical = json.dumps(added, sort_keys=True, separators=(",", ":")).encode()
+                    assert hashlib.sha256(canonical).hexdigest() == digest, name
+                    expected.insert(at, added)
             assert actual == expected, path
 
 
@@ -416,7 +450,7 @@ def test_http_probe_handler_restores_entire_upstream_module_without_new_policy()
     path = "src/tools/handlers/browser_web.py"
     with tarfile.open(ROOT / "maintenance/odin-v4.13.0.tar.gz") as archive:
         expected = archive.extractfile(path).read()
-    # Odin 4.41.0's own edit, carried in Desktop 1.13.0: fetch_url's links and usable-tool advice.
+    # Odin 4.41.0's fetch_url links and advice, then v4.46.1's DNS and Windows probe edits.
     for old, new in (
         (b"        from ..web import fetch_url\n",
          b"        from ..page_links import links_wanted\n        from ..web import fetch_url\n"),
@@ -424,7 +458,19 @@ def test_http_probe_handler_restores_entire_upstream_module_without_new_policy()
          b'        return await fetch_url(\n            inp["url"],\n'
          b"            can_use=lambda tool: self._deps.tool_usable(tool),\n"
          b'            links=links_wanted(inp.get("links")),\n        )\n'),
+        (b"from ..bulkhead import BulkheadFullError\n",
+         b"from ...dns import run_dns\nfrom ..bulkhead import BulkheadFullError\n"),
+        (b"from .deps import HandlerBase\n",
+         b"from ..windows_host import runs_windows\nfrom ..windows_host.calls import curl_text\n"
+         b"from .deps import HandlerBase\n"),
+        (b"            cmd = build_http_probe_command(inp)\n",
+         b"            cmd = await run_dns(build_http_probe_command, inp)\n"),
+        (b"            address, ssh_user = target.address, target.ssh_user\n",
+         b"            address, ssh_user = target.address, target.ssh_user\n"
+         b"            if runs_windows(target):\n                cmd = curl_text(cmd)\n"),
     ):
         assert expected.count(old) == 1
         expected = expected.replace(old, new, 1)
+    assert hashlib.sha256(expected).hexdigest() == (
+        "3860323340f9c212cb388581b1ab3d78fd185b3715f022c4b2033d3acf2c68b5")
     assert (ROOT / path).read_bytes() == expected

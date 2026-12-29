@@ -3,14 +3,17 @@ from __future__ import annotations
 import json
 import json as _json  # http_post's `json=` parameter shadows the module (TS-0005)
 import re
+import sys
 import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..dns import run_dns
 from ..odin_log import get_logger
 from .text_content import is_binary
+from .windows_host import runs_windows
 
 if TYPE_CHECKING:
     from ..knowledge.store import KnowledgeStore
@@ -69,8 +72,27 @@ _DENIED_PATH_PATTERNS: list[re.Pattern[str]] = [
 ]
 
 
-def is_path_denied(path: str) -> bool:
-    """Return True if a file path matches a denied pattern."""
+# "CONFIG~1.YAM", the short name Windows also gives a file. It doesn't say which file it is.
+_SHORT_NAME = re.compile(r"[^~.]{1,6}~\d+(?:\.[^.]*)?")
+
+
+def is_path_denied(path: str, *, windows: bool = False) -> bool:
+    """Return True if a file path matches a denied pattern.
+
+    ``windows``: the path is on a Windows PC. It reads a name in any case, with either
+    separator, without the dots and spaces at its end, and with a stream's name behind a colon.
+    """
+    if windows:
+        names: list[str] = []
+        for part in re.split(r"[\\/]+", path.lower()):
+            name = part.partition(":")[0].rstrip(". ")
+            if part == "..":
+                del names[-1:]
+            elif not name and part not in ("", ".") or _SHORT_NAME.fullmatch(name):
+                return True  # which folder or file this is can't be told from the text
+            elif name:
+                names.append(name)
+        path = "/".join(names)
     for pat in _DENIED_PATH_PATTERNS:
         if pat.search(path):
             return True
@@ -158,6 +180,16 @@ class SkillContext:
             )
         )
 
+    def _is_restricted(self, host: str | None, path: str) -> bool:
+        # Unlike shell commands, read_file requires an explicit alias. Leave
+        # missing or unknown hosts to the executor rather than guessing a default.
+        registry = getattr(self._executor, "host_registry", None)
+        target = registry.get(host) if registry is not None and host else None
+        # runs_windows covers SSH only. Local aliases use this desktop's OS,
+        # even if their saved OS predates the Windows port.
+        local_windows = sys.platform == "win32" and target is not None and target.local
+        return is_path_denied(path, windows=local_windows or runs_windows(target))
+
     async def read_file(
         self,
         host: str,
@@ -167,7 +199,7 @@ class SkillContext:
         raw: bool = False,
     ) -> str:
         """Read a contiguous file range, optionally as raw source content."""
-        if is_path_denied(path):
+        if self._is_restricted(host, path):
             self._log.warning("Skill attempted to read denied path: %s", path)
             return f"Access denied: '{path}' is a restricted path."
         from .execution_outcome import result_text
@@ -271,7 +303,7 @@ class SkillContext:
         is included unless overridden. Images, videos and any other content that is not text
         (PDFs, archives, audio, Office files) return raw bytes.
         """
-        if is_url_blocked(url, self._allowed_urls):
+        if await run_dns(is_url_blocked, url, self._allowed_urls):
             self._log.warning("Skill attempted blocked URL: %s", url)
             return "Access denied: internal/private URLs are not allowed from skills."
         if self._tracker.http_requests >= MAX_SKILL_HTTP_REQUESTS:
@@ -322,7 +354,7 @@ class SkillContext:
 
         Custom headers can be passed via *headers*.
         """
-        if is_url_blocked(url, self._allowed_urls):
+        if await run_dns(is_url_blocked, url, self._allowed_urls):
             self._log.warning("Skill attempted blocked URL: %s", url)
             return "Access denied: internal/private URLs are not allowed from skills."
         if self._tracker.http_requests >= MAX_SKILL_HTTP_REQUESTS:
@@ -437,7 +469,7 @@ class SkillContext:
         # Apply file path restriction for read_file
         if tool_name == "read_file":
             path = (tool_input or {}).get("path", "")
-            if is_path_denied(path):
+            if self._is_restricted((tool_input or {}).get("host"), path):
                 self._log.warning("Skill attempted to read denied path via tool: %s", path)
                 return f"Access denied: '{path}' is a restricted path."
         from .execution_outcome import result_text

@@ -283,7 +283,8 @@ async def test_audit_append_retires_its_marker_without_leftovers(paths):
 
     logger = AuditLogger(str(paths.data_dir / "audit.jsonl"))
     await logger.initialize_chain()
-    await logger._append_durable('{"event": 1}\n')
+    await logger._persist({"event": 1})
+    assert logger.path.read_bytes() == b'{"event": 1}\n'
     marker = logger._repair_marker
     assert not marker.exists()
     with held(marker.parent) as chain:
@@ -312,7 +313,7 @@ async def test_failed_retirement_keeps_the_fence_for_the_next_process(paths, mon
 
     monkeypatch.setattr(engine, "retire", rename_then_fail)
     with pytest.raises(OSError):
-        await logger._append_durable('{"event": 1}\n')
+        logger._append_sync('{"event": 1}\n')
     monkeypatch.undo()
     assert logger.repair_required
     assert not logger._repair_marker.exists()

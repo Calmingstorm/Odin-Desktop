@@ -15,9 +15,12 @@ import stat
 from collections.abc import Callable
 
 from ...async_utils import to_thread_settled
+from ...dns import run_dns
 from ...odin_log import get_logger
 from ...tools.execution_outcome import ToolFailure
 from ...tools.text_content import media_type
+from ...tools.windows_host import runs_windows
+from ...tools.windows_host.windows_read import file_name, read_windows_file
 
 log = get_logger("media")
 
@@ -85,7 +88,8 @@ class MediaTools:
         return False
 
     @staticmethod
-    async def _publish_attachment(request, data: bytes, filename: str, caption: str = ""):
+    async def _publish_attachment(request, data: bytes, filename: str, caption: str = "",
+                                  *, mime: str | None = None):
         """Phase 2 must supply invocation-owned durable artifact publication.
 
         A renderer connection or an in-memory queue is not a publication receipt.
@@ -115,9 +119,15 @@ class MediaTools:
             return ToolFailure(
                 "Browser automation is not enabled. Set browser.enabled=true in config."
             )
-        from ...tools.browser import handle_browser_screenshot
+        from ...tools.browser import _validate_url, handle_browser_screenshot
 
         try:
+            if not self._delivery_available():
+                # Keep the browser helper's argument errors ahead of refusal.
+                await run_dns(
+                    _validate_url, inp["url"], allowed_urls=self.browser_manager.allowed_urls
+                )
+                return ToolFailure(_DELIVERY_UNAVAILABLE)
             text, screenshot_bytes = await handle_browser_screenshot(self.browser_manager, inp)
             if screenshot_bytes:
                 await self._publish_attachment(message, screenshot_bytes, "screenshot.png")
@@ -208,10 +218,12 @@ class MediaTools:
                     from ...tools.binary_read import read_binary_file
 
                     file_bytes, read_error = await lease.run(
-                        lambda: read_binary_file(
+                        lambda: read_windows_file(target, path, max_bytes=_POST_FILE_MAX_BYTES + 1)
+                        if runs_windows(target)
+                        else read_binary_file(
                             address,
                             path,
-                            max_bytes=25 * 1024 * 1024 + 1,
+                            max_bytes=_POST_FILE_MAX_BYTES + 1,
                             ssh_key_path=target.key_path,
                             known_hosts_path=target.known_hosts_path,
                             ssh_user=ssh_user,
@@ -239,7 +251,7 @@ class MediaTools:
                 "Conversation attachment limit is 25 MB."
             )
 
-        filename = os.path.basename(path)
+        filename = file_name(path) if runs_windows(target) else os.path.basename(path)
         try:
             await self._publish_attachment(message, file_bytes, filename, caption)
             return f"Posted `{filename}` ({len(file_bytes) / 1024:.1f} KB) to conversation."
@@ -291,7 +303,9 @@ class MediaTools:
             )
         filename = retained_filename(snapshot)
         try:
-            await self._publish_attachment(message, data, filename, inp.get("caption", ""))
+            # Generated names can be generic (.bin) or ambiguous (.webm).
+            await self._publish_attachment(
+                message, data, filename, inp.get("caption", ""), mime=snapshot.media_type)
         except Exception as e:
             return ToolFailure(f"Failed to upload to the conversation: {e}")
         return f"Posted `{filename}` ({len(data) / 1024:.1f} KB) to conversation."
@@ -363,7 +377,9 @@ class MediaTools:
                 from ...tools.binary_read import read_binary_file
 
                 image_bytes, read_error = await lease.run(
-                    lambda: read_binary_file(
+                    lambda: read_windows_file(target, path, max_bytes=_ANALYZE_IMAGE_MAX_BYTES)
+                    if runs_windows(target)
+                    else read_binary_file(
                         address,
                         path,
                         max_bytes=_ANALYZE_IMAGE_MAX_BYTES,

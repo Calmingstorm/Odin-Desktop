@@ -3,10 +3,11 @@ import SettingsSection from './settings/SettingsSection.vue'
 import { odin } from '../bridge'
 import SettingsSwitch from './settings/SettingsSwitch.vue'
 import SettingsRow from './settings/SettingsRow.vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { ConfigMeta, CoreStatus, Result, SettingsChange } from '../../../shared/api'
 import { state } from '../store'
 import { schedules } from '../stores/schedules'
+import { onSettingsMount } from '../stores/settings'
 
 // A private projection: never retain a secret from settings, or infer acceptance from opt-in.
 const meta = ref<ConfigMeta | null>(null)
@@ -18,7 +19,7 @@ const selected = ref('')
 const source = ref<'generic' | 'github' | 'gitea'>('generic')
 const secret = ref('')
 const busy = ref(false)
-const loading = ref(false)
+const loading = ref(true)
 const stale = ref(true)
 const error = ref('')
 const notice = ref('')
@@ -199,7 +200,7 @@ watch(() => [state.recoveryEpoch, state.app.coreInstanceId, state.app.link], () 
   error.value = 'Core connection changed. Refresh to obtain current ingress state.'
 }, { flush: 'sync' })
 // The first load has no drafts to discard, so it reads without the explicit Refresh notice.
-onMounted(refreshProjection)
+onSettingsMount(refreshProjection)
 onBeforeUnmount(() => { alive = false; generation += 1; secret.value = ''; pendingSecret = ''; meta.value = null; ingress.value = undefined })
 </script>
 

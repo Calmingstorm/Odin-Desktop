@@ -324,11 +324,14 @@ class CodexQuotaTracker:
     def __init__(self, *, clock: Callable[[], float] = time.time) -> None:
         self._clock = clock
         self._snapshots: dict[str, QuotaSnapshot] = {}
+        self._pending: dict[str, QuotaSnapshot] = {}
 
     def record_headers(
         self,
         account_key: str | None,
         headers: Mapping[str, object] | Iterable[tuple[str, object]] | None,
+        *,
+        defer_bare_limit: bool = False,
     ) -> QuotaSnapshot | None:
         if not isinstance(account_key, str) or not account_key or headers is None:
             return None
@@ -340,11 +343,28 @@ class CodexQuotaTracker:
             return None
         if snapshot is None:
             return None
+        if defer_bare_limit and snapshot.primary is None and snapshot.secondary is None:
+            # A bare reached-type can accompany a temporary refusal. Keep the
+            # last reading visible until the client classifies this response.
+            self._pending[account_key] = snapshot
+            return snapshot
+        self._pending.pop(account_key, None)
+        self._publish(snapshot)
+        return snapshot
+
+    def settle_limit(self, snapshot: QuotaSnapshot, *, throttled: bool) -> None:
+        key = snapshot.account_key
+        if self._pending.get(key) is snapshot:  # Not replaced, removed or reauthorized.
+            del self._pending[key]
+            if not throttled:
+                self._publish(snapshot)
+
+    def _publish(self, snapshot: QuotaSnapshot) -> None:
+        account_key = snapshot.account_key
         self._snapshots[account_key] = snapshot
         if len(self._snapshots) > _MAX_TRACKED_ACCOUNTS:
             oldest = min(self._snapshots, key=lambda key: self._snapshots[key].observed_at)
             del self._snapshots[oldest]
-        return snapshot
 
     def snapshot_for(self, account_key: str | None) -> QuotaSnapshot | None:
         if not isinstance(account_key, str):
@@ -354,6 +374,8 @@ class CodexQuotaTracker:
     def forget_missing(self, known_keys: Iterable[str]) -> None:
         """Drop snapshots for accounts that no longer exist in the pool."""
         keep = {key for key in known_keys if isinstance(key, str)}
+        for key in self._pending.keys() - keep:
+            del self._pending[key]
         for key in list(self._snapshots):
             if key not in keep:
                 del self._snapshots[key]

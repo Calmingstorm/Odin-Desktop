@@ -217,7 +217,7 @@ class ProviderOwner(LLMGateway):
                     return None
             except SecretStoreError:
                 raise _unavailable("Profile keyring is unavailable or locked") from None
-            return CodexChatClient(
+            client = CodexChatClient(
                 auth=pool,
                 model=model or cfg.model,
                 reasoning_effort=None if auxiliary else cfg.reasoning_effort,
@@ -229,6 +229,10 @@ class ProviderOwner(LLMGateway):
                 request_timeout=cfg.request_timeout_seconds,
                 stream_stall_timeout=cfg.stream_stall_timeout_seconds,
             )
+            # Qualification can send before publication wires session callbacks.
+            # Use the same live budget for that probe and subsequent background calls.
+            client.recovery_policy = self.recovery_policy
+            return client
         if provider == "ollama":
             cfg = config.ollama
             if not cfg.enabled:

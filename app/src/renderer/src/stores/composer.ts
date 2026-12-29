@@ -10,7 +10,7 @@ export interface ComposerAttachment {
   name: string
   size: number
   mime: string
-  /** A blob: URL for an image the window already holds; picked files have none. */
+  /** A blob: URL for an image or recording the window already holds. */
   previewUrl?: string
   status: 'uploading' | 'ready' | 'failed'
   sent: number
@@ -19,6 +19,9 @@ export interface ComposerAttachment {
   addToKnowledge: boolean
   /** A recording from the record button: its speech is the message. */
   voiceNote?: boolean
+  /** The same blob the player uses, for re-staging a recording after a definite failure. */
+  take?: Blob
+  retryable?: boolean
   /** The voice note's length, in whole seconds. */
   seconds?: number
   /** Sent with a submission whose answer hasn't come back: kept, and not sent again, until it settles. */
@@ -214,7 +217,7 @@ export function forgetConversation(conversationId: string): void {
 }
 
 function start(conversationId: string, staged: StagedAttachment, previewUrl?: string,
-  voice?: { seconds: number }): void {
+  voice?: { seconds: number; take: Blob; error?: string }): void {
   if (gone.has(conversationId)) {
     // Staged after its conversation was deleted: dropped, not shown.
     void odin.cancelAttachment(staged.id)
@@ -224,10 +227,11 @@ function start(conversationId: string, staged: StagedAttachment, previewUrl?: st
   // Push through the reactive object, so the composer sees the new attachment.
   if (!composer.attachments[conversationId]) composer.attachments[conversationId] = []
   composer.attachments[conversationId]!.push({
-    ...staged, previewUrl, status: 'uploading', sent: 0, addToKnowledge: false,
-    ...(voice ? { voiceNote: true, seconds: voice.seconds } : {})
+    ...staged, previewUrl, status: voice?.error ? 'failed' : 'uploading', sent: 0, addToKnowledge: false,
+    ...(voice ? { voiceNote: true, seconds: voice.seconds, take: voice.take } : {}),
+    ...(voice?.error ? { error: voice.error, retryable: true } : {})
   })
-  void upload(conversationId, staged.id)
+  if (!voice?.error) void upload(conversationId, staged.id)
 }
 
 function stamp(at: Date): string {
@@ -262,18 +266,52 @@ export async function addVoiceNote(conversationId: string, take: Blob, seconds: 
   listen()
   const name = `Voice note ${stamp(new Date())}.webm`
   try {
-    const staged = await odin.attachBytes({ name, mime: 'audio/webm', data: new Uint8Array(await take.arrayBuffer()) })
-    if (staged.ok) start(conversationId, staged.result, URL.createObjectURL(take), { seconds })
-    else composer.errors = [...composer.errors, staged.error.message]
-  } catch {
-    composer.errors = [...composer.errors, "Couldn't attach the voice note."]
+    const staged = await stageVoice(name, take)
+    // Even a local staging refusal must leave the only copy playable. A local ID owns its tray slot, not an upload.
+    const metadata = staged.ok ? staged.result : { id: crypto.randomUUID(), name, mime: 'audio/webm', size: take.size }
+    start(conversationId, metadata, URL.createObjectURL(take), { seconds, take, error: staged.ok ? undefined : staged.error.message })
   } finally {
     release(conversationId)
   }
 }
 
+async function stageVoice(name: string, take: Blob): Promise<Result<StagedAttachment>> {
+  try {
+    return await odin.attachBytes({ name, mime: 'audio/webm', data: new Uint8Array(await take.arrayBuffer()) })
+  } catch {
+    return { ok: false, error: { code: 'internal', message: "Couldn't attach the voice note." } }
+  }
+}
+
+/** Retry in place: no second slot, no second player URL, and no implicit send. */
+export async function retryVoiceNote(conversationId: string, id: string): Promise<void> {
+  const item = attachmentsFor(conversationId).find((a) => a.id === id)
+  if (!item?.take || item.status !== 'failed' || !item.retryable || item.held) return
+  item.status = 'uploading'
+  item.sent = 0
+  delete item.error
+  const staged = await stageVoice(item.name, item.take)
+  if (!attachmentsFor(conversationId).includes(item)) {
+    if (staged.ok) void odin.cancelAttachment(staged.result.id)
+    return
+  }
+  if (!staged.ok) {
+    item.status = 'failed'
+    item.error = staged.error.message
+    return
+  }
+  item.id = staged.result.id
+  delete item.retryable
+  await upload(conversationId, item.id)
+}
+
 async function upload(conversationId: string, id: string): Promise<void> {
-  const result = await odin.uploadAttachment({ id, conversation_id: conversationId })
+  let result: Awaited<ReturnType<typeof odin.uploadAttachment>>
+  try {
+    result = await odin.uploadAttachment({ id, conversation_id: conversationId })
+  } catch {
+    result = { ok: false, error: { code: 'internal', disposition: 'outcome_unknown', message: "Couldn't confirm the upload." } }
+  }
   const item = composer.attachments[conversationId]?.find((a) => a.id === id)
   if (!item) return // removed while uploading
   if (result.ok) {
@@ -284,6 +322,7 @@ async function upload(conversationId: string, id: string): Promise<void> {
   else {
     item.status = 'failed'
     item.error = result.error.message
+    if (item.take) item.retryable = result.error.code !== 'no_receipt' && result.error.disposition !== 'outcome_unknown'
   }
 }
 

@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO, Literal
 
+from ..async_utils import to_thread_settled
 from ..odin_log import get_logger
 
 log = get_logger("usage")
@@ -897,7 +898,7 @@ class UsageRollup:
         )
         if not snapshots:
             complete = self._source_scan_errors == 0
-            self._set_backfill_state(complete)
+            await to_thread_settled(self._set_backfill_state, complete)
             return complete
         try:
             # Tail first so events written after a cursor's initial snapshot do
@@ -950,7 +951,7 @@ class UsageRollup:
                         cursor_complete = False
                         break
                 complete = cursor_complete and self._source_scan_errors == 0
-            self._set_backfill_state(complete)
+            await to_thread_settled(self._set_backfill_state, complete)
             return complete
         finally:
             for _kind, _path, handle, _stat, _record_kind in snapshots:
@@ -960,6 +961,8 @@ class UsageRollup:
                     pass
 
     def _set_backfill_state(self, complete: bool) -> None:
+        # Closing the last WAL connection can sync even at NORMAL. Keep the
+        # entire publication off the loop and wait for it even during stop().
         if not self.available:
             return
         try:

@@ -2,7 +2,7 @@
 
 Every test starts the real profile core, authenticates over its Unix transport,
 and retains the real admission, executor, runner, authorization and delivery.
-Only the LLM and OS keyring are boundaries replaced here. No readiness override,
+The LLM, OS keyring and dependency installer are stubbed. No readiness override,
 bot/facade, native display, provider network or live profile is involved.
 
 History, file publication, output retention and restored scheduling/background
@@ -709,33 +709,31 @@ async def test_composed_skill_dependency_resolution_and_actual_admitted_executio
     """Real OS package metadata; only missing-dependency pip I/O is stubbed.
 
     Trusted loading/publication preserves upstream diagnostics, and the skill's
-    result reaches the model as in v4.13.0.
+    result reaches the model even after an ordinary installer failure.
     """
+    import src.desktop.skill_install as skill_install
     import src.tools.skill_manager as skills_module
 
     calls = []
     # A skill's packages go to the profile's own folder: the packaged runtime is read-only.
-    packages = composed.core.engine.deps.skill_manager._packages_dir
+    packages = composed.paths.data_dir / "skill-packages"
     # Loading appends that folder to sys.path; one case's installed package isn't the next's.
     monkeypatch.setattr(sys, "path", list(sys.path))
     # pip inherits the parent's -B (the phase 1 runner sets PYTHONDONTWRITEBYTECODE): pin none.
     monkeypatch.setattr(sys, "dont_write_bytecode", False)
 
-    def pip_boundary(argv, **kwargs):
-        calls.append((argv, kwargs))
-        assert pip_status is not None, "Preinstalled packaging must never invoke pip"
-        assert argv == [sys.executable, "-m", "pip", "install", "--quiet",
-                        "--disable-pip-version-check", "--target", str(packages), "--upgrade",
-                        dependency]
+    def pip_boundary(target, argv, *, timeout, env=None):
+        calls.append((target, argv, timeout, env is None))
         if pip_status == 0:  # a successful install leaves the distribution in the target
             installed = packages / f"{dependency.replace('-', '_')}-1.0.dist-info"
             installed.mkdir(parents=True, exist_ok=True)
             (installed / "METADATA").write_text(
                 f"Metadata-Version: 2.1\nName: {dependency}\nVersion: 1.0\n", encoding="utf-8")
         return subprocess.CompletedProcess(
-            argv, pip_status, "", "fixture pip failure" if pip_status else "")
+            argv, pip_status, b"", b"fixture pip failure" if pip_status else b"")
 
-    monkeypatch.setattr(skills_module.subprocess, "run", pip_boundary)
+    # Intercept before the Core-owned staged installer or standalone subprocess can start.
+    monkeypatch.setattr(skill_install, "run_pip", pip_boundary)
     graph = composed
     definition = {"name": "d19_dependency", "description": "Private dependency proof",
                   "input_schema": {"type": "object", "properties": {}},
@@ -759,12 +757,15 @@ async def test_composed_skill_dependency_resolution_and_actual_admitted_executio
         assert calls == []
         assert skill.diagnostics == []
     else:
-        assert len(calls) == 1
-        assert calls[0][1] == {"capture_output": True, "text": True,
-                               "timeout": skills_module._PIP_INSTALL_TIMEOUT}
-        diagnostics = str(skill.diagnostics)
-        assert ("Auto-installed dependencies" if pip_status == 0 else
-                "Failed to install dependencies") in diagnostics
+        # Check outside the stub: the resolver converts installer exceptions to diagnostics.
+        flags = [*(["-I"] if sys.flags.isolated else []),
+                 *(["-X", "utf8"] if sys.flags.utf8_mode else [])]
+        argv = [sys.executable, *flags, "-m", "pip", "install", "--quiet",
+                "--disable-pip-version-check", "--target", str(packages), "--upgrade", dependency]
+        assert calls == [(packages, argv, skills_module._PIP_INSTALL_TIMEOUT, True)]
+        expected = ("warn", f"Auto-installed dependencies: {dependency}") if pip_status == 0 else (
+            "error", f"Failed to install dependencies [{dependency}]: fixture pip failure")
+        assert [(d.level, d.message) for d in skill.diagnostics] == [expected]
     await turn(graph, await conversation(graph), "d19_dependency")
     results = [str(content) for content in tool_results(graph)]
     assert any("dependency execution marker 1.2.3" in content for content in results)

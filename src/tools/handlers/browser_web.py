@@ -9,8 +9,11 @@ etc.). Browser-session and static-HTTP tools deliberately share one module
 
 from __future__ import annotations
 
+from ...dns import run_dns
 from ..bulkhead import BulkheadFullError
 from ..tool_text import _truncate_lines
+from ..windows_host import runs_windows
+from ..windows_host.calls import curl_text
 from .deps import HandlerBase
 
 _BROWSER_DISABLED = (
@@ -103,7 +106,7 @@ class BrowserWebTools(HandlerBase):
         # Validate before acquiring a generation lease: refused construction
         # has no transport and must not pin the host generation.
         try:
-            cmd = build_http_probe_command(inp)
+            cmd = await run_dns(build_http_probe_command, inp)
         except ValueError as e:
             return f"http_probe error: {e}", 1
 
@@ -114,6 +117,8 @@ class BrowserWebTools(HandlerBase):
                 return f"Unknown or disallowed host: {host}"
             target = lease.target
             address, ssh_user = target.address, target.ssh_user
+            if runs_windows(target):
+                cmd = curl_text(cmd)
         else:
             lease = None
             target = None

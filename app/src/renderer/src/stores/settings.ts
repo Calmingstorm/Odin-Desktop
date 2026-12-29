@@ -1,6 +1,6 @@
 // The settings menu's state: Odin's settings as the core describes them (GET /api/config/meta shape), saved one field
 // at a time through settings.set or the field's dedicated method, plus the Codex accounts with their device login.
-import { reactive } from 'vue'
+import { onBeforeUnmount, onMounted, reactive } from 'vue'
 import { odin } from '../bridge'
 import {
   SETTINGS_SHAPED,
@@ -129,6 +129,14 @@ function fieldAuthority(field: ConfigField | undefined): string {
 // All generic settings owners share the configuration revision. Serialize deliberate mutations,
 // but a failed/unknown settlement invalidates already queued intent. No automatic resubmission.
 let mutationTail: Promise<unknown> = Promise.resolve()
+// Commands without a revision wait only for the last revision-bound save. The next
+// bound save, on the other hand, must also wait for all earlier commands' receipts.
+let pendingSave: Promise<void> | null = null
+function trackSave(result: Promise<unknown>): void {
+  const settled = result.then(() => undefined, () => undefined)
+  mutationTail = pendingSave = settled
+  void settled.then(() => { if (pendingSave === settled) pendingSave = null })
+}
 let mutationFence = 0
 /** Dedicated grouped workflows share the same revision fence as ordinary fields. */
 function queueMutation(run: () => Promise<boolean>): Promise<boolean> {
@@ -151,7 +159,7 @@ function queueMutation(run: () => Promise<boolean>): Promise<boolean> {
       return false
     }
   })
-  mutationTail = result.then(() => undefined, () => undefined)
+  trackSave(result)
   return result
 }
 function unknownResult(result: Result<unknown>): void {
@@ -184,11 +192,19 @@ export async function followOwn(change: RevisionChange | undefined): Promise<voi
 }
 /**
  * For a command that changes a setting by a method of its own and names no revision: a tool switch, a time limit, a
- * host, a personality. It goes out at once. The saves after it wait for its answer, and for the settings to be read
- * again: against the revision from before it they would be refused as out of date.
+ * host, a personality. Dispatch together after earlier saves, but follow their revisions in dispatch order.
+ * The callers still receive their own answers independently, even when another command is slow.
  */
-export function aheadOfSaves<T>(answer: Promise<Result<T>>): Promise<Result<T>> {
+export function aheadOfSaves<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
   const before = mutationTail
+  const epoch = appState.recoveryEpoch
+  const instance = appState.app.coreInstanceId
+  const answer = pendingSave ? pendingSave.then((): Promise<Result<T>> | Result<T> => {
+    if (epoch !== appState.recoveryEpoch || instance !== appState.app.coreInstanceId) {
+      return { ok: false, error: { code: 'stale_binding', disposition: 'not_dispatched', message: 'Odin changed. Check the current settings, then try again.' } }
+    }
+    return run()
+  }) : run()
   mutationTail = answer
     .then(async (result) => {
       await before
@@ -197,16 +213,24 @@ export function aheadOfSaves<T>(answer: Promise<Result<T>>): Promise<Result<T>> 
     .catch(() => before)
   return answer
 }
-/** A settings-affecting management command must not race ordinary settings saves. */
-export function settingsCommand<T>(run: (revision: string) => Promise<Result<T>>): Promise<Result<T>> {
+/** Register on the same save as aheadOfSaves, after earlier clicks. Start the read (including its
+ * request number) in dispatch order, without adding the read itself to the write queue. */
+export function onSettingsMount(read: () => Promise<void>): void {
+  let active = true
+  onBeforeUnmount(() => { active = false })
+  onMounted(() => pendingSave ? pendingSave.then(() => { if (active) return read() }) : read())
+}
+/** A management command may bind its own projection instead of the settings schema. */
+export function settingsCommand<T>(run: (revision: string) => Promise<Result<T>>, revision = () => settings.meta?.revision): Promise<Result<T>> {
   const fence = mutationFence
   const epoch = appState.recoveryEpoch
   const instance = appState.app.coreInstanceId
   const queued = mutationTail.then(async (): Promise<Result<T>> => {
-    if (fence !== mutationFence || epoch !== appState.recoveryEpoch || instance !== appState.app.coreInstanceId || settings.unknownSave || !settings.meta) return { ok: false, error: { code: 'stale_binding', message: 'Refresh saved settings and check before submitting again.' } }
+    const expected = revision()
+    if (fence !== mutationFence || epoch !== appState.recoveryEpoch || instance !== appState.app.coreInstanceId || settings.unknownSave || expected === undefined) return { ok: false, error: { code: 'stale_binding', message: 'Refresh saved settings and check before submitting again.' } }
     try {
       settingsGeneration += 1
-      const result = await run(settings.meta.revision)
+      const result = await run(expected)
       if (epoch !== appState.recoveryEpoch || instance !== appState.app.coreInstanceId) {
         settings.unknownSave = true; mutationFence += 1
         settings.notice = 'Odin changed while saving. Refresh saved settings and check before submitting again.'
@@ -221,7 +245,7 @@ export function settingsCommand<T>(run: (revision: string) => Promise<Result<T>>
       return { ok: false, error: { code: 'outcome_unknown', disposition: 'outcome_unknown', message: settings.notice } }
     }
   })
-  mutationTail = queued.then(() => undefined, () => undefined)
+  trackSave(queued)
   return queued
 }
 /** One provider-owner transaction. Never split dependent values into sequential writes. */
@@ -317,7 +341,7 @@ export function saveField(field: ConfigField, value: unknown): Promise<boolean> 
       return false
     }
   })
-  mutationTail = run.then(() => undefined, () => undefined)
+  trackSave(run)
   return run
 }
 

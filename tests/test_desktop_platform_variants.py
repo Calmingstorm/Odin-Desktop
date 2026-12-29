@@ -150,9 +150,9 @@ OVERRIDE_SOURCES = {
     "src/tools/ssh.py:_read_lines_with_callback":
         "9fe3c468b9b74a37d6781041d02c4d1e3ab60c12272859a43c8e11243b0aa758",
     "src/tools/ssh.py:run_ssh_command":
-        "7c96d2581eaa5a08e3b7bca8d2ef7d579a0658270bc2a9214a6063ce81a8aba0",
+        "af7eb23008196988f525ac328dda5240030692d31fc055ffe4cc1530698ebc8e",
     "src/tools/handlers/browser_web.py:BrowserWebTools._handle_http_probe":
-        "b539e2e3a11d0e5a5c8ce29f9ae972b3dc465fe8f4d27f4e8658ca01e0970657",
+        "0052a686ad406b4502462959b4191b38f3450b7fddb14499041f7edb127b13cf",
     "src/tools/ssh.py:read_binary_file":
         "60b20fa463f8e92a460252124135d77f77c5eb4effb26ea59b6aff7e58a24287",
     "src/tools/local_supervisor.py:SupervisedShell":
@@ -309,9 +309,9 @@ MACOS_OVERRIDE_SOURCES = {
     "src/tools/process_manager.py:ProcessRegistry._start_local_reserved":
         "f0c65ee1b671ad67d811d2dc05f894deb8f7bf455d8bbad01bd563f970feea61",
     "src/tools/process_manager.py:ProcessRegistry._output_page":
-        "42f3a5dc845bd59d511c5d601e2519d217ebc02cddf28416d202eac7edc3d814",
+        "c0c334a3a805b92887114b0496d625f89e52c4b7dc3fda927c8f478e8605049e",
     "src/tools/process_manager.py:ProcessRegistry.kill":
-        "4dbfa9d34953eeb5090420dd015563c4a84aa0ce6f0ac2ff2297f31541fc7146",
+        "33bcd7d6ad009665fcf428562d5df117425748f9ea4dd42c660b4cd5c53050a9",
     "src/tools/process_manager.py:ProcessRegistry._remote_cleanup_caveat":
         "c2be9d2577b0e06dfb60f73a7b4fcbd8bf45f0cb7059616c18b09fad245c55f0",
     "src/tools/process_manager.py:AdoptedZombieReaper":
@@ -321,7 +321,7 @@ MACOS_OVERRIDE_SOURCES = {
     "src/tools/local_supervisor_worker.py":
         "89cc24e74d3ef527e88a4d18b7f8898b11b03c8097630545e41b9e834ecd8865",
     "src/tools/handlers/files_docs.py:FilesDocsTools._handle_apply_patch":
-        "bef29ec69c850710a5fe03db3425478d23dd67b0606202bd84fe42e77bf891f8",
+        "471c84d90d4dfd6855fb57bc2f5be41d35575a958201779e6d43d08bda0d5e98",
 }
 
 

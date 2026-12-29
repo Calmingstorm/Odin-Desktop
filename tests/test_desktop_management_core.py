@@ -87,6 +87,28 @@ async def test_schema_write_event_and_stale_binding_over_transport(connected):
     assert event["payload"]["paths"] == ["logging.level"]
 
 
+async def test_ollama_save_publishes_pending_work_before_settings(connected, monkeypatch):
+    service, reader, writer, *_ = connected
+    # Leave the pending frame for the save itself, not the background publisher.
+    monkeypatch.setattr(service._publication_ready, "set", lambda: None)
+    published = []
+
+    async def publish(frame):
+        published.append((frame, service._serial.locked()))
+
+    monkeypatch.setattr(service, "_publish", publish)
+    pending = service.events.append("work.updated", {"kind": "agent", "id": "a"}, {})
+    answer = await request(reader, writer, "providers.ollama.set", {
+        "expected_revision": service.management.settings.revision,
+        "changes": [{"path": "ollama.model", "value": "test-model"}],
+    })
+    assert answer["ok"], answer
+    assert published[0] == (pending, True)
+    event, locked = published[1]
+    assert locked and event["type"] == "settings.changed"
+    assert event["payload"]["rev"] == answer["result"]["revision"]
+
+
 async def test_keyring_secret_and_memory_share_core_owners(connected):
     service, reader, writer, backend, _ = connected
     secret = "dummy-step5-credential"

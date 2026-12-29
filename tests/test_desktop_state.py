@@ -131,11 +131,66 @@ async def test_list_tool_write_management_read_delete(state):
     assert result["name"] == "shopping"
     assert result["items"][0]["name"] == "paper"
     listed = await service.handle("lists.list", {})
-    assert listed == {"items": [{"name": "shopping", "count": 1,
+    assert listed == {"items": [{"name": "shopping", "list_name": "shopping",
+                                 "scope": "personal", "count": 1,
                                  "updated_at": result["items"][0]["added_at"]}]}
     assert await service.handle("lists.delete", {"name": "shopping"}) == {
         "status": "deleted", "name": "shopping"}
     assert executor.state_tools._load_lists_for_write() == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_scope", ["shared", "personal"])
+async def test_same_name_lists_keep_old_profile_keys_and_exact_delete(state, first_scope):
+    service, executor = state
+    tools = executor.state_tools
+    original = {
+        "todo": {"owner": "old-id" if first_scope == "personal" else "shared",
+                 "items": [{"name": "before", "done": True}]},
+        "todo (2)": {"items": [{"name": "literal suffix"}]},
+    }
+    tools._save_lists(original)
+    other = "shared" if first_scope == "personal" else "personal"
+    await tools._handle_manage_list({
+        "action": "add", "list_name": "Todo", "items": ["after"],
+        "owner": "shared_only" if other == "shared" else "personal"}, user_id="owner")
+    reopened = StateService(service.paths, "owner")
+    rows = (await reopened.handle("lists.list", {}))["items"]
+    keys = {(row["list_name"], row["scope"]): row["name"] for row in rows}
+    assert keys == {("todo", first_scope): "todo", ("todo", other): "todo (3)",
+                    ("todo (2)", "shared"): "todo (2)"}
+    for (name, scope), key in keys.items():
+        items = (await reopened.handle("lists.get", {"name": key}))["items"]
+        shown = await tools._handle_manage_list({
+            "action": "show", "list_name": name,
+            "owner": "shared_only" if scope == "shared" else scope})
+        assert items[0]["name"] in shown
+    await reopened.handle("lists.delete", {"name": keys["todo", other]})
+    with pytest.raises(MethodError, match="list not found"):
+        await reopened.handle("lists.delete", {"name": keys["todo", other]})
+    assert tools._load_lists_for_write() == original
+
+
+@pytest.mark.asyncio
+async def test_recycled_alias_cannot_open_or_delete_an_unrelated_list(state):
+    service, executor = state
+    call = executor.state_tools._handle_manage_list
+    await call({"action": "add", "list_name": "todo", "items": ["ours"]})
+    await call({"action": "add", "list_name": "todo", "owner": "personal", "items": ["mine"]})
+    old = {"name": "todo (2)", "list_name": "todo", "scope": "personal"}
+    assert (await service.handle("lists.get", old))["items"][0]["name"] == "mine"
+    await call({"action": "delete", "list_name": "todo", "owner": "personal"})
+    await call({"action": "add", "list_name": "todo (2)", "items": ["unrelated"]})
+    for method in ("lists.get", "lists.delete"):
+        for stale in (old, {**old, "scope": "shared"}, {**old, "list_name": "todo (2)"}):
+            with pytest.raises(MethodError) as error:
+                await service.handle(method, stale)
+            assert error.value.code == "conflict"
+    legacy = await service.handle("lists.get", {"name": "todo (2)"})
+    assert legacy["items"][0]["name"] == "unrelated"
+    await service.handle("lists.delete", {
+        "name": "todo (2)", "list_name": "todo (2)", "scope": "shared"})
+    assert "ours" in await call({"action": "show", "list_name": "todo"})
 
 
 @pytest.mark.asyncio

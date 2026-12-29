@@ -76,7 +76,11 @@ def with_new_session[**P, R](
 
 async def in_new_session[R](awaitable: Awaitable[R]) -> R:
     """Await detached work (a background task's coroutine) under its own new ID."""
-    with bind_session(new_session_id()):
+    from .codex_throttle import throttle_scope
+
+    # Detached reflection must not spend the triggering chat's wait budget,
+    # inherit its Stop event or publish a wait on its behalf.
+    with bind_session(new_session_id()), throttle_scope(None):
         return await awaitable
 
 

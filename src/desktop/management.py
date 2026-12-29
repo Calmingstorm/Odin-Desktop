@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from .commands import JournalStorageError, canonical_json, response_error
+from .ipc import CONCURRENT_EFFECTS
 from .platform.variants import windows_variant
 from .secrets import secret_call
 
@@ -142,6 +143,7 @@ class ManagementService:
         from .integrations import IntegrationsService, ProfileOutboundWebhookDispatcher
         from .knowledge import KnowledgeService
         from .learned_context import LearnedContextService
+        from .mail import MailLoginService
         from .mcp import MCPDispatchBinding, MCPService
         from .model_settings import ModelSettingsService
         from .observability import ObservabilityService
@@ -285,7 +287,12 @@ class ManagementService:
             # Its management wrapper remains the single close owner, but the
             # engine must await it before declaring producers quiesced.
             deps.management_mcp_service = mcp if deps.management_owned_mcp else None
-        skills.set_on_catalog_changed(catalog.invalidate)
+        def skills_changed():
+            catalog.invalidate()
+            if deps is not None:
+                deps.prompt_builder.invalidate()
+
+        skills.set_on_catalog_changed(skills_changed)
         mcp.set_on_catalog_changed(catalog.invalidate)
         catalog.invalidate()
         executor.tool_catalog = providers.tool_catalog = catalog
@@ -432,8 +439,9 @@ class ManagementService:
 
         observations.usage_getter = usage_source
         openrouter = OpenRouterAdminService(settings, provider=providers, usage=usage_source)
+        mail = MailLoginService(settings)
         manager = cls(core, services=[settings, codex, hosts, state, knowledge,
-                                     records, runtime, models, integrations,
+                                     records, runtime, models, integrations, mail,
                                      learned, trajectories, observations, openrouter,
                                      skills, mcp, computer],
                       identity_key=_binding_key(core.paths))
@@ -539,7 +547,8 @@ class ManagementService:
                     (command_id, binding, time.time()),
                 )
             admitted = True
-            settings = getattr(self, "settings", None)
+            # A concurrent effect must not claim another page's settings change.
+            settings = None if method in CONCURRENT_EFFECTS else getattr(self, "settings", None)
             previous_fields = ({field["path"]: field for field in
                                 await secret_call(settings.get_fields)}
                                if settings is not None else {})
@@ -625,7 +634,11 @@ class ManagementService:
                     # Request workers can commit while management awaits an effect.
                     # Publish the entire pending prefix before advancing a subscriber
                     # cursor past it with the newer settings frame.
-                    await flush()
+                    if method == "providers.ollama.set":
+                        async with self.core._serial:
+                            await flush()
+                    else:
+                        await flush()
             return json.loads(canonical_json(answer))
         except (ValueError, TypeError, RecursionError):
             if admitted:

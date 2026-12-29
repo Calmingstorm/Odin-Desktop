@@ -4,6 +4,8 @@ import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from scripts.maintenance.phase2_suites import _matches_inherited_test
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -61,12 +63,39 @@ def test_original_inventory_and_failed_evidence_stay_honest():
     for entry in baseline["entries"]:
         if entry["classification"] != "excluded":
             digest = hashlib.sha256((ROOT / entry["path"]).read_bytes()).hexdigest()
-            assert digest == entry["sha256"]
+            assert _matches_inherited_test(entry["path"], entry["sha256"], digest)
     assert [(run["failed"], run["passed"], run["complete"])
             for run in plan["observed_failures"]] == [
                 (116, 5824, False), (259, 10169, True)]
     assert plan["status"] == "not-accepted"
     assert plan["acceptance"]["unmapped_cases_are_blockers_not_implicit_passes"]
+
+
+def test_each_group_retires_replaced_cases_and_selects_their_carriers():
+    from scripts.maintenance.phase2_plan import check_replacements
+
+    plan = json.loads((ROOT / "maintenance/qualification-plan.json").read_text())
+    accounting = json.loads((ROOT / "maintenance/case-accounting.json").read_text())
+    assert check_replacements(plan, accounting) > 0
+
+
+def test_replacement_cannot_leak_back_through_another_group():
+    import pytest
+
+    from scripts.maintenance.phase2_plan import check_replacements
+
+    old, new = "tests/test_old.py", "tests/test_desktop_odin_4461_new.py"
+    case = {"original": old + "::test_old_case[a]", "executable": new + "::test_new_case"}
+    records = {"collection_cases": [case]}
+    first = {"name": "first", "files": [old, new], "exclude_expression": "test_old_case and [a]"}
+    assert check_replacements({"groups": [first]}, records) == 1
+    for selector in (old, old + "::test_old_case", case["original"]):
+        second = {"name": "second", "files": [selector]}
+        with pytest.raises(ValueError, match="second.*test_old_case"):
+            check_replacements({"groups": [first, second]}, records)
+    first["exclude_expression"] = "test_old_case or test_new_case"
+    with pytest.raises(ValueError, match="test_new_case"):
+        check_replacements({"groups": [first]}, records)
 
 
 def test_executable_groups_preserve_native_safety_gate():

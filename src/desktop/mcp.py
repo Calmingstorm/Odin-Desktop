@@ -49,7 +49,7 @@ from .settings import address_in_file, as_saved
 METHODS = frozenset({
     "mcp.list", "mcp.status", "mcp.tools", "mcp.save", "mcp.set_enabled",
     "mcp.delete", "mcp.reconnect", "mcp.refresh_tools", "mcp.set_global_enabled",
-    "mcp.set_limits",
+    "mcp.set_limits", "mcp.cancel_start",
 })
 READ_METHODS = frozenset({"mcp.list", "mcp.status", "mcp.tools"})
 _PUBLIC_FIELDS = frozenset(MCPServerConfig.model_fields) - {"headers", "env"}
@@ -226,6 +226,7 @@ class MCPService:
                 raise MethodError("capability_unavailable", "MCP service is closed")
             await self.manager.load_desired_state(
                 enabled=self.settings.config.mcp.enabled, servers=servers,
+                wait_for_first_attempt=wait_for_first_attempt,
             )
             self._effective_limits = self.settings.config.mcp.model_copy(deep=True)
             await self.manager.start(wait_for_first_attempt=wait_for_first_attempt)
@@ -338,6 +339,20 @@ class MCPService:
                 return self._status()
             if self._closed:
                 raise MethodError("capability_unavailable", "MCP service is closed")
+            if method == "mcp.cancel_start":
+                # Only the observed attempt is in scope. This is a journalled
+                # runtime command, not a settings edit or a persistent disable.
+                startup_id = params.get("startup_id")
+                if (set(params) != {"name", "startup_id"} or not isinstance(startup_id, str)
+                        or not startup_id.strip() or len(startup_id) > 128):
+                    raise MethodError("bad_request", "Cancel requires a server and startup ID")
+                name = self._name(params)
+                self._require_server(name)
+                if not await self.manager.cancel_start(name, startup_id):
+                    raise MethodError(
+                        "stale_binding", "This MCP start is no longer active", "stale_binding",
+                    )
+                return self._as_in_file(self._status())
             if method == "mcp.tools":
                 if set(params) != {"name"}:
                     raise MethodError("bad_request", "MCP tools requires name")
@@ -413,7 +428,7 @@ class MCPService:
                         servers=servers | {name: row},
                     )
                     self._unavailable.pop(name, None)
-                    await self.manager.finish_desired_state(transition)
+                    await self._finish(transition)
                     if changed:
                         return self._status()
             self._require_server(name)
@@ -421,11 +436,18 @@ class MCPService:
                 raise MethodError(
                     "capability_unavailable", "MCP startup requires a usable keyring",
                 )
-            operation = (self.manager.reconnect_server if method == "mcp.reconnect"
-                         else self.manager.refresh_server_tools)
-            await operation(name)
+            if method == "mcp.reconnect":
+                await self.manager.reconnect_server(name, wait_for_first_attempt=False)
+            else:
+                await self.manager.refresh_server_tools(name)
             return self._status()
         return await self._mutate(method, params)
+
+    async def _finish(self, transition):
+        # Drain retirement before returning, but leave connection and discovery
+        # with the supervisor. IPC holds Core's serial lock through this call;
+        # waiting for a first answer here would also block status and Cancel.
+        await self.manager.finish_desired_state(transition, wait_for_first_attempt=False)
 
     def _require_server(self, name):
         if name not in self.settings.config.mcp.servers:
@@ -592,7 +614,9 @@ class MCPService:
             # (Odin 4.37.0). The credential fields always go in empty.
             live = self.settings.config.mcp.servers.get(path[-1])
             before = {} if live is None else live.model_dump()
-            changes = [((*path, key), item)
+            saved = self._in_file().get(name, {}) if live is not None else {}
+            changes = [((*path, key), as_saved(saved.get(key), item)
+                        if isinstance(item, list) else item)
                        for key, item in keep_placeholders(typed, value).items()
                        if key in _CREDENTIAL_FIELDS or key not in before or before[key] != item]
             if spelled_out is not None:
@@ -703,7 +727,7 @@ class MCPService:
             transition = self.manager.stage_desired_state(
                 enabled=desired.mcp.enabled, servers=runtime,
             )
-        await self.manager.finish_desired_state(transition)
+        await self._finish(transition)
         if not self._started and not revoke_unstarted:
             await self.manager.start(wait_for_first_attempt=False)
             self._started = True
@@ -790,7 +814,7 @@ class MCPService:
 
             async def finish(self):
                 if self.transition is not None:
-                    await service.manager.finish_desired_state(self.transition)
+                    await service._finish(self.transition)
                     self.transition = None
 
             async def rollback(self):
@@ -802,8 +826,8 @@ class MCPService:
                         enabled=before_enabled, servers=before_servers,
                     )
                     if pending is not None:
-                        await service.manager.finish_desired_state(pending)
-                    await service.manager.finish_desired_state(previous)
+                        await service._finish(pending)
+                    await service._finish(previous)
                     self.applied = False
 
         return PreparedMCP()

@@ -7,6 +7,7 @@ import json
 import os
 import re
 import stat
+import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -181,8 +182,10 @@ class RequestService:
         self._session_epochs = {}
         self._held_receipts = {}
         self._turn_handles = {}
+        self._retry_at = {}
         runner = getattr(engine, "runner", None)
         if runner is not None:
+            runner._record_throttle = self.record_throttle
             runner._record_tool_detail = self.record_tool_detail
             runner._assert_bound_request = self.assert_bound_request
         with store.transaction() as db:
@@ -580,6 +583,28 @@ class RequestService:
         except ConversationError as error:
             return error.response()
 
+    def record_throttle(self, message, event, source):
+        """Project wait boundaries, not ticks or provider/account details."""
+        self.assert_bound_request(message)
+        key = (message.request_id, message.generation)
+        waits = self._retry_at.get(key, {})
+        previous = min(waits.values(), default=None)
+        if event.kind == "throttle":
+            waits[source] = time.time() + event.wait_seconds
+            self._retry_at[key] = waits
+        elif event.kind == "throttle_end" and source in waits:
+            del waits[source]
+            if not waits:
+                self._retry_at.pop(key)
+        else:
+            return
+        retry_at = min(waits.values(), default=None)
+        if retry_at == previous:
+            return
+        self.events.append("request.throttle", {"kind": "request", "id": message.request_id},
+                           {"conversation_id": message.conversation_id, "request_id": key[0],
+                            "generation": key[1], "retry_at": retry_at})
+
     def snapshot(self, conversation_id):
         rows = [dict(row) for row in self.store.connection.execute(
             "SELECT * FROM desktop_requests WHERE conversation_id=? ORDER BY created_at,request_id",
@@ -618,6 +643,11 @@ class RequestService:
                 "SELECT request_id,generation FROM desktop_controls WHERE conversation_id=? "
                 "AND kind='acknowledge' AND disposition='confirmed'", (conversation_id,))}
         running = {**bind(active[0]), "started_at": active[0]["started_at"]} if active else None
+        if running:
+            waits = self._retry_at.get((running["request_id"], running["generation"]), {})
+            retry_at = min(waits.values(), default=None)
+            if retry_at is not None and retry_at > time.time():
+                running["retry_at"] = retry_at
         return {"running": running,
                 "queued": queued, "recent": terminal[-20:],
                 "unresolved": [row for row in terminal if row["unknown_effects"] and
@@ -1220,6 +1250,7 @@ class RequestService:
             found, key=lambda entry: entry[0])]
 
     def _finish(self, message, outcome):
+        self._retry_at.pop((message.request_id, message.generation), None)
         with self.store.transaction() as db:
             row = self.binding(message.conversation_id, message.request_id, message.generation)
             if row is None:

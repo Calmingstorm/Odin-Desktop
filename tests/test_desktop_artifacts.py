@@ -54,6 +54,15 @@ def test_binary_bytes_offsets_and_bounds(stores):
     assert artifacts.read(artifact["ref"], len(data), 4, owner="owner")["eof"]
 
 
+@pytest.mark.parametrize("data", [b"", b"1234"])
+def test_empty_and_zero_length_artifact_pages(stores, data):
+    _, _, artifacts, *_ = stores
+    ref = publish(artifacts, data)["ref"]
+    for offset in (0, len(data)):
+        assert artifacts.read(ref, offset, 0, owner="owner") == {
+            "data_b64": "", "size": len(data), "eof": offset == len(data)}
+
+
 def test_posted_file_keeps_owner_and_conversation_binding_not_live_scope(stores):
     _, _, artifacts, _, enabled, checks = stores
     artifact = publish(artifacts)

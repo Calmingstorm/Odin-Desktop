@@ -12,6 +12,7 @@ from src.agents.tool_cycle import execute_cycle
 from src.audit.logger import AuditLogger
 from src.audit.tool_context import _pending_observers, agent_tool_context
 from src.discord.tool_loop import ToolLoopRunner
+from src.tools.result_validator import ToolResult
 
 # Bounds for waits in these tests. Durable audit appends fsync the file and its
 # directory, so waits on them are disk-bound on a loaded CI machine
@@ -86,14 +87,14 @@ async def test_cancellation_during_durable_audit_keeps_terminal_pair(tmp_path, b
     original = runner._audit._append_durable
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def append(line):
-        entry = json.loads(line)
+    async def append(batch):
+        entry = batch[0].data
         kind = entry.get("type", "execution")
         target = {"start": "loop_tool_start", "execution": "execution", "terminal": "loop_tool"}
         if kind == target[boundary]:
             entered.set()
             await release.wait()
-        await original(line)
+        await original(batch)
 
     runner._audit._append_durable = append
     task = asyncio.create_task(invoke(runner, proxy, agent))
@@ -114,6 +115,20 @@ async def test_cancellation_during_durable_audit_keeps_terminal_pair(tmp_path, b
     assert len({entry["call_id"] for entry in entries}) == 1
     assert runner.dispatch_loop_tool_inner.await_count == 1
     assert entries[1]["status"] == entries[2]["metadata"]["status"] == "succeeded"
+
+
+async def test_dispatch_preserves_input_and_result_identity(tmp_path):
+    raw = ToolResult(output="exact\nbytes", ok=True)
+    runner, proxy, agent = harness(tmp_path, raw)
+    arguments = {"script": "sensitive input", "nested": {"token": "fixture-only"}}
+    with agent_tool_context(agent, {"id": "same-call"}):
+        returned = await runner.dispatch_loop_tool("run_script", arguments, proxy, "u")
+    assert returned is raw
+    assert runner.dispatch_loop_tool_inner.call_args.args[1] is arguments
+    assert arguments == {"script": "sensitive input", "nested": {"token": "fixture-only"}}
+    assert returned.output == "exact\nbytes"
+    # Loop teardown can no longer rely on cancelled writers waiting for disk.
+    await asyncio.wait_for(asyncio.gather(*list(_pending_observers)), DISK_BOUND)
 
 
 async def test_stop_does_not_wait_for_hung_terminal_observer(tmp_path):
@@ -166,11 +181,11 @@ async def test_stalled_start_audit_never_blocks_dispatch_completion_or_stop(tmp_
     audit_entered, release_audit, tool_entered = asyncio.Event(), asyncio.Event(), asyncio.Event()
     original_append = runner._audit._append_durable
 
-    async def blocked_append(line):
-        if json.loads(line).get("type") == "loop_tool_start":
+    async def blocked_append(batch):
+        if batch[0].data.get("type") == "loop_tool_start":
             audit_entered.set()
             await release_audit.wait()
-        await original_append(line)
+        await original_append(batch)
 
     async def tool(*args):
         tool_entered.set()

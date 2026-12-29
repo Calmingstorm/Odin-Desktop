@@ -53,9 +53,11 @@ def handler(monkeypatch, delivery_budget):
     monkeypatch.setattr(delivery, "get_delivery_budget", lambda config: delivery_budget)
     tool = FilesDocsTools.__new__(FilesDocsTools)
     tool._deps = SimpleNamespace(config=lambda: SimpleNamespace())
+    tool._resolve_host = lambda alias: ("127.0.0.1", "", "linux")
     captured = {}
 
-    async def run_on_host(host, command):
+    async def run_on_host(host, command, *, machine_reply):
+        assert machine_reply
         captured["command"] = command
         return "", 0
 
@@ -101,14 +103,14 @@ def test_the_port_prints_what_awk_prints(tmp_path, monkeypatch, name, delivery_b
                 "raw": raw_mode}))
             expected = awk_output(captured["command"])
             actual = windows_read.read_local(
-                str(path), start=start, start_label=f"n{start}", count=count, budget=budget,
+                str(path), start=start, count=count, budget=budget,
                 raw_mode=raw_mode)
             assert actual == expected, (name, start, count, budget, raw_mode)
 
 
 def test_a_missing_file_is_an_error_like_a_failed_redirect(tmp_path):
     code, output = windows_read.read_local(
-        str(tmp_path / "missing"), start=1, start_label="n1", count=10, budget=100,
+        str(tmp_path / "missing"), start=1, count=10, budget=100,
         raw_mode=False)
     assert code == 2 and "cannot open" in output
 
@@ -121,13 +123,12 @@ def test_absolute_paths_for_either_host(path, absolute):
     assert windows_read.is_absolute(path) is absolute
 
 
-def test_the_final_newline_probe(tmp_path):
+def test_the_raw_window_keeps_the_final_newline(tmp_path):
     for data, expected in ((b"", 0), (b"x", 0), (b"x\n", 1), (b"\n", 1), (b"x\r\n", 1)):
         path = tmp_path / f"f{len(data)}{expected}"
         path.write_bytes(data)
         with open(path, "rb") as stream:
-            assert windows_read._final_newline(stream) == expected
-            assert stream.tell() == 0  # rewound for the reading that follows
+            assert windows_read._window(stream, 1, 100, True) == data
         if data:
             command = f"tail -c 1 < {path} | wc -l"
             assert int(subprocess.run(["/bin/sh", "-c", command], capture_output=True,
@@ -149,29 +150,23 @@ class _Lease:
         return await factory()
 
 
-def test_read_on_host_reads_this_computer_and_sends_the_command_elsewhere(tmp_path):
+def test_read_on_host_reads_this_computer_only_while_the_lease_is_local(tmp_path):
     path = tmp_path / "notes.txt"
     path.write_bytes(b"alpha\n")
-    sent = []
-
-    async def exec_command(address, command, ssh_user, target=None):
-        sent.append(command)
-        return 0, "remote text"
 
     def executor(address, allowed=True):
-        return SimpleNamespace(_acquire_host=lambda alias: _Lease(address) if allowed else None,
-                               _exec_command=exec_command)
+        return SimpleNamespace(_acquire_host=lambda alias: _Lease(address) if allowed else None)
 
     async def read(fake, target):
         return await windows_read.read_on_host(
-            fake, "host", "awk ...", path=str(target), start=1, start_label="n1", count=10,
+            fake, "host", path=str(target), start=1, count=10,
             budget=1000, raw_mode=False)
 
     assert asyncio.run(read(executor("127.0.0.1"), path)) == ("1: alpha\n\n[returned 1-1]", 0)
     text, code = asyncio.run(read(executor("localhost"), tmp_path / "missing"))
     assert code == 2 and text.startswith("Command failed (exit 2):\nread_file: cannot open ")
-    assert asyncio.run(read(executor("192.0.2.10"), path)) == ("remote text", 0)
-    assert sent == ["awk ..."]
+    assert asyncio.run(read(executor("192.0.2.10"), path)) == (
+        "Host changed before read_file: host", 1)
     assert asyncio.run(read(executor("127.0.0.1", allowed=False), path)) == (
         "Unknown or disallowed host: host")
 

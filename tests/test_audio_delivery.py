@@ -290,7 +290,7 @@ async def test_cancelled_turn_releases_media_even_in_inherited_task_context(deco
 
 
 async def test_optional_store_failure_does_not_stop_housekeeping(monkeypatch):
-    manager = SimpleNamespace(maybe_cleanup=lambda: None)
+    manager = SimpleNamespace(maybe_cleanup=lambda: None, _sound_dir=None)
     monkeypatch.setattr(asyncio, "sleep", AsyncMock(side_effect=[None, asyncio.CancelledError()]))
     with pytest.raises(asyncio.CancelledError):
         await Housekeeping._run_timer(manager, 1)
@@ -303,8 +303,12 @@ def test_gateway_rejects_stale_client_and_retention_is_optional(monkeypatch):
     monkeypatch.setattr(store, "configure_audio_store", fail)
     fake = FakeLLM([])
     fake.audio_enabled = lambda: True
-    bot = make_bot(fake_llm=fake)
+    fake.auth = SimpleNamespace(is_configured=lambda: True)
+    bot = make_bot(fake_llm=fake, config_overrides={"openai_codex": {"enabled": True}})
     bot.llm_gateway.wire_callbacks()
     assert fake.audio_enabled()
+    fake.auth.is_configured = lambda: False
+    assert not fake.audio_enabled()
+    fake.auth.is_configured = lambda: True
     bot.llm_gateway.codex_client = FakeLLM([])
     assert not fake.audio_enabled()

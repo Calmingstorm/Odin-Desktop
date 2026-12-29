@@ -33,6 +33,15 @@ describe('bridge request validation', () => {
     expect(parseRequest(MANAGEMENT_SCHEMAS.mcpSave, { name: 'harmless', create: true, command: '/bin/true' }).ok).toBe(true)
   })
 
+  it('binds startup cancellation to one named attempt, not a settings revision', () => {
+    const schema = MANAGEMENT_SCHEMAS.mcpCancelStart
+    const attempt = { name: 'local', startup_id: uuid }
+    expect(parseRequest(schema, attempt)).toEqual({ ok: true, value: attempt })
+    expect(parseRequest(schema, { name: 'local' }).ok).toBe(false)
+    expect(parseRequest(schema, { ...attempt, startup_id: '' }).ok).toBe(false)
+    expect(parseRequest(schema, { ...attempt, expected_revision: '1' }).ok).toBe(false)
+  })
+
   it('accepts real reconcile without adding a fixture acknowledgment requirement', () => {
     const input = { session_id: 'retained-session', generation: 3 }
     expect(parseRequest(MANAGEMENT_SCHEMAS.computerReconcile, input)).toEqual({ ok: true, value: input })
@@ -130,6 +139,17 @@ describe('review round 1: no limits Odin does not have', () => {
 })
 
 describe('management methods', () => {
+  it('accepts the list alias suffix even when the original name filled the old IPC limit', () => {
+    for (const schema of [MANAGEMENT_SCHEMAS.listsGet, MANAGEMENT_SCHEMAS.listsDelete]) {
+      const request = { name: `${'a'.repeat(200)} (2)` }
+      expect(schema.parse(request)).toEqual(request)
+      const scoped = { ...request, list_name: 'a'.repeat(200), scope: 'personal' }
+      expect(schema.parse(scoped)).toEqual(scoped)
+      expect(schema.safeParse({ ...request, scope: 'personal' }).success).toBe(false)
+      expect(schema.safeParse({ name: '' }).success).toBe(false)
+    }
+  })
+
   it('give every bridge method its own channel, one core method and its own strict schema', () => {
     const names = Object.keys(MANAGEMENT)
     expect(Object.keys(MANAGEMENT_SCHEMAS).sort()).toEqual([...names].sort())
@@ -176,8 +196,24 @@ describe('hosts and schedules bridge methods', () => {
     expect(parseRequest(MANAGEMENT_SCHEMAS.hostsSettings, { default_host: '' }).ok).toBe(true)
   })
 
+  it('takes Windows SSH account names without relaxing POSIX or shortening Unicode names', () => {
+    const accepts = (ssh_user: string, os: string) => parseRequest(MANAGEMENT_SCHEMAS.hostsPrepare, {
+      alias: 'pc', address: 'pc.example.invalid', trust_mode: 'pinned', os, ssh_user
+    }).ok
+    for (const os of ['linux', 'macos', 'windows']) expect(accepts('build-', os)).toBe(true)
+    for (const user of ['Zoë Müller', 'DOMAIN/ops', 'DOMAIN\\Zoë Müller', '用户', '𐐀'.repeat(64)]) {
+      expect(accepts(user, 'windows')).toBe(true)
+      expect(accepts(user, 'linux')).toBe(false)
+      expect(accepts(user, 'macos')).toBe(false)
+    }
+    for (const user of ['-opt', 'a@b', '/ops', 'a\\b\\c', 'a;b', 'a\nb', '𐐀'.repeat(65)]) {
+      expect(accepts(user, 'windows')).toBe(false)
+    }
+  })
+
   it('names the action when a schedule is created, and never when it is changed', () => {
     expect(parseRequest(MANAGEMENT_SCHEMAS.schedulesSave, { description: 'x', action: 'check', cron: '0 9 * * *' }).ok).toBe(true)
+    expect(parseRequest(MANAGEMENT_SCHEMAS.schedulesSave, { description: 'x', action: 'digest', channel_id: 'c1', cron: '0 9 * * *' }).ok).toBe(true)
     expect(parseRequest(MANAGEMENT_SCHEMAS.schedulesSave, { id: 'ab12cd34', description: 'y', paused: true }).ok).toBe(true)
     expect(parseRequest(MANAGEMENT_SCHEMAS.schedulesSave, { id: 'ab12cd34', action: 'reminder' }).ok).toBe(false)
     expect(parseRequest(MANAGEMENT_SCHEMAS.schedulesSave, { description: 'x', paused: true }).ok).toBe(false)

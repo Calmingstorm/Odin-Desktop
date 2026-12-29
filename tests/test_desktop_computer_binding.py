@@ -670,6 +670,47 @@ async def test_start_readiness_and_close_are_inert_idempotent(management_graph):
 
 
 @pytest.mark.asyncio
+async def test_x11_keyboard_warning_is_advisory_and_tracks_the_latest_probe(management_graph, monkeypatch):
+    g = management_graph
+    monkeypatch.setenv("DISPLAY", ":177")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    child = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b'["fixture"]', None)),
+                            wait=AsyncMock())
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=child))
+    missing = "libxkbcommon_x11_missing"
+    backend = SimpleNamespace(
+        start=AsyncMock(side_effect=[
+            {"ok": True, "input_limits": {"keyboard_blocker": missing}},
+            {"ok": True, "input_limits": {"keyboard_blocker": "private loader detail"}},
+            {"ok": True, "input_limits": {"keyboard_blocker": missing}},
+            {"ok": True, "input_limits": {}},
+        ]),
+        detach=AsyncMock(return_value={"stopped": True, "released": True, "no_inflight_input": True}),
+    )
+    monkeypatch.setattr("src.computer.runtime.x11_attached.X11AttachedBackend", Mock(return_value=backend))
+    g.service._integration = SimpleNamespace(settings=SimpleNamespace(), _backend=g.backend, close=AsyncMock())
+    await g.service.start()
+    for i, expected in enumerate((missing, None, missing, None)):
+        if i:
+            await g.service._prepare_x11(True)
+        result = await g.service.handle("computer.status", {})
+        assert result["session"] is None
+        readiness = result["readiness"]
+        assert readiness["foreground_available"] and readiness["input_supported"]
+        assert readiness["reason"] == "available_on_x11" and readiness["dispatch"] == "x11"
+        if expected:
+            assert readiness["keyboard_blocker"] == expected
+        else:
+            assert "keyboard_blocker" not in readiness
+    await g.service._prepare_x11(False)
+    assert not g.service.published_available
+    assert "keyboard_blocker" not in g.service.readiness()
+    g.backend.assert_not_called()
+    await g.service.close()
+
+
+@pytest.mark.asyncio
 async def test_rejects_payload_identity_forged_owner_and_missing_auth(management_graph):
     g = management_graph
     await g.service.start()

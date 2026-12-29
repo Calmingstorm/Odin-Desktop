@@ -362,6 +362,45 @@ async def test_async_owner_rejects_interleaved_sync_writer(service):
 
 
 @pytest.mark.asyncio
+async def test_ollama_save_rechecks_revision_after_dns(service, monkeypatch):
+    path = service.paths.config_file
+    edited = path.read_text() + "timezone: Europe/Paris\n"
+    monkeypatch.setenv("OLLAMA_HOST", "http://ollama.test:11434")
+    lookups = []
+
+    async def lookup(validate, url):
+        lookups.append(url)
+        path.write_text(edited)
+        return url
+
+    monkeypatch.setattr("src.desktop.settings.run_dns", lookup)
+    service.owners["providers.ollama.set"] = lambda *args: pytest.fail("stale save applied")
+    with pytest.raises(MethodError) as error:
+        await save(service, "providers.ollama.set", [
+            {"path": "ollama.base_url", "value": "${OLLAMA_HOST}"},
+        ])
+    assert error.value.code == "stale_binding"
+    assert lookups == ["http://ollama.test:11434"]
+    assert path.read_text() == edited
+    assert service.config.ollama.base_url != lookups[0]
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+async def test_ollama_public_url_refused_before_write_on_both_paths(service, monkeypatch, grouped):
+    monkeypatch.setenv("OLLAMA_HOST", "https://8.8.8.8")
+    path, value = ("ollama", "base_url"), "${OLLAMA_HOST}"
+    if grouped:
+        path, value = ("ollama",), {"base_url": value}
+    method = "providers.ollama.set"
+    before = service.paths.config_file.read_bytes(), service.revision
+    with pytest.raises(MethodError, match="local/private endpoint"):
+        service.save_changes([(path, value)], method=method)
+    with pytest.raises(MethodError, match="local/private endpoint"):
+        await save(service, method, [{"path": ".".join(path), "value": value}])
+    assert (service.paths.config_file.read_bytes(), service.revision) == before
+
+
+@pytest.mark.asyncio
 async def test_route_specific_validation_and_restart_only_save(service):
     service.owners["providers.ollama.set"] = lambda *args: True
     for path, value in [("ollama.timeout", 3601), ("ollama.base_url", "https://8.8.8.8")]:

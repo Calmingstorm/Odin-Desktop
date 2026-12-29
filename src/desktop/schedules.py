@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from croniter import croniter
 
-from ..scheduler.scheduler import _next_local_run
+from ..scheduler.scheduler import preview_cron
 from .conversations import ConversationError
 
 CREATE_FIELDS = frozenset({"description", "action", "channel_id", "cron", "run_at",
@@ -67,16 +67,15 @@ class ScheduleService:
             if not isinstance(expression, str) or not croniter.is_valid(expression):
                 return {"valid": False, "next_runs": []}
             try:
-                start = datetime.now(ZoneInfo(zone.strip()) if zone else UTC)
+                clock = ZoneInfo(zone.strip()) if zone else UTC
             except (ZoneInfoNotFoundError, ValueError):
                 raise ValueError(f"Unknown time zone: {zone.strip()}") from None
-            # The scheduler's own selection, one run after another, so the preview
-            # never shows a run the scheduler skips (a fixed-time job's second copy
-            # of a repeated local hour, Odin 4.20.0).
-            runs, base = [], start
-            for _ in range(5):
-                base = _next_local_run(expression, base)
-                runs.append(base.isoformat())
+            try:
+                upcoming = preview_cron(expression, zone.strip() if zone else None)
+            except ValueError:
+                return {"valid": False, "next_runs": []}
+            # Desktop's IPC contract carries the selected zone's local offsets.
+            runs = [datetime.fromisoformat(run).astimezone(clock).isoformat() for run in upcoming]
             return {"valid": True, "next_runs": runs}
         if method == "schedules.history":
             id = params.get("id")

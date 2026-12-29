@@ -59,6 +59,7 @@ describe('window hardening policy (never limits Odin itself)', () => {
   it('has a CSP with no inline or remote script and no network', () => {
     expect(CONTENT_SECURITY_POLICY).toContain("script-src 'self'")
     expect(CONTENT_SECURITY_POLICY).toContain("connect-src 'none'")
+    expect(CONTENT_SECURITY_POLICY.split('; ').filter((rule) => rule.startsWith('media-src'))).toEqual(["media-src 'self' blob:"])
     expect(CONTENT_SECURITY_POLICY).not.toMatch(/unsafe-(inline|eval)/)
   })
 

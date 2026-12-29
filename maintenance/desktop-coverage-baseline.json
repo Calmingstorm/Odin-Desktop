@@ -6,6 +6,11 @@
         "missing": 0,
         "total": 28
       },
+      "app/src/main/app-menu.ts": {
+        "covered": 8,
+        "missing": 0,
+        "total": 8
+      },
       "app/src/main/appearance.ts": {
         "covered": 11,
         "missing": 0,
@@ -86,6 +91,11 @@
         "missing": 0,
         "total": 12
       },
+      "app/src/main/microphone.ts": {
+        "covered": 19,
+        "missing": 0,
+        "total": 19
+      },
       "app/src/main/native-notifications.ts": {
         "covered": 33,
         "missing": 0,
@@ -135,6 +145,26 @@
         "covered": 1,
         "missing": 0,
         "total": 1
+      },
+      "app/src/main/platform/macos-autostart.ts": {
+        "covered": 10,
+        "missing": 0,
+        "total": 10
+      },
+      "app/src/main/platform/macos-launch.ts": {
+        "covered": 21,
+        "missing": 0,
+        "total": 21
+      },
+      "app/src/main/platform/macos-paths.ts": {
+        "covered": 24,
+        "missing": 3,
+        "total": 27
+      },
+      "app/src/main/platform/macos.ts": {
+        "covered": 7,
+        "missing": 0,
+        "total": 7
       },
       "app/src/main/platform/windows-autostart.ts": {
         "covered": 8,
@@ -231,6 +261,11 @@
         "missing": 0,
         "total": 4
       },
+      "app/src/renderer/src/bridge.ts": {
+        "covered": 12,
+        "missing": 0,
+        "total": 12
+      },
       "app/src/renderer/src/capability.ts": {
         "covered": 7,
         "missing": 0,
@@ -250,6 +285,16 @@
         "covered": 55,
         "missing": 7,
         "total": 62
+      },
+      "app/src/renderer/src/components/AgentCandidates.vue": {
+        "covered": 68,
+        "missing": 0,
+        "total": 68
+      },
+      "app/src/renderer/src/components/ArtifactAudio.vue": {
+        "total": 33,
+        "covered": 33,
+        "missing": 0
       },
       "app/src/renderer/src/components/AttachmentTray.vue": {
         "covered": 18,
@@ -275,6 +320,11 @@
         "covered": 279,
         "missing": 2,
         "total": 281
+      },
+      "app/src/renderer/src/components/CodexSignIn.vue": {
+        "covered": 17,
+        "missing": 0,
+        "total": 17
       },
       "app/src/renderer/src/components/CommandPalette.vue": {
         "covered": 5,
@@ -511,6 +561,16 @@
         "missing": 0,
         "total": 22
       },
+      "app/src/renderer/src/provider-setup.ts": {
+        "covered": 6,
+        "missing": 0,
+        "total": 6
+      },
+      "app/src/renderer/src/retry-wait.ts": {
+        "total": 14,
+        "covered": 14,
+        "missing": 0
+      },
       "app/src/renderer/src/schedule-form.ts": {
         "covered": 94,
         "missing": 6,
@@ -595,6 +655,11 @@
         "covered": 237,
         "missing": 8,
         "total": 245
+      },
+      "app/src/renderer/src/stores/recorder.ts": {
+        "covered": 85,
+        "missing": 2,
+        "total": 87
       },
       "app/src/renderer/src/stores/records.ts": {
         "covered": 108,
@@ -710,70 +775,104 @@
         "covered": 45,
         "missing": 0,
         "total": 45
-      },
-      "app/src/renderer/src/bridge.ts": {
-        "covered": 12,
-        "missing": 0,
-        "total": 12
-      },
-      "app/src/renderer/src/provider-setup.ts": {
-        "covered": 6,
-        "missing": 0,
-        "total": 6
-      },
-      "app/src/renderer/src/components/AgentCandidates.vue": {
-        "covered": 68,
-        "missing": 0,
-        "total": 68
-      },
-      "app/src/renderer/src/components/CodexSignIn.vue": {
-        "covered": 17,
-        "missing": 0,
-        "total": 17
-      },
-      "app/src/main/app-menu.ts": {
-        "covered": 8,
-        "missing": 0,
-        "total": 8
-      },
-      "app/src/main/platform/macos-autostart.ts": {
-        "covered": 10,
-        "missing": 0,
-        "total": 10
-      },
-      "app/src/main/platform/macos-launch.ts": {
-        "covered": 21,
-        "missing": 0,
-        "total": 21
-      },
-      "app/src/main/platform/macos-paths.ts": {
-        "covered": 24,
-        "missing": 3,
-        "total": 27
-      },
-      "app/src/main/platform/macos.ts": {
-        "covered": 7,
-        "missing": 0,
-        "total": 7
-      },
-      "app/src/main/microphone.ts": {
-        "covered": 19,
-        "missing": 0,
-        "total": 19
-      },
-      "app/src/renderer/src/stores/recorder.ts": {
-        "covered": 85,
-        "missing": 2,
-        "total": 87
       }
     },
     "total": {
-      "covered": 8611,
+      "covered": 8658,
       "missing": 335,
-      "total": 8946
+      "total": 8993
     }
   },
-  "exceptions": {},
+  "exceptions": {
+    "src/tools/windows_host/on_pc/apart.py": {
+      "category": "real_hardware",
+      "lines": [13, 20, 23, 24, 25],
+      "reason": "This program is sent to and runs only on the Windows PC. The release check over SSH on a real Windows PC tests whether the child survives disconnection."
+    },
+    "src/tools/windows_host/on_pc/run_jobs.py": {
+      "category": "real_hardware",
+      "lines": [
+        24, 64, 65, 91, 96, 97, 98, 99, 100, 101, 102, 103, 113, 114, 115, 116, 117, 118, 119,
+        121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 138,
+        139, 140, 141, 142, 204, 205, 213, 214, 215, 216, 217, 218, 219, 221, 222, 223, 224,
+        225, 226, 227, 229, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 246, 247,
+        248, 249, 250, 253, 288, 289, 310, 312, 313, 321, 323, 324, 326, 331, 332, 333, 334,
+        335, 336, 337, 338, 339, 340, 341, 342, 343
+      ],
+      "reason": "This program is sent to and runs only on the Windows PC. The release check over SSH on a real Windows PC exercises background jobs and their input, output and lifetime."
+    },
+    "src/tools/windows_host/on_pc/run_once.py": {
+      "category": "real_hardware",
+      "lines": [
+        24, 73, 74, 75, 80, 81, 82, 83, 84, 85, 93, 94, 97, 98, 103, 104, 106, 108, 109, 110,
+        111, 112, 113, 114, 115, 116, 117, 120, 121, 123, 127, 128, 129, 130, 131, 132, 133,
+        137, 141, 142, 166, 167, 168, 169, 170, 173, 174, 175, 179, 180, 181, 182, 183, 184,
+        187, 188, 189, 190, 193, 194, 195, 196, 197, 202, 203, 204, 205, 206, 207, 208, 209,
+        210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 225, 229,
+        230, 231, 232, 233
+      ],
+      "reason": "This program is sent to and runs only on the Windows PC. The release check over SSH on a real Windows PC exercises PowerShell execution and process cleanup."
+    },
+    "src/tools/windows_host/on_pc/win32.py": {
+      "category": "real_hardware",
+      "lines": [
+        382, 383, 402, 419, 420, 421, 422, 424, 428, 429, 431, 432, 433, 434, 435, 437, 438,
+        440, 445, 446, 447, 448, 449, 451, 453, 460, 469, 474, 475, 476, 477, 478, 480, 485,
+        486, 487, 488, 497, 504, 505, 509, 512, 513, 515, 518, 519, 520, 523, 526, 535, 536,
+        537, 538, 542, 543, 546, 547, 548, 549, 550, 552, 553, 554, 555, 556, 557, 558, 559,
+        560, 561, 562, 563, 564, 565, 568, 569, 572, 577, 582, 583, 586, 587, 593, 594, 595,
+        599, 600, 602, 607, 608, 609, 610, 611, 612, 613, 614, 615, 616, 617, 618, 619, 620,
+        621, 625, 626, 627, 631, 635, 639, 640, 641, 642, 643, 644, 645, 646, 687, 689, 702,
+        703, 705, 706, 707, 708, 709, 713, 714, 720, 721, 725, 726, 728, 732, 733, 734, 735,
+        737, 741, 742, 743, 744, 746, 753, 754, 755, 757, 758, 759, 760
+      ],
+      "reason": "This text is sent to and runs only on the Windows PC; the Windows job measures its byte-identical twin src/desktop/platform/win32.py natively. The release check exercises the remote copy over SSH on a real Windows PC."
+    },
+    "src/tools/windows_host/on_pc/windows_dirfd.py": {
+      "category": "real_hardware",
+      "lines": [
+        49, 64, 68, 69, 74, 75, 77, 78, 79, 80, 82, 88, 89, 94, 95, 99, 100, 107, 108, 109,
+        110, 111, 118, 123, 127, 199, 200, 204, 218, 219, 220, 221, 222, 223, 224, 225, 226,
+        227, 228, 229, 230, 234, 235, 236, 237, 241, 243, 244, 245, 246, 247, 248, 249, 250,
+        251, 253, 254, 255, 256, 257, 258, 259, 260, 262, 264, 266, 267, 268, 269, 270, 271,
+        272, 273, 275, 276, 277, 278, 281, 282, 283, 284, 285, 286, 287, 289, 290, 292, 293,
+        294, 296, 297, 298, 301, 302, 303, 304, 305, 306, 307, 308, 309, 317, 318, 319, 320,
+        321, 323, 324, 325, 326, 327, 328, 329, 330, 332, 333, 334, 335, 344, 349, 350, 351,
+        352, 353, 361, 363, 364, 365, 366, 367, 368, 369, 377, 392, 432, 433, 434, 437, 438,
+        439, 440, 442, 443, 444, 445, 450, 451, 452, 453, 459, 460, 461, 462, 463, 465, 466,
+        467, 468, 470, 473, 474, 475, 476, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491,
+        492, 499, 500, 508, 512, 521, 523, 524, 525, 530, 539, 543, 544, 561, 563, 564, 565,
+        566, 567, 568, 569, 576, 578, 579, 580, 581, 582, 583, 584, 585, 586, 587, 596, 597,
+        602, 603, 604, 605, 607, 612, 613
+      ],
+      "reason": "This text is sent to and runs only on the Windows PC; the Windows job measures its pinned twin src/desktop/platform/windows_dirfd.py natively. The release check exercises the remote copy over SSH on a real Windows PC."
+    },
+    "src/tools/windows_host/on_pc/windows_files.py": {
+      "category": "real_hardware",
+      "lines": [
+        41, 51, 62, 66, 71, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99,
+        100, 104, 108, 109, 110, 111, 115, 126, 127, 128, 129, 130, 131, 132, 137, 138, 139,
+        140, 141, 142, 143, 144, 145, 151, 153, 154, 155, 161, 162, 163, 164, 165, 166, 170,
+        171, 175, 176, 182, 183, 187, 188, 189, 190, 192, 196, 197, 198, 199, 200, 201, 202,
+        204, 205, 206, 207, 208, 209, 210, 212, 213, 214, 215, 216, 217, 235, 236, 237, 238,
+        239, 240, 241, 242, 243, 244, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256,
+        257, 258, 259, 260, 261, 262, 263, 264, 265, 269, 272, 273, 274, 277, 278, 281, 284,
+        288, 289, 290, 291, 296, 297, 298, 300, 313, 317, 318, 319, 320, 321, 326, 327, 328,
+        335, 336, 337, 338, 339, 340, 341, 342, 343, 344, 345, 346, 347, 348, 359, 360, 361,
+        362, 363, 364, 365, 367, 368, 369, 370, 373, 374, 375, 376, 377, 378, 387, 391, 392,
+        393, 394, 395, 396, 397, 398, 399, 404, 405, 406, 411, 412, 413, 414, 415, 424, 425,
+        426, 427, 428, 429, 430, 431, 432, 433, 434, 439, 440, 441, 445, 446, 451, 452, 456,
+        457, 458, 459, 460, 461, 462, 463, 465, 474, 475, 477, 478, 482, 483, 484, 488, 489,
+        490, 491, 493, 503, 504, 505, 510, 511, 512, 513, 514, 515, 516, 517, 518, 519, 520,
+        521, 522, 523, 524, 525, 526, 527, 528, 530, 536, 537, 538, 539, 540, 541, 542, 543,
+        544, 546, 547, 552, 553, 554, 556, 560, 561, 562, 563, 564, 565, 566, 567, 569, 573,
+        577, 578, 588, 589, 590, 591, 592, 593, 594, 595, 596, 598, 599, 600, 602, 607, 608,
+        609, 610, 613, 614, 615, 616, 617, 618, 619, 620, 621, 622, 623, 624, 625, 626, 627,
+        629
+      ],
+      "reason": "This text is sent to and runs only on the Windows PC; the Windows job measures its pinned twin src/desktop/platform/windows_files.py natively. The release check exercises the remote copy over SSH on a real Windows PC."
+    }
+  },
   "python": {
     "files": {
       "src/__init__.py": {
@@ -1281,6 +1380,16 @@
         "missing": 8,
         "total": 390
       },
+      "src/config/collection_text.py": {
+        "total": 239,
+        "covered": 236,
+        "missing": 3
+      },
+      "src/config/env_text.py": {
+        "total": 128,
+        "covered": 126,
+        "missing": 2
+      },
       "src/config/environment.py": {
         "covered": 258,
         "missing": 38,
@@ -1481,6 +1590,11 @@
         "missing": 6,
         "total": 189
       },
+      "src/desktop/mail.py": {
+        "total": 31,
+        "covered": 30,
+        "missing": 1
+      },
       "src/desktop/management.py": {
         "covered": 396,
         "missing": 42,
@@ -1645,6 +1759,11 @@
         "covered": 492,
         "missing": 29,
         "total": 521
+      },
+      "src/desktop/skill_install.py": {
+        "total": 128,
+        "covered": 115,
+        "missing": 13
       },
       "src/desktop/skills.py": {
         "covered": 178,
@@ -1811,6 +1930,11 @@
         "missing": 8,
         "total": 107
       },
+      "src/discord/native_tools/sound.py": {
+        "total": 119,
+        "covered": 119,
+        "missing": 0
+      },
       "src/discord/prompts.py": {
         "covered": 163,
         "missing": 6,
@@ -1875,6 +1999,11 @@
         "covered": 79,
         "missing": 64,
         "total": 143
+      },
+      "src/dns.py": {
+        "total": 30,
+        "covered": 30,
+        "missing": 0
       },
       "src/error_presentation.py": {
         "covered": 46,
@@ -1985,6 +2114,16 @@
         "covered": 86,
         "missing": 2,
         "total": 88
+      },
+      "src/llm/codex_refusal.py": {
+        "total": 75,
+        "covered": 75,
+        "missing": 0
+      },
+      "src/llm/codex_throttle.py": {
+        "total": 105,
+        "covered": 105,
+        "missing": 0
       },
       "src/llm/compatible_presets.py": {
         "covered": 6,
@@ -2566,6 +2705,11 @@
         "missing": 1,
         "total": 352
       },
+      "src/tools/mail_html.py": {
+        "total": 547,
+        "covered": 547,
+        "missing": 0
+      },
       "src/tools/mcp/__init__.py": {
         "covered": 4,
         "missing": 0,
@@ -2701,6 +2845,36 @@
         "missing": 224,
         "total": 851
       },
+      "src/tools/sound/__init__.py": {
+        "total": 6,
+        "covered": 6,
+        "missing": 0
+      },
+      "src/tools/sound/files.py": {
+        "total": 92,
+        "covered": 92,
+        "missing": 0
+      },
+      "src/tools/sound/library.py": {
+        "total": 107,
+        "covered": 105,
+        "missing": 2
+      },
+      "src/tools/sound/openai_backend.py": {
+        "total": 247,
+        "covered": 242,
+        "missing": 5
+      },
+      "src/tools/sound/service.py": {
+        "total": 381,
+        "covered": 371,
+        "missing": 10
+      },
+      "src/tools/sound/voices.py": {
+        "total": 75,
+        "covered": 74,
+        "missing": 1
+      },
       "src/tools/ssh.py": {
         "covered": 281,
         "missing": 3,
@@ -2730,6 +2904,71 @@
         "covered": 102,
         "missing": 0,
         "total": 102
+      },
+      "src/tools/windows_host/__init__.py": {
+        "total": 7,
+        "covered": 7,
+        "missing": 0
+      },
+      "src/tools/windows_host/calls.py": {
+        "total": 97,
+        "covered": 97,
+        "missing": 0
+      },
+      "src/tools/windows_host/on_pc/apart.py": {
+        "total": 11,
+        "covered": 6,
+        "missing": 5
+      },
+      "src/tools/windows_host/on_pc/run_jobs.py": {
+        "total": 244,
+        "covered": 148,
+        "missing": 96
+      },
+      "src/tools/windows_host/on_pc/run_once.py": {
+        "total": 146,
+        "covered": 54,
+        "missing": 92
+      },
+      "src/tools/windows_host/on_pc/win32.py": {
+        "total": 420,
+        "covered": 271,
+        "missing": 149
+      },
+      "src/tools/windows_host/on_pc/windows_dirfd.py": {
+        "total": 401,
+        "covered": 187,
+        "missing": 214
+      },
+      "src/tools/windows_host/on_pc/windows_files.py": {
+        "total": 385,
+        "covered": 74,
+        "missing": 311
+      },
+      "src/tools/windows_host/on_pc/windows_patch.py": {
+        "total": 45,
+        "covered": 36,
+        "missing": 9
+      },
+      "src/tools/windows_host/transport.py": {
+        "total": 232,
+        "covered": 232,
+        "missing": 0
+      },
+      "src/tools/windows_host/windows_read.py": {
+        "total": 120,
+        "covered": 120,
+        "missing": 0
+      },
+      "src/tools/windows_host/windows_safety.py": {
+        "total": 536,
+        "covered": 527,
+        "missing": 9
+      },
+      "src/tools/windows_host/windows_validate.py": {
+        "total": 35,
+        "covered": 34,
+        "missing": 1
       },
       "src/tools/workspace.py": {
         "covered": 146,
@@ -2928,9 +3167,9 @@
       }
     },
     "total": {
-      "covered": 66234,
-      "missing": 10189,
-      "total": 76423
+      "covered": 70064,
+      "missing": 11109,
+      "total": 81173
     }
   },
   "schema_version": 1,
@@ -2993,6 +3232,7 @@
     "app/src/renderer/src/code-copy.ts",
     "app/src/renderer/src/commands.ts",
     "app/src/renderer/src/components/AgentCandidates.vue",
+    "app/src/renderer/src/components/ArtifactAudio.vue",
     "app/src/renderer/src/components/AttachmentTray.vue",
     "app/src/renderer/src/components/AvatarPicker.vue",
     "app/src/renderer/src/components/ChatStatus.vue",
@@ -3049,6 +3289,7 @@
     "app/src/renderer/src/mcp-form.ts",
     "app/src/renderer/src/model-picker.ts",
     "app/src/renderer/src/provider-setup.ts",
+    "app/src/renderer/src/retry-wait.ts",
     "app/src/renderer/src/schedule-form.ts",
     "app/src/renderer/src/schedule-observations.ts",
     "app/src/renderer/src/schedule-time.ts",
@@ -3092,6 +3333,8 @@
     "app/src/shared/api.ts",
     "app/src/shared/plain-text.ts",
     "app/src/shared/report-text.ts",
+    "src/config/collection_text.py",
+    "src/config/env_text.py",
     "src/desktop/__init__.py",
     "src/desktop/artifacts.py",
     "src/desktop/attachments.py",
@@ -3116,6 +3359,7 @@
     "src/desktop/learned_context.py",
     "src/desktop/lifecycle.py",
     "src/desktop/local_client.py",
+    "src/desktop/mail.py",
     "src/desktop/management.py",
     "src/desktop/mcp.py",
     "src/desktop/model_settings.py",
@@ -3191,6 +3435,7 @@
     "src/desktop/services.py",
     "src/desktop/session_end.py",
     "src/desktop/settings.py",
+    "src/desktop/skill_install.py",
     "src/desktop/skills.py",
     "src/desktop/ssh_pool.py",
     "src/desktop/ssh_sockets.py",
@@ -3204,7 +3449,31 @@
     "src/desktop/work.py",
     "src/desktop/workspace_diagnostics.py",
     "src/desktop/x11_probe.py",
-    "src/tools/binary_read.py"
+    "src/discord/native_tools/sound.py",
+    "src/dns.py",
+    "src/llm/codex_refusal.py",
+    "src/llm/codex_throttle.py",
+    "src/tools/binary_read.py",
+    "src/tools/mail_html.py",
+    "src/tools/sound/__init__.py",
+    "src/tools/sound/files.py",
+    "src/tools/sound/library.py",
+    "src/tools/sound/openai_backend.py",
+    "src/tools/sound/service.py",
+    "src/tools/sound/voices.py",
+    "src/tools/windows_host/__init__.py",
+    "src/tools/windows_host/calls.py",
+    "src/tools/windows_host/on_pc/apart.py",
+    "src/tools/windows_host/on_pc/run_jobs.py",
+    "src/tools/windows_host/on_pc/run_once.py",
+    "src/tools/windows_host/on_pc/win32.py",
+    "src/tools/windows_host/on_pc/windows_dirfd.py",
+    "src/tools/windows_host/on_pc/windows_files.py",
+    "src/tools/windows_host/on_pc/windows_patch.py",
+    "src/tools/windows_host/transport.py",
+    "src/tools/windows_host/windows_read.py",
+    "src/tools/windows_host/windows_safety.py",
+    "src/tools/windows_host/windows_validate.py"
   ],
   "windows": {
     "files": {

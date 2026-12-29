@@ -1,6 +1,7 @@
 """Root surface strip and upstream safety-byte preservation."""
 
 import ast
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -26,11 +27,14 @@ def test_containment_finalizers_are_source_identical():
     old = functions(baseline("src/__main__.py"))
     new = functions((ROOT / "src/__main__.py").read_text())
     for name in (
-        "_enable_process_containment", "_safe_repr", "_finalize_loop",
+        "_enable_process_containment", "_safe_repr",
         "_FinalizeWatchdog", "_arm_finalize_watchdog", "_disarm_finalize_watchdog",
         "_finalize_and_exit", "_emergency_exit",
     ):
         assert new[name] == old[name], name
+    # Exact Odin 4.46.1 function: drain audit observers and join DNS workers.
+    assert hashlib.sha256(new["_finalize_loop"].encode()).hexdigest() == (
+        "393a2e9806992566e87356700a4b21a06c8a9aaf0f6a3225d3049f7daaaba339")
 
 
 def test_response_guard_only_approved_wording_changes():
@@ -285,9 +289,14 @@ def test_retained_neutral_modules_byte_identical(path):
         substitutions = (
             ("session prune.\n", "session prune, and checked on a timer started with the "
              "application.\n"),
-            ("import time\n", "import asyncio\nimport time\n"),
+            ("import time\n", "import asyncio\nimport sqlite3\nimport time\n"),
+            ("from collections.abc import Callable\n",
+             "from collections.abc import Callable\nfrom pathlib import Path\n"),
+            ("        window_observer=None,\n",
+             "        window_observer=None,\n        sound_dir: Path | None = None,\n"),
             ("        self._window_observer = window_observer\n",
              "        self._window_observer = window_observer\n"
+             "        self._sound_dir = sound_dir\n"
              "        self._timer: asyncio.Task | None = None\n"),
             ("    def maybe_cleanup(self) -> None:\n",
              "    def start(self, tick_seconds: float = 60.0) -> None:\n"
@@ -359,7 +368,40 @@ def test_retained_neutral_modules_byte_identical(path):
         for before, after in edits.get(path, ()):
             assert expected.count(before) == 1, (path, before)
             expected = expected.replace(before, after, 1)
-    assert (ROOT / source).read_text() == expected
+    if path == "housekeeping":
+        # Sound expiry is always bound to the profile, never the current directory.
+        after_audio = '                log.debug("Audio store unavailable during expiry sweep")\n'
+        assert expected.count(after_audio) == 1
+        expected = expected.replace(after_audio, after_audio + '''\
+            # Never fall back to a library relative to the launch directory.
+            if self._sound_dir is None:
+                continue
+            from ..tools.sound import sweep_clips
+
+            try:
+                await asyncio.to_thread(sweep_clips, self._sound_dir)
+            except (OSError, sqlite3.Error) as error:
+                log.debug("Sound clip cleanup failed: %s", type(error).__name__)
+''')
+    # Keep both sides of the reviewed 4.46 carry pinned. The gateway now shares
+    # the recovery budget with auxiliary clients; the catalog consults login
+    # state live, including for Sound. Preserve the older replay above too.
+    media_edits = {
+        "llm_gateway": (
+            "28ee769fc742557c10bb075f05ef2bfd85181597bf70a074777810706968fa2c",
+            "e6b8b988652e2580f93d76a93c48d609caf342ae0be6de93abc9f8d4de99ec41",
+        ),
+        "tool_catalog": (
+            "5222ecf2ae7a1bd9e6d4021035795c7b3e508797bacde59455911c6acafc418c",
+            "eaab613ec4742b6196db1211370f62b103925096a8638b691977164173541df5",
+        ),
+    }
+    actual = (ROOT / source).read_text()
+    if path in media_edits:
+        assert tuple(hashlib.sha256(text.encode()).hexdigest()
+                     for text in (expected, actual)) == media_edits[path]
+    else:
+        assert actual == expected
 
 
 def test_root_entrypoints_gate_before_operations(monkeypatch):

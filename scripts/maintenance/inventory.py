@@ -31,7 +31,8 @@ PINNED_DOCS = {
     "docs/design/prompt-changes.md": (
         # D19 part E approved on main 3fac196e; D7/D18 bytes remain unchanged. 1.13.0 adds one
         # row under D19's standing rule (the answer while every skill reloads).
-        "3cdcd97c06c564ac1a515c035b6125b3135666a2a4332b997d4f164cb91667c1"
+        # 1.14.0 appends a catalogue note without changing the approved wording.
+        "2fd218264fbd49aa948dd8a82ebda5ea8f68392502043a6b2c0becf78ca0bca8"
     ),
     "docs/discussion/06-odin-round3.md": (
         "20899b40218b801d5ff3373bde716bee4a1a9738452c90a9f3728d4721a939c0"
@@ -510,7 +511,15 @@ def validate_delta(root, entry, before, actual, errors, pending, statuses):
         if wording is not None and reconstructed != wording:
             raise ValueError("Unapproved surrounding prompt/guard drift")
         if before and path.startswith("tests/"):
-            raise ValueError("Changed upstream test corpus; automatic exemption forbidden")
+            # Only the reviewed ten-line closed-loop fixture is a permitted
+            # upstream test delta. Require both pins as well as exact replay.
+            if __name__ == "__main__":
+                from phase2_suites import _matches_inherited_test
+            else:
+                from scripts.maintenance.phase2_suites import _matches_inherited_test
+            matches = _matches_inherited_test(path, digest(before), digest(actual))
+            if before == actual or not matches:
+                raise ValueError("Changed upstream test corpus; automatic exemption forbidden")
         for test in entry["tests"]:
             safe_path(test)
             if not regular_file(root, test):

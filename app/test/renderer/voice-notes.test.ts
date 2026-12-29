@@ -84,6 +84,73 @@ describe('the tray shows a voice note', () => {
 })
 
 describe('the record button in the composer', () => {
+  it.each(['recovered', 'unconfirmed'])('retries a disconnected upload only by choice, preserving the player, bytes and caption without sending: %s', async (outcome) => {
+    const submit = vi.fn()
+    const data: Uint8Array[] = []
+    const uploadAttachment = vi.fn().mockResolvedValueOnce({ ok: false, error: {
+      code: 'not_connected', disposition: 'not_dispatched', message: 'Offline'
+    } })
+    if (outcome === 'recovered') uploadAttachment.mockResolvedValueOnce({ ok: true, result: { ref: 'recovered' } })
+    else uploadAttachment.mockRejectedValueOnce(new Error('Bridge closed'))
+    const cancelAttachment = vi.fn()
+    vi.stubGlobal('window', { odin: {
+      submit, uploadAttachment, cancelAttachment, onAttachmentProgress: () => () => undefined,
+      getDraft: async () => ({ ok: true, result: { text: 'caption' } }),
+      attachBytes: async (p: { name: string; mime: string; data: Uint8Array }) => {
+        data.push(p.data)
+        return { ok: true, result: { id: `take-${data.length}`, name: p.name, mime: p.mime, size: p.data.length } }
+      }
+    }, addEventListener() {} })
+    vi.stubGlobal('document', { activeElement: null, addEventListener() {}, visibilityState: 'hidden', hasFocus: () => false })
+    const Composer = (await import('../../src/renderer/src/components/Composer.vue')).default
+    const { state } = await import('../../src/renderer/src/store')
+    const { addVoiceNote, box, readyAttachments, removeSent } = await import('../../src/renderer/src/stores/composer')
+    state.app.link = 'reconnecting'
+    state.activeId = 'c1'
+    state.views.c1 = { status: 'ready', hasData: true, epoch: state.recoveryEpoch, loadEpoch: state.recoveryEpoch, watermark: 0, loadToken: 0,
+      held: [], messages: [], hasMore: false, loadingOlder: false, running: null, queued: [], recent: [], unresolved: [], tools: {}, controls: {} }
+    mounted = mount(Composer)
+    await addVoiceNote('c1', new Blob(['take']), 4)
+    await flush()
+    const preview = mounted.root.find('audio')!.props.src
+    expect(mounted.root.button('Retry voice note upload').props.disabled).toBe(true)
+    expect(mounted.root.textContent()).not.toContain('Remove the attachment')
+    state.app.link = 'ready'
+    await flush()
+    const retry = mounted.root.button('Retry voice note upload')
+    expect(retry.props).toMatchObject({ type: 'button', disabled: false })
+    expect(mounted.root.named('Send').props.disabled).toBe(true)
+    expect(uploadAttachment).toHaveBeenCalledOnce()
+    await retry.fire('click')
+    await vi.waitFor(() => expect(uploadAttachment).toHaveBeenCalledTimes(2))
+    await flush()
+    expect(data).toHaveLength(2)
+    expect(data[1]).toEqual(data[0])
+    expect(uploadAttachment).toHaveBeenLastCalledWith({ id: 'take-2', conversation_id: 'c1' })
+    expect(mounted.root.find('audio')!.props.src).toBe(preview)
+    expect(box.text).toBe('caption')
+    expect(submit).not.toHaveBeenCalled()
+    if (outcome === 'recovered') {
+      expect(readyAttachments('c1')).toEqual([{ ref: 'recovered', add_to_knowledge: false, voice_note: true }])
+      expect(mounted.root.named('Send').props.disabled).toBe(false)
+      removeSent('c1', ['take-2'])
+    } else {
+      expect(mounted.root.textContent()).toContain("Couldn't confirm the upload.")
+      expect(mounted.root.textContent()).toContain('Your recording is still in this window. Nothing was sent.')
+      expect(mounted.root.textContent()).not.toContain('Retry voice note upload')
+      expect(readyAttachments('c1')).toBeNull()
+      expect(mounted.root.named('Send').props.disabled).toBe(true)
+      const remove = mounted.root.findAll((n) => n.tag === 'button' && String(n.props['aria-label']).startsWith('Remove Voice note '))[0]!
+      await remove.fire('click', { currentTarget: { closest: () => null } })
+      await flush()
+      expect(cancelAttachment).toHaveBeenCalledExactlyOnceWith('take-2')
+      expect(mounted.root.find('audio')).toBeUndefined()
+      expect(mounted.root.named('Send').props.disabled).toBe(false)
+      expect(box.text).toBe('caption')
+      expect(submit).not.toHaveBeenCalled()
+    }
+  })
+
   it('starts a recording, shows its bar while recording, and holds Send until it is done', async () => {
     const arm = vi.fn(async () => ({ ok: true, result: { granted: false } }))
     vi.stubGlobal('window', {

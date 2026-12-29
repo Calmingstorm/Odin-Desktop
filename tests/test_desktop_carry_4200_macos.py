@@ -66,15 +66,30 @@ async def test_macos_exec_command_forwards_the_one_attempt_policy_for_remote_hos
     monkeypatch.setattr(ToolExecutor, "_exec_command", router, raising=False)
     result = await macos_jobs.exec_command(
         object(), "192.0.2.7", "true", "root", 30, None, False, None, False,
-        max_ssh_attempts=1, ssh_multiplex=False)
+        max_ssh_attempts=1, ssh_multiplex=False, machine_reply=True)
     assert result[0] == 255
     assert seen == {"address": "192.0.2.7", "max_ssh_attempts": 1, "ssh_multiplex": False,
-                    "end_with_channel": False}
+                    "end_with_channel": False, "machine_reply": True}
 
     seen.clear()
     await macos_jobs.exec_command(object(), "192.0.2.7", "true")
     assert seen == {"address": "192.0.2.7", "max_ssh_attempts": None, "ssh_multiplex": True,
-                    "end_with_channel": False}
+                    "end_with_channel": False, "machine_reply": False}
+
+
+async def test_macos_command_not_started_cannot_pass_exit_nonzero(monkeypatch):
+    from src.tools.command_shell import CommandUnavailable
+    from src.tools.post_validation import Check, _evaluate
+
+    monkeypatch.setattr(macos_jobs, "create_supervised_shell", AsyncMock(
+        side_effect=OSError("Argument list too long")))
+    executor = SimpleNamespace(bulkheads={})
+    code, output = await macos_jobs.exec_command(
+        executor, "localhost", "exit 17", timeout=10, machine_reply=True)
+    assert isinstance(output, CommandUnavailable) and "Argument list too long" in output
+    check = Check(type="command", target="exit 17", compare="exit_nonzero")
+    assert _evaluate(check, code, output, "macos")[0] == "error"
+    assert _evaluate(check, 17, "", "macos")[0] == "pass"
 
 
 # --- Kill receipts carry the weaker native guarantee -----------------------------------------

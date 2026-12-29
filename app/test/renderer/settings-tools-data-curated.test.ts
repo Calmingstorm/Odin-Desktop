@@ -21,6 +21,7 @@ beforeEach(async () => {
     status: vi.fn(async () => ({ ok: false, error: { code: 'unavailable', message: 'offline' } })),
     secretsSet: vi.fn(async () => ok({ set: true })),
     secretsClear: vi.fn(async () => ok({ set: false })),
+    emailLoginTest: vi.fn(async () => ok({ accepted: true })),
     toolsList: vi.fn(async () => ok({ tools: [{ name: 'read_file', description: 'Read a file.', enabled: true, state: 'available', input_schema: {} }], disabled_count: 0 })),
     toolsTimeoutsGet: vi.fn(async () => ok({ default_timeout: 30, overrides: { read_file: 10 } })),
     toolsTimeoutsSet: vi.fn(async () => ok({ default_timeout: 60, overrides: {} })),
@@ -96,6 +97,72 @@ describe('curated Tools', () => {
     v.root.button('Clear filter').fire('click')
     await flush()
     expect(v.setup.filter).toBe('')
+  })
+
+  it('groups filtered switches as in Odin without dropping unmatched built-ins or changing the timeout list', async () => {
+    const names = ['generate_audio', 'read_file', 'email_read', 'audio_library', 'http_probe', 'manage_list', 'computer_click', 'generate_image', 'get_tool_output', 'analyze_audio']
+    const tools = names.map(name => ({ name, description: name === 'audio_library' ? 'Find saved voices.' : '', enabled: true, state: 'available', input_schema: {} }))
+    bridge.toolsList!.mockResolvedValue(ok({ tools, disabled_count: 0 }))
+    const v = await view('Tools')
+    const groups = () => v.root.findAll(n => n.tag === 'ul' && n.props.class === 'manage-list').map(group => [
+      group.props['aria-label'], group.findAll(n => n.props.role === 'switch').map(n => n.props['aria-label'])
+    ])
+    expect(groups()).toEqual([
+      ['System & Commands', ['computer_click on or off', 'read_file on or off']],
+      ['DevOps & Infrastructure', ['http_probe on or off']],
+      ['Memory & State', ['manage_list on or off']],
+      ['AI & Generation', ['analyze_audio on or off', 'audio_library on or off', 'generate_audio on or off', 'generate_image on or off']],
+      ['Integrations', ['email_read on or off']],
+      ['Other Tools', ['get_tool_output on or off']]
+    ])
+    input(v.root, 'tool-filter').type('  SAVED VOICES  ')
+    await flush()
+    expect(groups()).toEqual([['AI & Generation', ['audio_library on or off']]])
+    expect(input(v.root, 'tool-names').options.map(option => option.value)).toEqual(names)
+    expect(bridge.toolsSetEnabled).not.toHaveBeenCalled()
+  })
+
+  it.each(['generate_audio', 'audio_library'])('can switch %s off and back on independently even without a login', async (name) => {
+    const other = name === 'generate_audio' ? 'audio_library' : 'generate_audio'
+    const inventory = (enabled: boolean, reason: string) => ok({
+      tools: [
+        { name, description: 'Sound', enabled, state: enabled ? 'unavailable' : 'disabled', unavailable_reason: reason, input_schema: {} },
+        { name: other, description: 'Sound', enabled: true, state: 'unavailable', unavailable_reason: 'No ChatGPT account is logged in.', input_schema: {} }
+      ], disabled_count: enabled ? 0 : 1
+    })
+    bridge.toolsList!.mockResolvedValue(inventory(true, 'No ChatGPT account is logged in.'))
+    bridge.toolsSetEnabled!.mockResolvedValueOnce(inventory(false, 'stale')).mockResolvedValueOnce(inventory(true, 'Codex is switched off.'))
+    const v = await view('Tools')
+    const toggle = () => input(v.root, `tool-enable-${name}`)
+    const state = () => input(v.root, String(toggle().props['aria-describedby'])).textContent()
+    expect(state()).toBe('Unavailable: No ChatGPT account is logged in.')
+    for (const enabled of [false, true]) {
+      expect(toggle().props.disabled).toBeFalsy()
+      toggle().fire('change', { target: { checked: enabled } })
+      await flush()
+      expect(bridge.toolsSetEnabled).toHaveBeenLastCalledWith({ name, enabled })
+      expect(toggle().checked).toBe(enabled)
+      expect(input(v.root, `tool-enable-${other}`).checked).toBe(true)
+      expect(state()).toBe(enabled ? 'Unavailable: Codex is switched off.' : 'Off')
+    }
+    expect(bridge.toolsSetEnabled).toHaveBeenCalledTimes(2)
+  })
+
+  it('explains unavailable media from the inventory only, preserving the fallback for older cores', async () => {
+    const tools = [
+      { name: 'generate_image', state: 'unavailable', unavailable_reason: ' Native image generation is switched off. ' },
+      { name: 'analyze_audio', state: 'unavailable', unavailable_reason: 'The FFmpeg audio worker is unavailable.' },
+      { name: 'audio_library', state: 'global_disabled', unavailable_reason: 'stale' },
+      { name: 'generate_audio', state: 'available', unavailable_reason: 'stale' },
+      { name: 'browser_click', state: 'unavailable' },
+      { name: 'email_read', state: 'unavailable', unavailable_reason: '  ' }
+    ].map(tool => ({ ...tool, description: '', enabled: true, input_schema: {} }))
+    bridge.toolsList!.mockResolvedValue(ok({ tools, disabled_count: 0 }))
+    const v = await view('Tools')
+    expect(tools.map(tool => input(v.root, `tool-state-${tool.name}`).textContent())).toEqual([
+      'Unavailable: Native image generation is switched off.', 'Unavailable: The FFmpeg audio worker is unavailable.',
+      'Tools are off', 'Available', 'Not configured here', 'Not configured here'
+    ])
   })
 
   it('retains consent, native unavailable guidance and unknown input-release quarantine', async () => {
@@ -189,6 +256,161 @@ describe('curated write-only email passwords', () => {
     v.root.named('Remove outgoing mail password…').fire('click')
     await flush()
     expect(bridge.secretsClear).toHaveBeenCalledExactlyOnceWith({ path: 'email.smtp.password' })
+  })
+})
+
+describe('mail login test', () => {
+  async function open(protocol: 'smtp' | 'imap', configured: boolean | null = true) {
+    const { state } = await import('../../src/renderer/src/store')
+    const { settings, loadSettings } = await import('../../src/renderer/src/stores/settings')
+    state.app.link = 'ready'
+    state.app.coreInstanceId = 'local-test'
+    const secret = field(`email.${protocol}.password`, 'string', null, { sensitivity: 'sensitive', secret_route: 'secrets.set', configured })
+    fields = [field(`email.${protocol}.host`, 'string', 'mail.invalid'), field(`email.${protocol}.port`, 'integer', protocol === 'smtp' ? 465 : 993),
+      field(`email.${protocol}.username`, 'string', '<user>'), secret]
+    await loadSettings()
+    const v = mount((await import('../../src/renderer/src/components/settings/SecretControl.vue')).default, { field: secret, label: 'Mail password' })
+    return { ...v, password: v.root.find('input')!, test: v.root.named(`Test ${protocol.toUpperCase()} login`), settings, state }
+  }
+
+  it('uses the saved IMAP account with a blank input and never reads back or saves a password', async () => {
+    const { root, password, test, settings } = await open('imap')
+    expect(root.textContent()).toContain('saved server and username')
+    expect(root.textContent()).toContain('<user> at mail.invalid:993')
+    expect(root.find('user')).toBeUndefined()
+    expect(root.textContent()).toContain('stored one if blank')
+    expect(test.props.disabled).toBe(false)
+    test.fire('click')
+    await flush()
+    expect(bridge.emailLoginTest).toHaveBeenCalledExactlyOnceWith({ protocol: 'imap', expected_revision: 'r1' })
+    expect(root.textContent()).toContain('Login accepted.')
+    expect(password.value).toBe('')
+    expect(settings.fields).toEqual({})
+    expect(bridge.secretsSet).not.toHaveBeenCalled()
+    expect(bridge.settingsSet).not.toHaveBeenCalled()
+    expect(bridge.settingsSchema).toHaveBeenCalledTimes(1)
+    password.type('new draft')
+    await flush()
+    expect(root.textContent()).not.toContain('Login accepted.')
+  })
+
+  it('tests a literal SMTP draft without saving it or submitting unsaved server edits', async () => {
+    const { settings, unmount } = await open('smtp', false)
+    unmount()
+    const { root } = await view('Tools')
+    root.named('Configure email').fire('click')
+    await flush()
+    const test = root.named('Test SMTP login')
+    expect(test.props.disabled).toBe(true)
+    test.fire('click')
+    expect(bridge.emailLoginTest).not.toHaveBeenCalled()
+    const { settingsControlId } = await import('../../src/renderer/src/settings-accessibility')
+    input(root, settingsControlId('curated', 'email.smtp.host')).type('draft.invalid')
+    const password = input(root, settingsControlId('curated', 'email.smtp.password'))
+    const draft = '  unsaved fixture  '
+    password.type(draft)
+    await flush()
+    expect(test.props.disabled).toBe(false)
+    bridge.emailLoginTest!.mockResolvedValueOnce(ok({ accepted: false }))
+    test.fire('click')
+    await flush()
+    expect(bridge.emailLoginTest).toHaveBeenCalledExactlyOnceWith({ protocol: 'smtp', expected_revision: 'r1', password: draft })
+    expect(password.value).toBe(draft)
+    expect(root.textContent()).toContain('<user> at mail.invalid:465')
+    expect(root.textContent()).not.toContain('draft.invalid')
+    expect(root.textContent()).toContain('Login failed.')
+    expect(root.textContent()).not.toContain(draft.trim())
+    expect(JSON.stringify(settings)).not.toContain(draft.trim())
+    expect(bridge.settingsSet).not.toHaveBeenCalled()
+    expect(bridge.secretsSet).not.toHaveBeenCalled()
+    root.named('Store outgoing mail password').fire('click')
+    await flush()
+    expect(bridge.secretsSet).toHaveBeenCalledExactlyOnceWith({ path: 'email.smtp.password', value: draft })
+  })
+
+  it('ignores duplicate clicks and a late result after changing and reverting a draft', async () => {
+    const { root, password, test } = await open('imap', null)
+    expect(test.props.disabled).toBe(true)
+    password.type('one')
+    let finish!: (value: unknown) => void
+    bridge.emailLoginTest!.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    test.fire('click')
+    test.fire('click')
+    await flush()
+    expect(test.props.disabled).toBe(true)
+    expect(root.textContent()).toContain('Testing login')
+    password.type('two')
+    password.type('one')
+    finish(ok({ accepted: true }))
+    await flush()
+    expect(root.textContent()).not.toContain('Login accepted')
+    expect(bridge.emailLoginTest).toHaveBeenCalledTimes(1)
+    expect(test.props.disabled).toBe(false)
+  })
+
+  it('does not rebind a draft to a changed saved host, and discards the earlier result', async () => {
+    const { settings, root, test, password } = await open('smtp')
+    password.type('old draft')
+    let finish!: (value: unknown) => void
+    bridge.emailLoginTest!.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    test.fire('click')
+    settings.meta!.revision = 'r2'
+    settings.meta!.fields[0]!.desired = 'changed.invalid'
+    finish(ok({ accepted: true }))
+    await flush()
+    expect(root.textContent()).not.toContain('Login accepted')
+    expect(root.textContent()).toContain('saved mail account changed')
+    expect(root.textContent()).toContain('<user> at changed.invalid:465')
+    expect(test.props.disabled).toBe(true)
+    test.fire('click')
+    expect(bridge.emailLoginTest).toHaveBeenCalledTimes(1)
+    root.named('Cancel mail password draft').fire('click')
+    await flush()
+    test.fire('click')
+    expect(bridge.emailLoginTest).toHaveBeenLastCalledWith({ protocol: 'smtp', expected_revision: 'r2' })
+  })
+
+  it('refuses a stale schema, mail saves, unknown outcomes, lost authority and recovery', async () => {
+    const { settings, state, test } = await open('smtp')
+    settings.fields['email.smtp.port'] = { status: 'saving' }
+    test.fire('click')
+    delete settings.fields['email.smtp.port']
+    settings.unknownSave = true
+    test.fire('click')
+    settings.unknownSave = false
+    state.settingsRevision = 'r2'
+    test.fire('click')
+    state.settingsRevision = null
+    const secret = settings.meta!.fields.pop()!
+    test.fire('click')
+    settings.meta!.fields.push(secret)
+    state.recoveryEpoch++
+    test.fire('click')
+    await flush()
+    expect(test.props.disabled).toBe(true)
+    expect(bridge.emailLoginTest).not.toHaveBeenCalled()
+  })
+
+  it('never renders failure details, retries a request or marks a save unknown', async () => {
+    const { settings, root, test, password } = await open('imap')
+    const draft = 'private fixture'
+    password.type(draft)
+    bridge.emailLoginTest!.mockRejectedValueOnce(new Error(draft))
+      .mockResolvedValueOnce({ ok: false, error: { code: 'no_receipt', message: draft } })
+      .mockResolvedValueOnce({ ok: false, error: { code: 'stale_binding', message: draft } })
+    for (const [index, expected] of ['Could not confirm login', 'Could not confirm login', 'Settings changed'].entries()) {
+      test.fire('click')
+      await flush()
+      expect(root.textContent()).toContain(expected)
+      expect(root.textContent()).not.toContain(draft)
+      expect(bridge.emailLoginTest).toHaveBeenCalledTimes(index + 1)
+    }
+    expect(settings.unknownSave).toBe(false)
+    expect(test.props.disabled).toBe(true)
+    test.fire('click')
+    expect(bridge.emailLoginTest).toHaveBeenCalledTimes(3)
+    expect(settings.notice).toBe('')
+    expect(bridge.secretsSet).not.toHaveBeenCalled()
   })
 })
 

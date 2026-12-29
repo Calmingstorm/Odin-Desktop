@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import time
 from types import SimpleNamespace
 
@@ -10,9 +9,7 @@ import pytest
 
 from src.desktop.platform import win32
 from src.desktop.platform.windows_jobs import JobShell, WindowsProcessRegistry, create_job_shell
-from tests.windows.test_windows_exec import written
-
-PYTHON = getattr(sys, "_base_executable", "") or sys.executable
+from tests.windows.test_windows_exec import start_sleeper, written
 
 
 def alive(pid: int) -> bool:
@@ -55,10 +52,7 @@ async def test_a_job_runs_in_the_workspace_and_settles_with_its_exit_code(regist
 
 async def test_what_a_job_started_ends_with_it(registry, tmp_path):
     marker = tmp_path / "child.pid"
-    pid = await started(registry, (
-        f"$p = Start-Process -PassThru -NoNewWindow '{PYTHON}' "
-        f"-ArgumentList '-I','-S','-c','import time; time.sleep(60)'; "
-        f"Set-Content -Path '{marker}' -Value $p.Id"))
+    pid = await started(registry, start_sleeper(marker))
     info = await settled(registry, pid)
     child = int(marker.read_text().strip())
     assert (info.status, info.session_confirmed_empty) == ("completed", True)
@@ -67,15 +61,13 @@ async def test_what_a_job_started_ends_with_it(registry, tmp_path):
 
 async def test_kill_ends_the_whole_job(registry, tmp_path):
     marker = tmp_path / "child.pid"
-    pid = await started(registry, (
-        f"$p = Start-Process -PassThru -NoNewWindow '{PYTHON}' "
-        f"-ArgumentList '-I','-S','-c','import time; time.sleep(60)'; "
-        f"Set-Content -Path '{marker}' -Value $p.Id; Start-Sleep 60"))
+    pid = await started(registry, start_sleeper(marker) + "; Start-Sleep 60")
     for _ in range(300):
         if written(marker):
             break
         await asyncio.sleep(0.1)
     child = int(written(marker))
+    assert alive(child), "the child exited before kill"
     assert await registry.kill(pid) == f"Process {pid} killed."
     info = registry._processes[pid]
     assert (info.status, info.session_confirmed_empty) == ("killed", True)

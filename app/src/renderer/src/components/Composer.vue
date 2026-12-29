@@ -20,6 +20,7 @@ import {
   isSending,
   pickFiles,
   removeAttachment,
+  retryVoiceNote,
   runBoxCommand,
   sendBox,
   setKnowledge,
@@ -65,6 +66,10 @@ const loading = computed(() => state.app.link === 'ready' && Boolean(state.activ
 const attachments = computed(() => attachmentsFor(state.activeId))
 const uploading = computed(() => attachments.value.some((a) => a.status === 'uploading'))
 const failedAttachment = computed(() => attachments.value.some((a) => a.status === 'failed'))
+const failedNotes = computed(() => attachments.value.filter((a) => a.voiceNote && a.status === 'failed'))
+function retryRecording(id: string): void {
+  if (ready.value && state.activeId) void retryVoiceNote(state.activeId, id)
+}
 // The status bar already owns a refused usage report; don't repeat that same message below the box.
 const notice = computed(() => state.app.link === 'ready' && status.usageUnavailable && state.notice === status.usageError ? '' : state.notice)
 // Local command reports have no chat task terminal event. Announce only
@@ -340,7 +345,16 @@ async function closeReport(): Promise<void> {
     </p>
     <p v-else-if="loading" class="notice" role="status">Loading this conversation…</p>
     <p v-else-if="uploading" class="notice" role="status">Waiting for attachments to finish uploading…</p>
-    <p v-if="failedAttachment" id="composer-attachment-error" class="notice error" role="status">Remove the attachment that failed before sending.</p>
+    <p v-if="failedAttachment" id="composer-attachment-error" class="notice error" role="status">
+      <template v-if="failedNotes.length">Your recording is still in this window. Nothing was sent.
+        <template v-for="note in failedNotes" :key="note.id">
+          <button v-if="note.retryable" type="button" class="ghost" :disabled="!ready" :aria-describedby="`attachment-status-${note.id}`" @click="retryRecording(note.id)">
+            Retry voice note upload<span v-if="failedNotes.length > 1"> ({{ note.name }})</span>
+          </button>
+        </template>
+      </template>
+      <template v-if="attachments.some((a) => !a.voiceNote && a.status === 'failed')">Remove the attachment that failed before sending.</template>
+    </p>
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
   </form>
 </template>

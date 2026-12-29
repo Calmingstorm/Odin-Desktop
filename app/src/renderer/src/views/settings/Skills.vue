@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed } from 'vue'
 import { ask } from '../../dialog'
 import { configValue } from '../../skill-config'
 import { settingsUnavailableText as unavailableText } from '../../capability'
 import { settingsFields } from '../../settings-presentation'
-import { settings } from '../../stores/settings'
+import { onSettingsMount, settings } from '../../stores/settings'
 import SettingEditor from '../../components/settings/SettingEditor.vue'
 import SettingsSection from '../../components/settings/SettingsSection.vue'
 import SettingsSwitch from '../../components/settings/SettingsSwitch.vue'
@@ -23,7 +23,7 @@ import {
   validateSkill
 } from '../../stores/management'
 
-onMounted(loadSkills)
+onSettingsMount(loadSkills)
 
 const STATUS: Record<string, string> = { loaded: 'Loaded', disabled: 'Off', error: 'Failed to load' }
 const TEMPLATE = `"""What this skill does."""

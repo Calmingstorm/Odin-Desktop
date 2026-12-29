@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+from contextlib import AsyncExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -108,10 +109,12 @@ async def capture(tmp_path: Path) -> dict:
     core = CoreService(paths, socket_path, token_file, config_provider=_configured,
                        runtime_provider=lambda *_args: SimpleNamespace(compatible_client=provider))
     kinds: list[str] = []
-    read_fd, _write_fd = os.pipe()
-    writer = None
     with patch("src.llm.system_prompt._format_datetime", lambda *_a, **_k: _FROZEN_CLOCK):
-        try:
+        async with AsyncExitStack() as cleanup:
+            read_fd, write_fd = os.pipe()
+            cleanup.callback(os.close, write_fd)
+            cleanup.callback(os.close, read_fd)
+            cleanup.push_async_callback(core.close)
             await core.start(read_fd)
             original = core.events.append
 
@@ -119,8 +122,11 @@ async def capture(tmp_path: Path) -> dict:
                 kinds.append(kind)
                 return original(kind, *args, **kwargs)
 
-            core.events.append = recording
+            # Record the turn, not the core's shutdown status event.
+            cleanup.enter_context(patch.object(core.events, "append", recording))
             reader, writer, _welcome = await connect(socket_path)
+            cleanup.push_async_callback(writer.wait_closed)
+            cleanup.callback(writer.close)
             created = await request(reader, writer, "conversations.create", {})
             cid = created["result"]["conversation"]["id"]
             await request(reader, writer, "submission.send", {
@@ -135,10 +141,6 @@ async def capture(tmp_path: Path) -> dict:
                                      {"conversation_id": cid})
             messages = snapshot["result"]["messages"]["items"]
             notifications = core.delivery.notifications.pending()
-        finally:
-            if writer is not None:
-                writer.close()
-                await writer.wait_closed()
     ids: dict[str, str] = {}
     root = str(tmp_path)
     requests = []

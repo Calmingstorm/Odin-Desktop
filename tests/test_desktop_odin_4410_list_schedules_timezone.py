@@ -13,10 +13,10 @@ from types import SimpleNamespace
 from src.discord.native_tools.scheduling import SchedulingTools
 
 
-def _listing(*schedules):
+def _listing(*schedules, running=None):
     owned = [{**schedule, "requester_id": "owner"} for schedule in schedules]
     return SchedulingTools(
-        scheduler=SimpleNamespace(list_all=lambda: owned),
+        scheduler=SimpleNamespace(list_all=lambda: owned, is_running=lambda sid: sid == running),
         service_provider=lambda: SimpleNamespace(assert_request=lambda _request: None),
         request_provider=lambda _message: SimpleNamespace(owner_id="owner"),
     )._handle_list_schedules()
@@ -78,3 +78,26 @@ def test_a_stored_time_without_an_offset_is_shown_as_stored():
     out = _listing({"id": "f1", "description": "naive", "cron": "0 9 * * *",
                     "timezone": "America/New_York", "next_run": "2026-12-22T14:00:00"})
     assert "in America/New_York) | next: 2026-12-22T14:00:00 |" in out
+
+
+def test_waiting_retry_precedes_regular_slot_and_replaces_expired_one_time_slot():
+    # #922: retry_at is retained during dispatch, but that isn't another appointment.
+    failed = {"description": "backup", "retry_at": "2026-12-22T14:10:00.123456+00:00",
+              "last_run": "2026-12-22T14:00:00+00:00", "last_error": "offline"}
+    _, cron, once, running, ordinary, paused, trigger = _listing(
+        dict(failed, id="a", cron="0 9 * * *", timezone="America/New_York",
+             next_run="2026-12-23T14:00:00+00:00"),
+        dict(failed, id="b", one_time=True, next_run=failed["last_run"]),
+        dict(failed, id="c", one_time=True, next_run=failed["last_run"]),
+        dict(failed, id="d", retry_at=None, next_run="later"),
+        dict(failed, id="e", paused=True, one_time=True),
+        dict(failed, id="f", trigger={"event": "push"}),
+        running="c",
+    ).splitlines()
+    assert ("next: 2026-12-22T14:10:00+00:00 (2026-12-22 09:10 EST), a retry of its failed run. "
+            "Regular slot: 2026-12-23T14:00:00+00:00 (2026-12-23 09:00 EST)" in cron)
+    assert "next: 2026-12-22T14:10:00+00:00, a retry of its failed run. | last:" in once
+    assert "retry" not in running
+    assert ordinary == "- **d**: backup (one-time) | next: later | last: 2026-12-22T14:00:00+00:00"
+    assert "[PAUSED]" in paused and "retry" not in paused
+    assert "a retry of its failed run. Trigger: event=push" in trigger

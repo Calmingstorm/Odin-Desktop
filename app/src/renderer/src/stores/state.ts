@@ -2,7 +2,7 @@
 // /api/personality, /api/memory and /api/knowledge routes, plus named lists and reloading context.
 import { reactive } from 'vue'
 import { odin } from '../bridge'
-import type { KnowledgeHit, KnowledgeIngest, KnowledgeSource, KnowledgeVersion, MemoryIndex, NamedList, Personality, PersonalitySet, Result } from '../../../shared/api'
+import type { KnowledgeHit, KnowledgeIngest, KnowledgeSource, KnowledgeVersion, ListTarget, MemoryIndex, NamedList, Personality, PersonalitySet, Result } from '../../../shared/api'
 import { isUnavailable, settingsResultMessage as resultMessage } from '../capability'
 import { act, management } from './management'
 import { aheadOfSaves } from './settings'
@@ -21,7 +21,7 @@ export const stateStore = reactive({
   /** The scopes opened, with their entries. */
   memoryEntries: {} as Record<string, Record<string, unknown> | undefined>,
   lists: [] as NamedList[],
-  listItems: {} as Record<string, unknown[] | undefined>,
+  listItems: Object.create(null) as Record<string, unknown[] | undefined>,
   knowledge: [] as KnowledgeSource[],
   hits: null as KnowledgeHit[] | null,
   versions: {} as Record<string, KnowledgeVersion[] | undefined>,
@@ -51,7 +51,7 @@ function answered<T>(resource: StateResource, result: Result<T>): result is { ok
   }
   if (resource === 'lists') {
     stateStore.lists = []
-    stateStore.listItems = {}
+    stateStore.listItems = Object.create(null)
   }
   if (resource === 'knowledge') {
     stateStore.knowledge = []
@@ -96,7 +96,7 @@ export async function loadPersonality(): Promise<void> {
 
 export async function savePersonality(change: PersonalitySet, onSaved?: () => void): Promise<boolean> {
   if (stateStore.unavailable.personality) return false
-  return act('personality', () => command('personality', () => aheadOfSaves(odin.personalitySet(change))), () => {
+  return act('personality', () => command('personality', () => aheadOfSaves(() => odin.personalitySet(change))), () => {
     onSaved?.()
     return 'Saved. New requests use it.'
   }, loadPersonality)
@@ -104,12 +104,12 @@ export async function savePersonality(change: PersonalitySet, onSaved?: () => vo
 
 export async function savePreset(preset: { name: string; display_name?: string; identity?: string; voice?: string }): Promise<boolean> {
   if (stateStore.unavailable.personality) return false
-  return act('preset', () => command('personality', () => aheadOfSaves(odin.personalityPresetsSave(preset))), (r) => `Saved as ${r.name}.`, loadPersonality)
+  return act('preset', () => command('personality', () => aheadOfSaves(() => odin.personalityPresetsSave(preset))), (r) => `Saved as ${r.name}.`, loadPersonality)
 }
 
 export async function deletePreset(name: string): Promise<boolean> {
   if (stateStore.unavailable.personality) return false
-  return act(`preset:${name}`, () => command('personality', () => aheadOfSaves(odin.personalityPresetsDelete({ name }))), () => 'Deleted.', loadPersonality)
+  return act(`preset:${name}`, () => command('personality', () => aheadOfSaves(() => odin.personalityPresetsDelete({ name }))), () => 'Deleted.', loadPersonality)
 }
 
 // ---- Memory and lists ------------------------------------------------------------------------------------------------
@@ -126,9 +126,21 @@ export async function loadMemory(): Promise<void> {
       stateStore.memory = result.result
       await Promise.all(Object.keys(stateStore.memoryEntries).map(openScope))
     }),
-    odin.listsList({}).then((result) => {
+    odin.listsList({}).then(async (result) => {
       if (listsAsked !== asked.lists || listsEpoch !== epochs.lists) return
-      if (answered('lists', result)) stateStore.lists = result.result.items
+      if (!answered('lists', result)) return
+      // A recycled wire key must not inherit the previous list's contents or pending reads.
+      const opened = new Map(stateStore.lists.filter((row) => stateStore.listItems[row.name]).map((row) => [row.name, row]))
+      epochs.lists += 1
+      stateStore.listItems = Object.create(null)
+      stateStore.lists = result.result.items
+      await Promise.all(stateStore.lists.map(({ name, list_name, scope }) => {
+        const prior = opened.get(name)
+        if (prior && prior.list_name === list_name && prior.scope === scope) {
+          return openList(list_name && scope ? { name, list_name, scope } : name)
+        }
+        return undefined
+      }))
     })
   ])
 }
@@ -166,21 +178,26 @@ export async function deleteMemory(scope: string, keys: string[]): Promise<boole
   )
 }
 
-const listsAsked: Record<string, number> = {}
+const listsAsked: Record<string, number> = Object.create(null)
 
-export async function openList(name: string): Promise<void> {
+export async function openList(target: string | ListTarget): Promise<void> {
   if (stateStore.unavailable.lists) return
+  const request = typeof target === 'string' ? { name: target } : target
+  const { name } = request
   const mine = listsAsked[name] = (listsAsked[name] ?? 0) + 1
   const epoch = epochs.lists
-  const result = await odin.listsGet({ name })
+  const result = await odin.listsGet(request)
   if (epoch !== epochs.lists || mine !== listsAsked[name]) return
   if (answered('lists', result)) stateStore.listItems[name] = result.result.items
 }
 
-export async function deleteList(name: string): Promise<boolean> {
+export async function deleteList(target: string | ListTarget): Promise<boolean> {
   if (stateStore.unavailable.lists) return false
+  const request = typeof target === 'string' ? { name: target } : target
+  const { name } = request
+  listsAsked[name] = (listsAsked[name] ?? 0) + 1
   delete stateStore.listItems[name]
-  return act(`list:${name}`, () => command('lists', () => odin.listsDelete({ name })), () => 'Deleted.', loadMemory)
+  return act(`list:${name}`, () => command('lists', () => odin.listsDelete(request)), () => 'Deleted.', loadMemory)
 }
 
 /** Odin's /reload: the context files again, and what is in context now. */

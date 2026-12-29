@@ -15,7 +15,7 @@ export interface ScheduleForm {
   trigger_event: string
   trigger_repo: string
   cron: string
-  /** Empty: the core's own time zone. */
+  /** Empty: the UTC clock. */
   cron_timezone: string
   /** A datetime-local value: the wall clock on this computer. */
   run_at: string
@@ -43,6 +43,7 @@ export const ACTIONS: Array<{ value: ScheduleAction; label: string; hint: string
   { value: 'reminder', label: 'Reminder', hint: 'Posts a message in its conversation.' },
   { value: 'check', label: 'Check', hint: 'Runs a command or script and reports what it found.' },
   { value: 'workflow', label: 'Workflow', hint: 'Runs tool steps in order.' },
+  { value: 'digest', label: 'Digest', hint: 'Checks disk and memory on configured hosts and posts a summary.' },
   { value: 'webhook', label: 'Webhook', hint: 'Calls a URL.' }
 ]
 
@@ -260,6 +261,8 @@ export function buildSave(form: ScheduleForm, original?: ScheduleRow, zone: Zone
   const change: Fields = { id: original.id }
   if (TIMING.some((key) => !same(key))) {
     for (const key of TIMING) if (after[key] !== undefined) change[key] = after[key]
+    // An update without cron_timezone retains the existing zone, unlike a create.
+    if (after.cron && !after.cron_timezone && original.timezone) change.cron_timezone = 'UTC'
   }
   for (const key of Object.keys(after)) {
     if (!TIMING.includes(key) && !same(key)) change[key] = after[key]

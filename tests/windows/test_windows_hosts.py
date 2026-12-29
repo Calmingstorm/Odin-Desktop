@@ -42,8 +42,8 @@ def test_a_fresh_profile_names_this_computer_windows_and_a_private_sibling_works
         ensure_local_workspace(executor)
 
 
-def test_the_startup_check_accepts_this_computer_and_flags_a_remote_windows_host():
-    from src.desktop.platform.windows_tools import check_host_inventory_compat
+def test_the_startup_check_accepts_local_and_remote_windows_hosts():
+    from src.health.startup import check_host_inventory_compat
 
     local = SimpleNamespace(address="127.0.0.1", os="windows", trust_mode="legacy", host_keys=[])
     remote = SimpleNamespace(address="192.0.2.7", os="windows", trust_mode="legacy", host_keys=[])
@@ -52,18 +52,20 @@ def test_the_startup_check_accepts_this_computer_and_flags_a_remote_windows_host
     assert check_host_inventory_compat(tools).passed
     tools.hosts["box"] = remote
     result = check_host_inventory_compat(tools)
-    assert not result.passed and "tools.hosts.box.os='windows' is legacy-only" in result.detail
+    assert result.passed, result.detail
 
 
-def test_the_hosts_panel_takes_windows_only_for_this_computer():
-    from src.desktop.platform.windows_tools import validate_host_details
+def test_the_hosts_panel_takes_windows_for_this_computer_and_other_pcs():
+    from src.tools.hosts.control import validate_host_details
     from src.tools.hosts.trust import HostTrustError
 
     details = validate_host_details("localhost", {"address": "127.0.0.1", "os": "Windows"})
     assert details["os"] == "windows"
     assert validate_host_details("box", {"address": "192.0.2.7", "os": "linux"})["os"] == "linux"
-    with pytest.raises(HostTrustError, match="'windows' is for this computer only"):
-        validate_host_details("box", {"address": "192.0.2.7", "os": "windows"})
+    remote = validate_host_details("box", {"address": "192.0.2.7", "os": "Windows"})
+    assert remote["os"] == "windows"
+    with pytest.raises(HostTrustError, match="os must be"):
+        validate_host_details("box", {"address": "192.0.2.7", "os": "unknown"})
 
 
 @pytest.mark.parametrize("selected, ok, detail", [

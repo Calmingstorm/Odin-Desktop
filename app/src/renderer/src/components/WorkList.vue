@@ -4,6 +4,7 @@ import type { WorkAction, WorkItem, WorkKind } from '../../../shared/api'
 import { select, state } from '../store'
 import { actionLabel, bySection, controlWork, grouped, isActive, kindLabel, work, workKey } from '../stores/work'
 import { changedWorkNotices, workAnnouncement, workName } from '../work-accessibility'
+import { retryLabel, useRetryClock } from '../retry-wait'
 
 /** `sections`: running, scheduled and finished work, as the Work column shows it; otherwise grouped by kind. */
 const props = defineProps<{ kinds?: WorkKind[]; emptyText?: string; sections?: boolean; unavailableMessage?: string }>()
@@ -36,12 +37,30 @@ function details(item: WorkItem): Record<string, unknown> {
   return typeof item.detail === 'string' ? {} : item.detail
 }
 
+function retryAt(item: WorkItem): unknown {
+  return item.kind === 'agent' && item.state === 'running' ? details(item).retry_at : null
+}
+
+const remaining = useRetryClock(() => groups.value.flatMap((group) => group.items.map(retryAt)))
+const retrySeconds = (item: WorkItem): number => remaining(retryAt(item))
+
+function taskProgress(item: WorkItem): string {
+  if (item.kind !== 'task' && item.kind !== 'workflow') return ''
+  const { progress, results, steps, current_step: current } = details(item)
+  if (isActive(item) && typeof steps === 'number' && steps > 0 && results === steps) return 'Finishing…'
+  if (typeof progress === 'string' && progress.trim()) return progress.trim()
+  if (typeof steps !== 'number' || steps < 1) return ''
+  if (isActive(item) && typeof current === 'number') return `Step ${current + 1} of ${steps}`
+  return typeof results === 'number' ? `${results} of ${steps} steps reported` : ''
+}
+
 /** Display only actual user-facing output, never recursively print the manager record. */
 function output(item: WorkItem): Array<{ label: string; text: string }> {
   const detail = details(item)
   const text = (value: unknown): string => typeof value === 'string' && !['Not reported', 'None reported'].includes(value.trim()) ? value.trim() : ''
   const result = text(detail.result) || text(detail.last_result) || (typeof item.detail === 'string' ? text(item.detail) : '')
   const error = text(detail.last_error) || text(detail.error)
+    || (item.kind === 'process' && item.state === 'failed' ? text(detail.termination_reason) : '')
   return [...(result ? [{ label: 'Result', text: result }] : []), ...(error ? [{ label: 'Last error', text: error }] : [])]
 }
 
@@ -111,16 +130,17 @@ function unknownOutcome(item: WorkItem): boolean {
 
 watch(
   () => groups.value.flatMap((group) => group.items.map((item) => ({
-    key: `${item.kind}:${item.id}`, name: workName(item), state: item.state,
+    key: `${item.kind}:${item.id}`, name: workName(item), state: item.state, retrySeconds: retrySeconds(item),
     busy: Boolean(work.busy[workKey(item)]), note: work.notes[workKey(item)] ?? ''
   }))),
   (current, previous) => {
-    for (const notice of changedWorkNotices(current, previous)) {
+    const changes = changedWorkNotices(current, previous)
+    if (!changes.length) return
+    for (const notice of changes) {
       const item = groups.value.flatMap((group) => group.items).find((item) => `${item.kind}:${item.id}` === notice.key)
       const lifecycle = item && notice.text === `${workName(item)}. ${item.state}.`
       pending.set(notice.key, lifecycle ? `${workName(item)}. ${plainState(item)}.` : notice.text)
     }
-    if (!pending.size) return
     clearTimeout(noticeTimer)
     noticeTimer = setTimeout(() => {
       announcement.value = workAnnouncement([...pending.values()])
@@ -211,7 +231,7 @@ async function open(conversationId: string, event: MouseEvent): Promise<void> {
     <h2>{{ group.label }} <span class="work-count">{{ group.items.length }}</span></h2>
     <article v-for="item in group.items" :id="itemId(item, 'item')" :key="`${item.kind}:${item.id}`" :class="['work-item', { done: !isActive(item) }]" tabindex="-1" :aria-labelledby="itemId(item, 'title')" :aria-describedby="itemId(item, 'state')">
       <div class="work-line">
-        <span :id="itemId(item, 'state')" :class="['work-state', item.state]">{{ plainState(item) }}</span>
+        <span :id="itemId(item, 'state')" :class="['work-state', retrySeconds(item) ? 'waiting' : item.state]">{{ retrySeconds(item) ? 'Waiting' : plainState(item) }}</span>
         <strong :id="itemId(item, 'title')" class="work-title">{{ item.title }}</strong>
         <span class="work-actions">
           <button
@@ -229,6 +249,7 @@ async function open(conversationId: string, event: MouseEvent): Promise<void> {
           </button>
         </span>
       </div>
+      <p v-if="retrySeconds(item)" class="retry-wait" role="timer" aria-live="off">{{ retryLabel(retrySeconds(item)) }}</p>
       <div class="work-meta">
         <span class="work-kind">{{ kindLabel(item.kind) }}</span>
         <span v-for="time in times(item)" :key="time.label">{{ time.label }} {{ time.text }}</span>
@@ -236,6 +257,8 @@ async function open(conversationId: string, event: MouseEvent): Promise<void> {
           Open conversation {{ titleOf(item.conversation_id) }}
         </button>
       </div>
+      <p v-if="item.kind === 'loop' && !isActive(item) && typeof details(item).end_notice === 'string'" class="work-output">{{ details(item).end_notice }}</p>
+      <p v-if="taskProgress(item)" class="work-output"><strong>Progress:</strong> {{ taskProgress(item) }}</p>
       <p v-for="value in output(item)" :key="value.label" class="work-output"><strong>{{ value.label }}:</strong> {{ value.text }}</p>
       <p v-if="unknownOutcome(item)" class="work-note">The outcome is not confirmed.</p>
       <p v-if="intakeNote(item)" class="work-note">{{ intakeNote(item) }}</p>
@@ -256,6 +279,8 @@ async function open(conversationId: string, event: MouseEvent): Promise<void> {
   cursor: default;
 }
 .work-output { white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-state.waiting { color: var(--gold-text); border-color: currentColor; }
+.retry-wait { margin: 4px 0; color: var(--gold-text); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .work-steer { display: grid; gap: 0.5rem; margin-top: 0.75rem; }
 .work-steer textarea { width: 100%; resize: vertical; }
 .work-steer button { justify-self: start; }

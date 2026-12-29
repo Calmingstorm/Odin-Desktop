@@ -1,7 +1,7 @@
 """Odin 4.27.0's turn-end pause against the admitted request's FINAL outcome (PR #164 review).
 
 The runner reports a clean end and pauses an X11 task before Desktop's handoff
-finishes. A handoff that then fails (or is stopped) makes the request fail, so its
+finishes. A handoff that then fails (even with Stop pending) makes the request fail, so its
 backstop must stop the task: nothing may resume it on the next visual request.
 Failing to publish an already committed reply is not an execution failure and
 keeps the pause; a request that fails before any reply is published stops it, and so
@@ -19,6 +19,7 @@ from src.computer.controller import ComputerController
 from src.computer.store import ComputerStore
 from src.desktop.computer_binding import ComputerForegroundBinding
 from src.desktop.controls import ControlService
+from src.llm.codex_throttle import current_route
 from src.llm.errors import LLMIncompleteResponseError
 from src.llm.types import LLMResponse, ToolCall
 from src.turn_state import TurnKey, TurnStatus
@@ -126,11 +127,15 @@ async def test_the_request_outcome_decides_the_turn_end_pause(graph, tmp_path, m
 
     monkeypatch.setattr(codex, "chat_with_tools", chat_with_tools)
 
-    async def chat(**kwargs):
+    handoff_cancel = None
+
+    async def chat(messages, system, max_tokens=None, *, model=None):
+        nonlocal handoff_cancel
         handoff = any("Respond to the user based on the tool result" in str(m.get("content"))
-                      for m in kwargs.get("messages", []))
+                      for m in messages)
         if case.startswith("handoff_") and handoff:
             if case == "handoff_stop":
+                handoff_cancel = current_route.get().cancel_event
                 entered.set()
                 await release.wait()
             raise LLMIncompleteResponseError("carry partial", partial_text="Partial handoff")
@@ -210,6 +215,12 @@ async def test_the_request_outcome_decides_the_turn_end_pause(graph, tmp_path, m
                 if case in {"stop", "stop_at_final_save"}:
                     assert stop_result == "requested"
                     await asyncio.wait_for(observer_cleaned.wait(), 5)
+                elif case == "handoff_stop":
+                    # Only the separate reply is still live. Stop can interrupt its
+                    # throttle wait, not roll back the already completed skill.
+                    assert stop_result == "requested"
+                    assert handoff_cancel.is_set()
+                    assert requests.get_request(rid)["state"] == "stop_requested"
                 else:
                     # The runner had already ended: the stop finds no running turn.
                     assert stop_result == "not_running"
@@ -233,6 +244,12 @@ async def test_the_request_outcome_decides_the_turn_end_pause(graph, tmp_path, m
         if case.startswith("handoff_"):
             assert transcript.read_conversation(cid)[-1]["text"] == (
                 "Partial handoff\n\n[Provider marked this response incomplete.]")
+        if case == "handoff_stop":
+            assert deps.turn_store.turn_status_sync(
+                TurnKey("conversation", cid, rid)) == TurnStatus.TERMINAL_COMPLETED
+            assert [e["payload"]["disposition"] for e in requests.events.between(0)
+                    if e["type"] == "control.receipt"
+                    and e["payload"]["control_command_id"] == "carry-stop"] == ["requested"]
         if case == "failed_terminal_commit":
             assert not any(m["role"] == "assistant"
                            for m in transcript.read_conversation(cid))

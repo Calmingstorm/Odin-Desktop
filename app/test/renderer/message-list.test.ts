@@ -376,6 +376,73 @@ describe('scrolling to the latest messages', () => {
     await flush()
     expect(mounted.root.textContent()).not.toContain('1 action with an unknown outcome')
   })
+  it('counts down only the live request generation, speaks once and restores normal work at the deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      const now = Date.now() / 1000
+      const frame = (seq: number, retry_at: number | null, generation = 2, request_id = 'r') => deliverEvent({
+        type: 'request.throttle', seq, cursor: String(seq), at: new Date().toISOString(), entity: { kind: 'request', id: request_id },
+        payload: { conversation_id: 'c1', request_id, generation, retry_at }
+      })
+      const view = store.state.views.c1!
+      view.running = { request_id: 'r', generation: 2, started_at: new Date().toISOString() }
+      view.queued = [{ request_id: 'next', generation: 1, message_id: 'q' }]
+      await flush()
+      frame(2, now + 11.5)
+      await flush()
+      const line = scroller.findAll((node) => node.props.class === 'working-line')[0]!
+      const timer = line.findAll((node) => node.props.role === 'timer')[0]!
+      const speech = mounted.root.findAll((node) => node.props.class === 'chat-announcement')[0]!
+      expect(timer.props['aria-live']).toBe('off')
+      expect(timer.textContent()).toBe('OpenAI is busy. Trying again in 12 seconds.')
+      expect(speech.textContent()).toBe(timer.textContent())
+      expect(line.textContent()).toContain('1 follow-up queued')
+      expect(line.textContent()).not.toContain('is working')
+      frame(3, null, 1)
+      frame(4, now + 88, 2, 'other')
+      frame(2, null)
+      await vi.advanceTimersByTimeAsync(10500)
+      expect(timer.textContent()).toContain('in 1 second.')
+      expect(speech.textContent()).toContain('in 12 seconds.')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(line.textContent()).toContain('Odin is working…')
+      expect(speech.textContent()).toBe('Odin is working.')
+      expect(vi.getTimerCount()).toBe(0)
+      frame(5, now + 50)
+      await flush()
+      expect(line.textContent()).toContain('OpenAI is busy')
+      frame(6, null)
+      await flush()
+      expect(line.textContent()).not.toContain('OpenAI is busy')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('restores a live wait from a chat snapshot and sends Stop without waiting for the next tick', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] }) // keep the scroll fixture's held frames
+    try {
+      const stop = vi.fn(async () => ({ ok: true, result: { disposition: 'requested' } }))
+      Object.assign(window.odin, { stop })
+      const answer = snapshot('c2')
+      if (!answer.ok) throw new Error('fixture snapshot must succeed')
+      answer.result.running = { request_id: 'r', generation: 3, started_at: new Date().toISOString(), retry_at: Date.now() / 1000 + 20 }
+      held.set('hold-c2', () => undefined)
+      const opening = store.select('c2')
+      await flush()
+      await vi.advanceTimersByTimeAsync(3000)
+      held.get('c2')!(answer)
+      await opening
+      await flush()
+      expect(scroller.textContent()).toContain('Trying again in 17 seconds.')
+      await store.stop()
+      await flush()
+      expect(stop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ request_id: 'r', generation: 3, conversation_id: 'c2' }))
+      expect(scroller.textContent()).toContain('Stopping…')
+      expect(scroller.textContent()).not.toContain('OpenAI is busy')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
   it('ticks the stopping working line from tool.started and falls back when the tool settles', async () => {
     vi.useFakeTimers()
     try {

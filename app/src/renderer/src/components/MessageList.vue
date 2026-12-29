@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { acknowledgeEffects, effectAcknowledgement, backToLatest, chatUnavailable, loadFailure, loadOlder, resumeTarget, retry, select, state, steersFor, type SteerLine } from '../store'
 import { useStoppingLabel } from '../stopping-label'
+import { retryLabel, useRetryClock } from '../retry-wait'
 import { unavailableText } from '../capability'
 import { chatAnnouncement, type ChatAnnouncementState } from '../chat-announcements'
 import { assistantName } from '../assistant-name'
@@ -28,6 +29,9 @@ const steers = computed(() =>
   running.value && state.activeId ? steersFor(state.activeId, running.value.request_id, running.value.generation) : []
 )
 const { stopping, label: stoppingLabel } = useStoppingLabel()
+const retryAt = computed(() => stopping.value ? null : running.value?.retry_at)
+const remaining = useRetryClock(() => [retryAt.value])
+const retrySeconds = computed(() => remaining(retryAt.value))
 /** A failure or stop need not produce an assistant reply. Its tool receipts must remain inspectable. */
 const terminalTools = computed(() => {
   const v = view.value
@@ -67,6 +71,7 @@ const taskState = computed<ChatAnnouncementState>(() => {
   const last = view.value?.recent.at(-1)
   return {
     running: running.value ? `${running.value.request_id}:${running.value.generation}` : null,
+    retrySeconds: retrySeconds.value,
     stopping: stopping.value,
     terminal: last ? `${last.request_id}:${last.generation}:${last.outcome}` : null,
     outcome: last?.outcome ?? null,
@@ -386,8 +391,11 @@ async function older(): Promise<void> {
           </li>
         </ul>
         <div class="working-line">
-          <span class="spinner" aria-hidden="true" />
-          <span>{{ stopping ? stoppingLabel : `${assistantName()} is working…` }}</span>
+          <span v-if="retrySeconds" class="retry-wait" role="timer" aria-live="off">{{ retryLabel(retrySeconds) }}</span>
+          <template v-else>
+            <span class="spinner" aria-hidden="true" />
+            <span>{{ stopping ? stoppingLabel : `${assistantName()} is working…` }}</span>
+          </template>
           <span v-if="queuedCount" class="queued">{{ queuedCount }} follow-up{{ queuedCount === 1 ? '' : 's' }} queued</span>
         </div>
       </div>
@@ -416,6 +424,7 @@ async function older(): Promise<void> {
 .chat-announcement { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .message-scroll { overflow-anchor: none; }
 .message-content { display: flow-root; }
+.retry-wait { color: var(--gold-text); font-variant-numeric: tabular-nums; }
 .message-scroll:focus-visible, button:focus-visible { outline: 2px solid var(--accent, #91baff); outline-offset: -3px; }
 button[aria-disabled="true"] { opacity: .65; }
 </style>

@@ -238,16 +238,18 @@ class MacOSCommandGovernor(CommandGovernor):
         return CommandGovernorResult(True, assessment.level, assessment.reason)
 
 
-def govern_command(self, command: str, host: str | None = None) -> tuple[bool, str, str]:
+def govern_command(
+    self, command: str, host: str | None = None, *, kind: str = "command"
+) -> tuple[bool, str, str]:
     """``ToolExecutor._govern_command`` on macOS: this computer's commands meet the macOS
     checker; remote hosts and a disabled governor keep Odin's own path."""
     from ...tools.executor import ToolExecutor, _host_lease_ctx
     from ...tools.ssh import is_local_address
 
-    original = ToolExecutor._govern_command.linux_original
+    original = getattr(ToolExecutor._govern_command, "linux_original", ToolExecutor._govern_command)
     baseline = getattr(self, "command_governor", None)
     if not baseline:
-        return original(self, command, host)
+        return original(self, command, host, kind=kind)
     active = _host_lease_ctx.get()
     target = (active.target if active is not None
               and host in {active.target.alias, active.target.address} else None)
@@ -256,7 +258,7 @@ def govern_command(self, command: str, host: str | None = None) -> tuple[bool, s
         target = registry.get(host, targetable_only=True) if registry is not None else None
     if not (target is not None and is_local_address(target.address)
             or target is None and host is not None and is_local_address(host)):
-        return original(self, command, host)
+        return original(self, command, host, kind=kind)
     governor = MacOSCommandGovernor.__new__(MacOSCommandGovernor)
     governor.__dict__.update(baseline.__dict__)
     manager = getattr(self, "_permission_manager", None)

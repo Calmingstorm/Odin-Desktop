@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import type { z } from 'zod'
 import {
+  INLINE_AUDIO_BYTES,
   IPC,
   MANAGEMENT,
   type ManagementMethod,
@@ -33,6 +34,7 @@ import {
   workControlSchema,
   workListSchema,
   copyTextSchema,
+  checkArtifactSchema,
   fetchArtifactSchema,
   firstRunStatusSchema,
   webhookIngressStatusSchema,
@@ -300,10 +302,10 @@ export function registerIpc(deps: IpcDeps): void {
   handle(IPC.toolDetail, toolDetailSchema, async (v) => fromSettled(await deps.broker.request('tool.detail', v)))
   handle(IPC.toolOutput, toolOutputSchema, async (v) => fromSettled(await deps.broker.request('tool.output', v)))
   handle(IPC.fetchArtifact, fetchArtifactSchema, async (v) => {
-    const bytes = await deps.artifacts.fetchBytes(v.ref)
+    const bytes = await deps.artifacts.fetchBytes(v.ref, v.preview === 'audio' ? INLINE_AUDIO_BYTES : undefined)
     return bytes.ok ? { ok: true, result: { data: new Uint8Array(bytes.result) } } : bytes
   })
-  handle(IPC.checkArtifact, fetchArtifactSchema, (v) => deps.artifacts.check(v.ref))
+  handle(IPC.checkArtifact, checkArtifactSchema, (v) => deps.artifacts.check(v.ref))
   handle(IPC.openArtifact, artifactActionSchema, (v) => deps.artifacts.open(v.ref, v.name))
   handle(IPC.saveArtifact, artifactActionSchema, async (v) => deps.artifacts.saveAs(v.ref, await deps.chooseSavePath(v.name)))
   handle(IPC.revealArtifact, artifactActionSchema, (v) => deps.artifacts.reveal(v.ref, v.name))

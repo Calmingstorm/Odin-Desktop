@@ -8,7 +8,7 @@ import json
 import re
 import shutil
 import time
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from pathlib import Path
 
 from ..discord.turn_resume import TurnResumeManager
@@ -26,7 +26,7 @@ from .delivery import (
     background_notification,
 )
 from .errors import refusal_reason
-from .ipc import IpcServer
+from .ipc import CONCURRENT_EFFECTS, IpcServer
 from .management import ManagementService
 from .package_state import PackageUpgrade, inspect_profile
 from .package_status import PackageStatus, product_version
@@ -254,6 +254,8 @@ class CoreService:
         self.computer_unavailable_reason = None
         self.lifetime = current_platform().core_lifetime()
         self._serial = asyncio.Lock()
+        self._management_order = asyncio.Lock()
+        self._skill_installs = None
         self._closed = False
         self._close_complete = False
         self.package_status: PackageStatus | None = None
@@ -345,6 +347,9 @@ class CoreService:
         current_platform().ipc.load_token(self.token_file)
         self.authority = OwnerAuthority(self.paths, app_bootstrap=True)
         self.authority.acquire_runtime()
+        from .skill_install import SkillInstalls
+
+        self._skill_installs = SkillInstalls(self.paths.data_dir)
         upgrade = PackageUpgrade(self.paths, self.authority, get_version())
         upgrade.prepare()
         self.package_status = PackageStatus(self, upgrade.record or package_record)
@@ -897,7 +902,14 @@ class CoreService:
                 async with self._serial:
                     await self._flush_publications()
                 return {"t": "res", "id": request["id"], **result}
-            response = await self._dispatch(connection, request, committed=committed)
+            method = request["method"]
+            # Wait for a previous save before taking the publication lock. In
+            # particular, a slow Ollama lookup must not delay Stop or replay.
+            ordered = (self.management is not None and method in self.management.methods
+                       and method not in self.management.read_methods
+                       and method not in CONCURRENT_EFFECTS and method != "secrets.unlock")
+            async with self._management_order if ordered else nullcontext():
+                response = await self._dispatch(connection, request, committed=committed)
             # Fresh commands alone run this seam, after journal/event commit
             # and outside _serial. Step four can attach asynchronous controls
             # without blocking reads or Stop behind engine/provider effects.
@@ -950,7 +962,13 @@ class CoreService:
                 "A deleted conversation's local attachment copies were left to expiry")
 
     async def _dispatch(self, connection, request: dict, *, committed=None) -> dict | None:
-        async with self._serial:
+        # Admission through receipt reservation is synchronous on this loop.
+        # Discovery and probes don't publish. Ollama saves use the ordered
+        # management lane above and serialize their event flush after commit.
+        independent = request["method"] in CONCURRENT_EFFECTS or request["method"] in {
+            "models.discover", "providers.ollama.set", "settings.schema",
+        }
+        async with nullcontext() if independent else self._serial:
             command_id, method, params = request["id"], request["method"], request["params"]
             if not self.permissions.is_owner(self.authority.owner_id):
                 raise PermissionError("profile owner authority is no longer current")
@@ -1078,6 +1096,8 @@ class CoreService:
         if self._closed:
             return
         self._closed = True
+        if self._skill_installs is not None:
+            self._skill_installs.stop()
         if self._schedule_subscription is not None:
             self._schedule_subscription()
             self._schedule_subscription = None
@@ -1173,6 +1193,8 @@ class CoreService:
                         if self._startup_unsettled:
                             raise ResourceCleanupError("Core startup settlement is unverified")
                 finally:
+                    if self._skill_installs is not None:
+                        await self._skill_installs.close()
                     if (self._release_runtime_on_close
                             and not getattr(self, "_startup_unsettled", False)):
                         self.release_runtime()
@@ -1208,6 +1230,8 @@ class CoreService:
             stopping.cancel()
             await asyncio.gather(stopping, return_exceptions=True)
             if not startup.done():
+                if self._skill_installs is not None:
+                    self._skill_installs.stop()
                 startup.cancel()
                 await asyncio.wait((startup,), timeout=STARTUP_SETTLE_SECONDS)
                 await secrets.settle(STARTUP_SETTLE_SECONDS)

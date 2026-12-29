@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { open, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute } from 'node:path'
-import type { AttachmentRef, CoreError, Result, StagedAttachment } from '../shared/api'
+import type { AttachmentRef, CoreError, LateReceipt, Result, StagedAttachment } from '../shared/api'
 import type { Settled } from './broker'
 
 export interface AttachmentLimits {
@@ -18,10 +18,13 @@ interface Entry extends StagedAttachment {
   source: Source
   cancelled: boolean
   uploading: boolean
+  waiting?: string
+  uploadId?: string
 }
 
 export interface Requester {
   request(method: string, params?: Record<string, unknown>, id?: string): Promise<Settled>
+  on?(event: 'receipt', listener: (receipt: LateReceipt) => void): unknown
 }
 
 const TYPES: Record<string, string> = {
@@ -67,12 +70,60 @@ export class AttachmentManager extends EventEmitter {
   private readonly entries = new Map<string, Entry>()
   /** Uploads committed to the core but perhaps never sent, by attachment id: removing one discards it there. */
   private readonly committed = new Map<string, string>()
+  private readonly awaiting = new Map<string, (answer: Settled) => void>()
+  // A removed recording must not keep its bytes or upload coroutine alive until reconnect.
+  private readonly discarded = new Map<string, string | undefined>()
 
   constructor(
     private readonly core: Requester,
     private readonly limits: () => AttachmentLimits
   ) {
     super()
+    core.on?.('receipt', ({ id, settled }) => {
+      const resolve = this.awaiting.get(id)
+      this.awaiting.delete(id)
+      resolve?.(settled)
+      if (this.discarded.has(id)) {
+        const uploadId = this.discarded.get(id) ?? (settled.ok && (settled.result as { upload_id?: string } | null)?.upload_id)
+        this.discarded.delete(id)
+        if (uploadId) void this.cancelUpload(uploadId)
+      }
+    })
+  }
+
+  private async cancelUpload(uploadId: string): Promise<void> {
+    try { await this.core.request('attachments.cancel', { upload_id: uploadId }) } catch { /* core TTL owns cleanup */ }
+  }
+
+  private stopWaiting(entry: Entry): void {
+    const id = entry.waiting
+    if (!id) return
+    const resolve = this.awaiting.get(id)
+    if (!resolve) return // the receipt already landed
+    this.awaiting.delete(id)
+    this.discarded.set(id, entry.uploadId)
+    delete entry.uploadId // cleanup now belongs to the late receipt, not the disconnected link
+    resolve(failure('cancelled', 'Attachment cancelled.'))
+  }
+
+  /** A recording has no file to pick again. Keep its upload pending while the Broker reconciles the exact
+   * command, including a receipt that beats the continuation of request(). Never abandon a missing commit. */
+  private async step(entry: Entry, method: string, params: Record<string, unknown>): Promise<{ answer: Settled; late: boolean }> {
+    if (entry.source.kind !== 'bytes' || entry.mime !== 'audio/webm' || !this.core.on) {
+      return { answer: await this.core.request(method, params), late: false }
+    }
+    const id = randomUUID()
+    const receipt = new Promise<Settled>((resolve) => this.awaiting.set(id, resolve))
+    try {
+      const answer = await this.core.request(method, params, id)
+      if (answer.ok || answer.error.code !== 'no_receipt') return { answer, late: false }
+      entry.waiting = id
+      if (entry.cancelled) this.stopWaiting(entry)
+      return { answer: await receipt, late: true }
+    } finally {
+      delete entry.waiting
+      this.awaiting.delete(id)
+    }
   }
 
   /** A file the user picked or dropped. Only an absolute path to a regular file within the size limit is accepted. */
@@ -109,27 +160,23 @@ export class AttachmentManager extends EventEmitter {
     if (!entry) return failure('not_found', 'That attachment is gone; attach it again.')
     if (entry.uploading) return failure('busy', 'That attachment is already uploading.')
     entry.uploading = true
-    let uploadId: string | undefined
-    const cancelUpload = async (): Promise<void> => {
-      if (!uploadId) return
-      // Cancellation is best-effort cleanup, not a reason to hide the original
-      // failed/unknown receipt. An unreachable core expires the upload itself.
-      try { await this.core.request('attachments.cancel', { upload_id: uploadId }) } catch { /* core TTL owns cleanup */ }
-    }
     try {
-      const begun = await this.core.request('attachments.begin', {
+      const binding = {
         client_attachment_id: entry.id,
         conversation_id: conversationId,
         name: entry.name,
         size: entry.size,
         mime: entry.mime
-      })
-      if (!begun.ok) return this.drop(id, begun)
-      const { upload_id: begunId, chunk_bytes: offered } = begun.result as { upload_id: string; chunk_bytes: number }
-      uploadId = begunId
+      }
+      const { answer: begun, late: lateBegin } = await this.step(entry, 'attachments.begin', binding)
+      // A pruned begin receipt cannot hide a commit: we never got as far as sending the first byte.
+      if (!begun.ok) return this.drop(id, lateBegin && begun.error.code === 'receipt_expired'
+        ? failure('expired', 'The upload expired before it could start.') : begun)
+      const { upload_id: uploadId, chunk_bytes: offered } = begun.result as { upload_id: string; chunk_bytes: number }
+      entry.uploadId = uploadId
       // From here on, any way out other than a commit cancels the upload in the core.
       const abandon = async <T>(result: Result<T>): Promise<Result<T>> => {
-        await cancelUpload()
+        if (entry.uploadId) await this.cancelUpload(entry.uploadId)
         return this.drop(id, result)
       }
       const chunkBytes = Math.max(1, Math.min(offered || this.limits().chunk_bytes, this.limits().chunk_bytes))
@@ -139,7 +186,7 @@ export class AttachmentManager extends EventEmitter {
         for await (const chunk of this.chunks(entry, chunkBytes)) {
           if (entry.cancelled) return abandon(failure('cancelled', 'Attachment cancelled.'))
           digest.update(chunk)
-          const sent = await this.core.request('attachments.chunk', { upload_id: uploadId, offset, data_b64: chunk.toString('base64') })
+          const { answer: sent } = await this.step(entry, 'attachments.chunk', { upload_id: uploadId, offset, data_b64: chunk.toString('base64') })
           if (!sent.ok) return abandon(sent)
           offset += chunk.length
           this.emit('progress', { id, sent: offset, size: entry.size })
@@ -150,10 +197,25 @@ export class AttachmentManager extends EventEmitter {
       if (offset !== entry.size) return abandon(failure('bad_request', `${entry.name} changed while it was being attached.`))
       // A cancel that came during the last chunk still wins: nothing is committed after it.
       if (entry.cancelled) return abandon(failure('cancelled', 'Attachment cancelled.'))
-      const committed = await this.core.request('attachments.commit', { upload_id: uploadId, sha256: digest.digest('hex') })
-      if (!committed.ok) return abandon(committed)
+      const { answer: committed, late } = await this.step(entry, 'attachments.commit', { upload_id: uploadId, sha256: digest.digest('hex') })
+      if (!committed.ok && !(late && committed.error.code === 'receipt_expired')) return abandon(committed)
+      // A journaled success can outlive cancellation, expiry or conversation deletion. A fresh begin with
+      // the same client identity checks the current upload, without sending bytes or committing again.
+      // If that answer was also replayed, it isn't current either.
+      if (late) {
+        while (!entry.cancelled) {
+          const active = await this.step(entry, 'attachments.begin', binding)
+          if (active.late && !active.answer.ok && active.answer.error.code === 'receipt_expired') continue
+          if (!active.answer.ok) return abandon(active.answer)
+          if ((active.answer.result as { upload_id: string }).upload_id !== uploadId) {
+            return abandon(failure('expired', 'The original upload is no longer available.'))
+          }
+          if (!active.late) break
+        }
+      }
       // Removed while the commit was on its way: the committed upload is discarded too.
       if (entry.cancelled) return abandon(failure('cancelled', 'Attachment cancelled.'))
+      if (!committed.ok) return abandon(committed)
       this.entries.delete(id)
       this.committed.set(id, uploadId)
       for (const oldest of this.committed.keys()) {
@@ -162,7 +224,7 @@ export class AttachmentManager extends EventEmitter {
       }
       return { ok: true, result: (committed.result as { attachment: AttachmentRef }).attachment }
     } catch {
-      await cancelUpload()
+      if (entry.uploadId) await this.cancelUpload(entry.uploadId)
       return this.drop(id, failure('internal', `Couldn't attach ${entry.name}.`))
     } finally {
       entry.uploading = false
@@ -182,15 +244,17 @@ export class AttachmentManager extends EventEmitter {
   async cancel(id: string): Promise<void> {
     const entry = this.entries.get(id)
     if (entry) {
-      if (entry.uploading) entry.cancelled = true
-      else this.entries.delete(id)
+      if (entry.uploading) {
+        entry.cancelled = true
+        this.stopWaiting(entry)
+      } else this.entries.delete(id)
       return
     }
     const uploadId = this.committed.get(id)
     if (uploadId === undefined) return
     this.committed.delete(id)
     // Best-effort, as any cancel: an unreachable core expires an upload that was never sent.
-    try { await this.core.request('attachments.cancel', { upload_id: uploadId }) } catch { /* the core's expiry owns it */ }
+    await this.cancelUpload(uploadId)
   }
 
   private async *chunks(entry: Entry, size: number): AsyncGenerator<Buffer> {

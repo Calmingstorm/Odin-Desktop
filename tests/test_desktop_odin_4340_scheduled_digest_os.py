@@ -7,6 +7,8 @@ with the scheduled tool call replaced by a collector: what they prove is which p
 """
 from types import MethodType, SimpleNamespace
 
+import pytest
+
 from src.config.schema import ToolHost
 from src.discord.scheduled_events import ScheduledEventHandlers
 from src.tools import ToolResult
@@ -80,3 +82,29 @@ async def test_legacy_hosts_config_is_read_only_without_a_registry():
     await events._format_digest_raw({"requester_id": None}, "55")
 
     assert sorted(collected) == _expected([("mac", _MACOS_PROBES), ("srv", _LINUX_PROBES)])
+
+
+@pytest.mark.parametrize("registry", [True, False])
+@pytest.mark.parametrize("platform", ["linux", "windows"])
+async def test_windows_probes_on_remote_pcs_and_local_windows(registry, platform, monkeypatch):
+    monkeypatch.setattr("src.desktop.platform.current_platform",
+                        lambda: SimpleNamespace(name=platform))
+    hosts = {
+        "pc": ToolHost(address="192.0.2.12", os="windows"),
+        "local": SimpleNamespace(address="127.0.0.1", os="windows"),
+    }
+    events, collected = _collecting(tuple(hosts))
+    if registry:
+        events._host_registry.get = hosts.get
+    else:
+        events._host_registry = None
+        events._get_config = lambda: SimpleNamespace(tools=SimpleNamespace(hosts=hosts))
+
+    raw, failed, total = await events._format_digest_raw({"requester_id": "owner"}, "chat")
+    assert not failed and total == 4
+    assert "Disk (pc)" in raw and "Memory (pc)" in raw
+    disks, memory = [cmd for host, cmd in collected if host == "pc"]
+    assert "Win32_LogicalDisk" in disks and "DriveType=3" in disks and "FreeSpace" in disks
+    assert "Win32_OperatingSystem" in memory and "FreePhysicalMemory" in memory
+    local = [cmd for host, cmd in collected if host == "local"]
+    assert local == ([disks, memory] if platform == "windows" else _LINUX_PROBES)

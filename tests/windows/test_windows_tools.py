@@ -45,7 +45,8 @@ class Full:
 
 
 def reader(**fields):
-    return SimpleNamespace(config=SimpleNamespace(), **fields)
+    return SimpleNamespace(config=SimpleNamespace(),
+                           _resolve_host=lambda alias: ("127.0.0.1", "u", "windows"), **fields)
 
 
 @pytest.mark.parametrize("inp, refusal", [
@@ -64,7 +65,7 @@ async def test_read_file_checks_its_input(inp, refusal):
 def transported(monkeypatch, text, code=0, budget=11_500):
     import src.tools.output_delivery as delivery
 
-    async def fake(self, alias, command, **kwargs):
+    async def fake(self, alias, **kwargs):
         return text, code
 
     monkeypatch.setattr(tools, "read_on_host", fake)
@@ -259,7 +260,7 @@ def scripter(tmp_path, *, default=None, resolved=("127.0.0.1", "u", "windows"), 
         _current_user_id="owner", output_streamer=streamer, _branch_freshness_enabled=freshness,
         _resolve_default_host=lambda user: default,
         _resolve_host=lambda alias: resolved,
-        _govern_command=lambda script, host: (True, "", ""),
+        _govern_command=lambda script, host, **kw: (True, "", ""),
         bulkheads={}, config=SimpleNamespace(command_timeout_seconds=60),
         _ensure_local_workspace=lambda: str(tmp_path), _command_shell_mode=lambda: "auto")
     fake._exec_command = functools.partial(tools.exec_command, fake)
@@ -386,7 +387,7 @@ async def test_a_lifecycle_that_cannot_start_ends_its_job(tmp_path, monkeypatch)
 
 
 def patcher(monkeypatch, reply):
-    async def apply(self, alias, command, **kwargs):
+    async def apply(self, alias, **kwargs):
         return reply
 
     monkeypatch.setattr(tools, "apply_on_host", apply)
@@ -428,19 +429,20 @@ async def test_apply_patch_reads_the_envelope_as_linux_does(monkeypatch, reply, 
                                                  "patch_text": PATCH}) == outcome
 
 
-async def test_a_large_patch_travels_compressed(monkeypatch):
+async def test_a_large_patch_travels_compressed_to_a_posix_host():
     commands = []
 
-    async def apply(self, alias, command, **kwargs):
+    async def apply(alias, command, *, machine_reply):
+        assert machine_reply
         commands.append(command)
         return '{"ok":true,"changed":["big.txt"]}', 0
 
-    monkeypatch.setattr(tools, "apply_on_host", apply)
-    fake = SimpleNamespace(_resolve_host=lambda alias: ("127.0.0.1", "u", "windows"),
+    fake = SimpleNamespace(_resolve_host=lambda alias: ("192.0.2.7", "u", "linux"),
+                           _run_on_host=apply,
                            _govern_command=lambda command, host: (True, "", ""))
     body = "\n".join(f"+line {n:05d} of a long added file" for n in range(1400))
     big = f"*** Begin Patch\n*** Add File: big.txt\n{body}\n*** End Patch\n"
-    assert await tools.handle_apply_patch(fake, {"host": "h", "root": "C:\\p",
+    assert await tools.handle_apply_patch(fake, {"host": "h", "root": "/srv/app",
                                                  "patch_text": big}) == (
         "Applied patch successfully:\n- big.txt", 0)
     assert "zlib.decompress" in commands[0]

@@ -18,7 +18,17 @@ import zlib
 from pathlib import Path
 
 from ...desktop.platform.variants import windows_variant
+from ...dns import run_dns
 from ...llm.secret_scrubber import scrub_output_secrets
+from ..windows_host import runs_windows
+from ..windows_host.calls import patch_call
+from ..windows_host.windows_read import (
+    path_problem as windows_path_problem,
+)
+from ..windows_host.windows_read import (
+    read_file_on_windows,
+    read_windows_file,
+)
 from .deps import HandlerBase
 
 # One entry of analyze_pdf's pages: 3, 2-5 or 4- (some models write an en dash).
@@ -69,7 +79,11 @@ class FilesDocsTools(HandlerBase):
         host = inp.get("host")
         if not path:
             return "Error: 'path' is required for read_file."
-        if not isinstance(path, str) or not path.startswith("/"):
+        on_windows = bool(host) and runs_windows(self._resolve_host(host))
+        if on_windows:
+            if problem := windows_path_problem(path):
+                return f"Error: read_file requires an absolute path, got {path!r}: {problem}."
+        elif not isinstance(path, str) or not path.startswith("/"):
             return f"Error: read_file requires an absolute path, got {path!r}."
         if not host:
             return "Error: 'host' is required for read_file."
@@ -284,7 +298,13 @@ END {
                 f"-v count={lines} -v budget={numbered_budget} "
                 f"{shlex.quote(numbered_awk_program)} < {safe_path}"
             )
-        raw = await self._run_on_host(host, command)
+        if on_windows:
+            raw = await read_file_on_windows(
+                self._run_on_host, host, path, start=start_line, count=lines,
+                budget=raw_budget if raw_mode else numbered_budget, raw_mode=raw_mode,
+            )
+        else:
+            raw = await self._run_on_host(host, command, machine_reply=True)
         is_tuple = isinstance(raw, tuple)
         if is_tuple:
             text, code = str(raw[0]), int(raw[1])
@@ -378,7 +398,10 @@ END {
         patch_text = inp.get("patch_text")
         if not host:
             return "Error: 'host' is required for apply_patch.", 1
-        if not isinstance(root, str) or not root.startswith("/"):
+        on_windows = runs_windows(self._resolve_host(host))
+        if on_windows and (problem := windows_path_problem(root)):
+            return f"Error: 'root' must be an absolute path for apply_patch: {problem}.", 1
+        if not isinstance(root, str) or not (on_windows or root.startswith("/")):
             return "Error: 'root' must be an absolute path for apply_patch.", 1
         if not isinstance(patch_text, str):
             return "Error: 'patch_text' is required for apply_patch.", 1
@@ -403,6 +426,10 @@ END {
 
         runner = Path(__file__).resolve().parents[1] / "apply_patch.py"
         plan_json = json.dumps(plan, ensure_ascii=True, separators=(",", ":"))
+        if on_windows:
+            return FilesDocsTools._patch_result(
+                await self._run_on_host(host, patch_call(root, plan_json), machine_reply=True)
+            )
         wrapper = (
             runner.read_text(encoding="utf-8")
             + "\nimport json\nimport sys as _sys\n"
@@ -456,7 +483,12 @@ END {
                     "Split the patch into smaller apply_patch calls.",
                     1,
                 )
-        raw = await self._run_on_host(host, command)
+        return FilesDocsTools._patch_result(
+            await self._run_on_host(host, command, machine_reply=True)
+        )
+
+    @staticmethod
+    def _patch_result(raw: str | tuple[str, int]) -> tuple[str, int]:
         if isinstance(raw, tuple):
             text, code = str(raw[0]), int(raw[1])
         else:
@@ -548,7 +580,7 @@ END {
         if url:
             from ..url_safety import is_url_blocked
 
-            if is_url_blocked(url):
+            if await run_dns(is_url_blocked, url):
                 return "Error: blocked URL (localhost / private IP / cloud-metadata address).", 1
 
         from ...runtime.pdf_resources import PdfUnavailable, ensure_pdf
@@ -592,7 +624,9 @@ END {
                 from ..binary_read import read_binary_file
 
                 pdf_bytes, read_error = await lease.run(
-                    lambda: read_binary_file(
+                    lambda: read_windows_file(target, path, max_bytes=_ANALYZE_PDF_MAX_BYTES)
+                    if runs_windows(target)
+                    else read_binary_file(
                         address,
                         path,
                         max_bytes=_ANALYZE_PDF_MAX_BYTES,

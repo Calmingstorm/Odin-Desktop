@@ -98,7 +98,7 @@ async def test_an_unproven_intent_marker_fences_before_any_byte(paths, monkeypat
     await logger.initialize_chain()
     monkeypatch.setattr(audit_module, "write_private_atomic", lambda *args, **kwargs: False)
     with pytest.raises(OSError, match="intent durability unproven"):
-        await logger._append_durable('{"event": 1}\n')
+        logger._append_sync('{"event": 1}\n')
     assert logger.repair_required and not path.read_bytes()
 
 
@@ -109,7 +109,7 @@ async def test_a_refused_log_with_a_marker_present_keeps_the_fence(paths, sddl):
     sddl(path, EVERYONE_FILE, directory=False)
     logger._repair_marker.write_text("pending\n")
     with pytest.raises(PermissionError):
-        await logger._append_durable('{"event": 1}\n')
+        logger._append_sync('{"event": 1}\n')
     assert logger.repair_required
 
 
@@ -145,13 +145,18 @@ async def test_snapshot_reports_a_failed_stat(paths, monkeypatch):
     assert await logger.open_read_snapshot() == []
 
 
-def test_chain_verification_without_a_file_or_with_an_unreadable_one(paths, sddl):
+async def test_chain_verification_without_a_file_or_with_an_unreadable_one(paths, sddl):
     path = paths.data_dir / "audit.jsonl"
-    assert engine._verify_audit(path, "k" * 32)["valid"] is True
+    logger = logger_at(path)
+    await logger.initialize_chain()
+    assert logger._chain_initialized and not logger.durability_degraded
     path.write_text("{}\n", newline="")
     sddl(path, EVERYONE_FILE, directory=False)
-    result = engine._verify_audit(path, "k" * 32)
-    assert result["valid"] is False and result["error"]
+    restarted = logger_at(path)
+    await restarted.initialize_chain()
+    assert not restarted._chain_initialized and restarted.durability_degraded
+    await restarted._persist({"event": 1})
+    assert path.read_text() == "{}\n"
 
 
 async def test_an_initialized_chain_is_not_read_twice(paths):

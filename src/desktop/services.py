@@ -7,7 +7,6 @@ accounting is deliberately separate and runs only after that publication.
 from __future__ import annotations
 
 import asyncio
-import mimetypes
 import os
 import time
 import uuid
@@ -29,10 +28,11 @@ from ..discord.native_tools.registry import (
 )
 from ..discord.prompts import PromptBuilder
 from ..discord.response_guards import StuckLoopTracker, scrub_response_secrets
-from ..discord.tool_catalog import ToolCatalog
+from ..discord.tool_catalog import LIVE_MEDIA_TOOLS, ToolCatalog
 from ..discord.tool_loop import ToolLoopDeps, ToolLoopRunner
 from ..discord.turn_recorder import TurnRecorder
 from ..llm.cache_session import bind_session, channel_session_id, in_new_session
+from ..llm.codex_throttle import ThrottleRoute, throttle_scope
 from ..llm.system_prompt import register_user_presets
 from ..odin_log import get_logger
 from ..sessions.manager import CHAT_RESPONSE_MAX_CHARS
@@ -63,14 +63,20 @@ class DesktopChannelState(ChannelStateRegistry):
 class _ReadyPolicy(BuiltinToolPolicy):
     """Use actual owners and the same live switches at offer and dispatch."""
 
-    def __init__(self, *args, mcp=None, **kwargs):
+    def __init__(self, *args, mcp=None, media_hidden=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._mcp = mcp
+        self._media_hidden = media_hidden
 
     def is_available(self, name):
         if self.is_disabled(name):
             return False
         try:
+            # An already-offered call must not survive logout. Consult the same
+            # live gate as the offer, without probing audio for unrelated calls.
+            if (name in LIVE_MEDIA_TOOLS and self._media_hidden is not None
+                    and name in self._media_hidden()):
+                return False
             if self._get_readiness().get(name) is True:
                 return True
             # An MCP tool is ready while the manager requests and agents
@@ -352,6 +358,8 @@ class EngineServices:
         except Exception as error:
             failed("sessions_save", error)
         await release(getattr(d, "image_backend", None), "close")
+        sound = getattr(getattr(d, "native_tools", None), "owners", {}).get("sound")
+        await release(getattr(sound, "studio", None), "close")
         knowledge = getattr(d, "knowledge_store", None)
         if knowledge is None:
             knowledge = getattr(d.runtime_context, "knowledge_store", None)
@@ -394,6 +402,16 @@ class EngineServices:
         finally:
             await d.delivery.set_status(None, task_end=True)
 
+    def _direct_scope(self, message, cancel):
+        # History compaction and the optional skill reply bypass ToolLoopRunner's
+        # generation recovery. Each has its own budget, including auxiliary fallback.
+        source = object()
+        return throttle_scope(ThrottleRoute(
+            self.deps.llm_gateway.recovery_policy().deadline_seconds,
+            cancel_event=cancel,
+            observer=lambda event: self.requests.record_throttle(message, event, source),
+        ))
+
     async def _run_turn(self, message, content, image_blocks):
         d = self.deps
         cid, uid = message.conversation_id, message.owner_id
@@ -403,20 +421,24 @@ class EngineServices:
         stopped = (d.channel_state.active_requests.get(cid) == message.request_id
                    and d.channel_state.is_cancelled(cid))
         trace = d.turn_recorder._new_context_trace()
+
+        async def task_history(**kwargs):
+            if stopped:
+                return d.sessions.get_history(cid)[-1:]
+            with self._direct_scope(message, d.channel_state.cancel_event(cid)):
+                return await d.sessions.get_task_history(
+                    cid, max_messages=160, current_query=content, **kwargs)
+
         if trace is None:
             prompt = d.prompt_builder.build_full_prompt(
                 conversation_id=cid, user_id=uid, query=content)
-            history = (d.sessions.get_history(cid)[-1:] if stopped else
-                       await d.sessions.get_task_history(cid, max_messages=160,
-                                                         current_query=content))
+            history = await task_history()
         else:
             with trace.phase("system_prompt"):
                 prompt = d.prompt_builder.build_full_prompt(
                     conversation_id=cid, user_id=uid, query=content, trace=trace)
             with trace.phase("history"):
-                history = (d.sessions.get_history(cid)[-1:] if stopped else
-                           await d.sessions.get_task_history(
-                               cid, max_messages=160, current_query=content, trace=trace))
+                history = await task_history(trace=trace)
         if image_blocks and history and history[-1]["role"] == "user":
             text = history[-1]["content"]
             history[-1] = {"role": "user", "content": list(image_blocks) + [
@@ -441,7 +463,16 @@ class EngineServices:
         accepted, error = None, False
         started = time.monotonic_ns()
         try:
-            accepted = await d.llm_gateway.chat(messages=history, system=prompt)
+            # The runner closed the skill's turn already. Keep Stop available for
+            # this separate reply without reopening the completed tool operation.
+            cancel = d.channel_state.set_active_request(cid, message.request_id)
+            try:
+                with self._direct_scope(message, cancel):
+                    accepted = await d.llm_gateway.chat(messages=history, system=prompt)
+            finally:
+                # The original skill has already completed. Do not acknowledge
+                # it as cancelled or alter its durable outcome.
+                d.channel_state.clear_active_request(cid, message.request_id)
             response = accepted or response
         except Exception as exc:
             from ..llm.errors import LLMIncompleteResponseError
@@ -557,6 +588,7 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
     from ..discord.native_tools.knowledge import KnowledgeTools
     from ..discord.native_tools.media import MediaTools
     from ..discord.native_tools.scheduling import SchedulingTools
+    from ..discord.native_tools.sound import SoundTools
     from ..health.subsystem_guard import SubsystemGuard
     from ..knowledge.store import KnowledgeStore
     from ..learning import ConversationReflector
@@ -576,6 +608,7 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
     from ..tools import SkillManager, ToolExecutor
     from ..tools.autonomous_loop import LoopManager
     from ..tools.hosts import HostRegistry
+    from ..tools.sound import ClipLibrary, OpenAISoundBackend, SoundStudio
     from ..tools.time_parser import set_default_timezone
     from ..trajectories.saver import TrajectorySaver
     from ..turn_state import TurnStateStore
@@ -664,6 +697,7 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         skill_config_store = _ConfigStore(settings.secrets, paths.data_dir / "skills" / "config")
     skills = getattr(runtime, "skill_manager", None) or SkillManager(
         str(paths.data_dir / "skills"), tool_executor=executor,
+        defer_load=settings is not None,
         memory_path=str(paths.data_dir / "memory.json"), tool_timeouts=cfg.tools.tool_timeouts,
         allowed_urls=tuple(cfg.tools.skill_allowed_urls), config_store=skill_config_store)
     scheduler = getattr(runtime, "scheduler", None) or Scheduler(
@@ -816,6 +850,22 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         gateway.wire_callbacks()
     owners = dict(native_owners or getattr(runtime, "native_owners", {}) or {})
 
+    async def publish_sound(message, data, filename, tool):
+        artifact = make_artifact(message, data, filename, tool, mime="audio/wav")
+        return await delivery.send(message.channel, "", files=[artifact], tool_output=True)
+
+    # The clip index belongs to the profile, the WAVs to its local workspace.
+    # Resolve the shared Codex pool on each call, including after a login change.
+    sound_dir = paths.data_dir / "sound"
+    sound_tools = owners.get("sound")
+    if sound_tools is None:
+        studio = SoundStudio(
+            backend=OpenAISoundBackend(get_auth=lambda: getattr(gateway.codex_client, "auth", None)),
+            library=ClipLibrary(sound_dir), get_config=get_config,
+            get_workspace=executor._ensure_local_workspace)
+        sound_tools = SoundTools(studio=studio, tool_executor=executor, publish=publish_sound)
+        owners["sound"] = sound_tools
+
     def readiness():
         ready = {name: callable(executor._resolve_handler(name))
                  for name in PHASE1_EXECUTOR_TOOL_NAMES}
@@ -845,10 +895,6 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         ready.update({skill["name"]: skills.has_skill(skill["name"])
                       for skill in skills.list_skills()})
         ready["browser_screenshot"] = ready["browser_read_page"] and engine.requests is not None
-        ready["generate_image"] = (engine.requests is not None
-                                   and image_backend.is_configured()
-                                   and get_config().openai_codex.enabled
-                                   and get_config().image.openai.enabled)
         for name in ("spawn_agent", "send_to_agent", "list_agents", "kill_agent", "get_agent_results",
                      "wait_for_agents", "delegate_task", "list_tasks", "cancel_task", "start_loop",
                      "stop_loop", "list_loops", "schedule_task", "list_schedules", "update_schedule",
@@ -863,6 +909,10 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
             if isinstance(supplied, Mapping):
                 ready.update({name: value is True for name, value in supplied.items()
                               if dispatcher.handles(name)})
+        # Publishing generated media needs a bound Desktop request. Login,
+        # switches, serving route and worker checks belong to ToolCatalog.
+        if engine.requests is None:
+            ready.update(generate_image=False, generate_audio=False, audio_library=False)
         if readiness_gate is not None:
             try:
                 supplied = readiness_gate()
@@ -876,19 +926,21 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
     # Without a runtime manager (the packaged core), management binds this to its
     # MCP service's manager; until then requests and agents see no MCP tools.
     mcp_dispatch = mcp if mcp is not None else MCPDispatchBinding()
-    policy = _ReadyPolicy(get_config, get_readiness=readiness, mcp=mcp_dispatch)
+    policy = _ReadyPolicy(get_config, get_readiness=readiness, mcp=mcp_dispatch,
+                          media_hidden=lambda: catalog._live_hidden_names(get_config()))
     executor.set_builtin_policy(policy)
     prompt = PromptBuilder(get_config=get_config, context_loader=context, reflector=reflector,
         skill_manager=skills, tool_executor=executor, channel_state=state,
         get_codex_client=lambda: gateway.codex_client, host_registry=hosts, host_access_manager=access)
     def audio_provider() -> str | None:
-        # Odin 4.33.0: the serving provider gates listening (Codex only), read per call.
+        # The executor also uses this route in follow-up hints and after a read.
         serving = gateway.capture_serving_identity()
-        return serving.provider if serving.client is not None else None
+        return serving.provider if gateway.codex_logged_in() else None
 
     executor.audio_provider = audio_provider
     catalog = _ReadyCatalog(policy=policy, get_config=get_config, skill_manager=skills,
         get_audio_provider=audio_provider,
+        codex_logged_in=gateway.codex_logged_in, sound_available=sound_tools.studio.available,
         get_mcp_definitions=mcp.get_tool_definitions if mcp else None,
         computer_available=lambda: bool(getattr(owners.get("computer"),
                                                 "published_available", False)),
@@ -991,14 +1043,14 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         if row is None or row["state"] not in {"running", "stop_requested"}:
             raise PermissionError("Skill delivery requires an executing request")
 
-    def make_artifact(message, data, filename, producer):
+    def make_artifact(message, data, filename, producer, *, mime=None):
         from ..tools.output_authorization import accessed_hosts
-        from .delivery import ArtifactPost
+        from .delivery import ArtifactPost, posted_file_mime
 
         engine.requests.assert_bound_request(message)
         if not producer:
             raise PermissionError("No admitted artifact producer")
-        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        mime = posted_file_mime(filename, mime)
         return ArtifactPost(data, filename, mime,
             "image" if mime.startswith("image/") else "file", producer,
             tuple(deepcopy(list((accessed_hosts.get() or {}).values()))))
@@ -1019,8 +1071,8 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         def _delivery_available(self):
             return engine.requests is not None
 
-        async def _publish_attachment(self, message, data, filename, caption=""):
-            artifact = make_artifact(message, data, filename, publication_tool.get())
+        async def _publish_attachment(self, message, data, filename, caption="", *, mime=None):
+            artifact = make_artifact(message, data, filename, publication_tool.get(), mime=mime)
             return await delivery.send(message.channel, caption, files=[artifact], tool_output=True)
 
         @staticmethod
@@ -1121,7 +1173,7 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
     dispatcher._handlers["search_history"] = ("transcript_history", "search_history", "msg_input")
     d.housekeeping = Housekeeping(get_config=get_config, sessions=sessions, channel_state=state,
         prompt_builder=prompt, agent_manager=agents, channel_logger=None, fts_index=None,
-        turn_store=ledger, window_observer=window_observer)
+        turn_store=ledger, window_observer=window_observer, sound_dir=sound_dir)
     prompt.rebuild_default()
     if request_service is not None:
         engine.bind_requests(request_service)

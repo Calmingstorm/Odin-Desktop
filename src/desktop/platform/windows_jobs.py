@@ -26,8 +26,7 @@ from .windows_exec import (
     filter_progress,
     powershell,
     release,
-    shell_argv,
-    spawn,
+    spawn_shell,
     terminate,
 )
 
@@ -84,8 +83,8 @@ class JobShell(SupervisedShell):
 async def create_job_shell(command, *, stdin=None, stdout=None, stderr=None,
                            start_new_session=True, cwd=None, env=None, shell_choice=None):
     """``create_supervised_shell`` on Windows: Windows PowerShell in a job of its own."""
-    running = await spawn(shell_argv(command), cwd=cwd, env=env, stdin=stdin, stdout=stdout,
-                          stderr=stderr)
+    running = await spawn_shell(command, job=True, cwd=cwd, env=env, stdin=stdin,
+                                stdout=stdout, stderr=stderr)
     return JobShell(running)
 
 

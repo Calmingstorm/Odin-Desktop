@@ -1,4 +1,4 @@
-// Exit's shutdown request behind requests the core is still answering. The core serves each connection's requests in
+// Exit's shutdown request behind requests the core is still answering. The core normally serves connection requests in
 // order, so a shutdown request sent while earlier ones are being answered waits behind them; its own bound must not
 // run out while they are (the Windows installer acceptance hit this right after a hidden start).
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -14,8 +14,7 @@ import { waitFor } from './fixture-harness'
 const cleanups: Array<() => void> = []
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup() })
 
-/** A core that answers one request at a time, each after `answerMs` (or its own entry in `slow`), and never answers
- * `stuck` methods. */
+/** Answer in order except for skill installs, which wait for shutdown. Never answer `stuck` methods. */
 async function orderedCore(answerMs: number, stuck: string[] = [], slow: Record<string, number> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'odin-ordered-core-'))
   const socketPath = join(dir, 'core.sock')
@@ -25,6 +24,7 @@ async function orderedCore(answerMs: number, stuck: string[] = [], slow: Record<
     sockets.push(socket)
     const decoder = new FrameDecoder()
     const queue: Record<string, unknown>[] = []
+    const saves: unknown[] = []
     let busy = false
     const next = (): void => {
       const frame = queue.shift()
@@ -33,6 +33,10 @@ async function orderedCore(answerMs: number, stuck: string[] = [], slow: Record<
       if (stuck.includes(String(frame.method))) return // the connection's later requests wait forever
       setTimeout(() => {
         socket.write(encodeFrame({ t: 'res', id: frame.id, ok: true, result: { disposition: 'accepted' } }))
+        if (frame.method === 'runtime.shutdown' && !stuck.includes('skills.save')) {
+          for (const id of saves) socket.write(encodeFrame({ t: 'res', id, ok: false,
+            error: { code: 'busy', message: 'Installation stopped' } }))
+        }
         busy = false
         next()
       }, slow[String(frame.method)] ?? answerMs)
@@ -44,6 +48,7 @@ async function orderedCore(answerMs: number, stuck: string[] = [], slow: Record<
             profile_id: 'default', capabilities: [], features: [], max_frame: 4194304, event_high: '0' }))
         } else if (frame.t === 'req') {
           received.push(String(frame.method))
+          if (frame.method === 'skills.save') { saves.push(frame.id); continue }
           queue.push(frame)
           next()
         }
@@ -84,6 +89,62 @@ function exit(broker: Broker, requestTimeoutMs: number, turnMs: number, stopMs =
 }
 
 describe('Exit behind requests the core is still answering', () => {
+  it('asks for shutdown during a skill install and collects its separate refusal', async () => {
+    const core = await orderedCore(10)
+    const broker = await ready(core.socketPath)
+    const save = broker.request('skills.save')
+    const record = await exit(broker, 300, 200)
+    expect(core.received).toEqual(['skills.save', 'runtime.shutdown'])
+    expect(await save).toMatchObject({ ok: false, error: { code: 'busy' } })
+    expect(record).toMatchObject({ state: 'process-exited', shutdownAccepted: true, unreceipted: 0 })
+  })
+
+  it('accepts a late skill receipt after shutdown without replaying its timed-out request', async () => {
+    const core = await orderedCore(10)
+    const broker = await ready(core.socketPath, 200)
+    const id = crypto.randomUUID()
+    const receipts: unknown[] = []
+    broker.on('receipt', (receipt) => receipts.push(receipt))
+    expect(await broker.request('skills.save', {}, id)).toMatchObject({ ok: false, error: { code: 'no_receipt' } })
+    expect(broker.unreceiptedCount).toBe(1)
+    const record = await exit(broker, 300, 200, 50)
+    expect(core.received).toEqual(['skills.save', 'runtime.shutdown'])
+    expect(receipts).toMatchObject([{ id, settled: { ok: false, error: { code: 'busy' } } }])
+    expect(record).toMatchObject({ state: 'process-exited', shutdownAccepted: true, unreceipted: 0 })
+  })
+
+  it('still records unknown when shutdown is accepted but the install never answers', async () => {
+    const core = await orderedCore(10, ['skills.save'])
+    const broker = await ready(core.socketPath, 200)
+    const save = broker.request('skills.save')
+    const record = await exit(broker, 300, 100)
+    expect(await save).toMatchObject({ ok: false, error: { disposition: 'outcome_unknown' } })
+    expect(record).toMatchObject({ state: 'unknown', shutdownAccepted: true, unreceipted: 1 })
+    expect(core.received).toEqual(['skills.save', 'runtime.shutdown'])
+  })
+
+  it('keeps waiting for an ordinary answer across a skill deadline during Exit', async () => {
+    const core = await orderedCore(10, [], { 'status.get': 200 })
+    const broker = await ready(core.socketPath, 300)
+    const save = broker.request('skills.save')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const status = broker.request('status.get')
+    const exiting = exit(broker, 300, 500, 50)
+    expect(await save).toMatchObject({ ok: false, error: { code: 'no_receipt' } })
+    expect(await status).toMatchObject({ ok: true })
+    expect(core.received).toEqual(['skills.save', 'status.get'])
+    expect(await exiting).toMatchObject({ state: 'process-exited', shutdownAccepted: true, unreceipted: 0 })
+  })
+
+  it('does not let an install bypass another unanswered command', async () => {
+    const core = await orderedCore(10, ['webhooks.outbound.test'])
+    const broker = await ready(core.socketPath, 200)
+    await Promise.all([broker.request('skills.save'), broker.request('webhooks.outbound.test')])
+    const record = await exit(broker, 300, 200)
+    expect(core.received).toEqual(['skills.save', 'webhooks.outbound.test'])
+    expect(record).toMatchObject({ state: 'unknown', shutdownAccepted: false, unreceipted: 2 })
+  })
+
   it('is accepted, with every receipt, while receipts keep coming past every bound', async () => {
     const core = await orderedCore(150)
     const broker = await ready(core.socketPath)

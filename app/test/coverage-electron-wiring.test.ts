@@ -101,6 +101,8 @@ describe('Electron policy wiring without a desktop', () => {
     expect(api.ipcRenderer).toBeUndefined()
     const exclude = new Set(['attachFiles', ...Object.keys(api).filter(key => key.startsWith('on'))])
     mocks.invoke.mockResolvedValue({ ok: true, result: {} })
+    await api.fetchArtifact('clip', 'audio')
+    expect(mocks.invoke).toHaveBeenLastCalledWith(IPC.fetchArtifact, { ref: 'clip', preview: 'audio' })
     for (const [name, method] of Object.entries(api)) {
       if (exclude.has(name)) continue
       await (method as Function)({ fixture: name }, 'text')

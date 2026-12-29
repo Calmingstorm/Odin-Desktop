@@ -40,7 +40,7 @@ export const SERVED_CAPABILITIES = ['status.get', 'events.subscribe', 'runtime.s
   'personality.get', 'personality.set', 'personality.presets.save', 'personality.presets.delete',
   'tools.list', 'tools.set_enabled', 'tools.timeouts.get', 'tools.timeouts.set',
   'webhooks.outbound.list', 'webhooks.outbound.save', 'webhooks.outbound.delete',
-  'webhooks.outbound.test', 'integrations.email.get',
+  'webhooks.outbound.test', 'integrations.email.get', 'integrations.email.test',
   'learned.list', 'learned.update', 'learned.delete',
   'trajectories.list', 'trajectories.read', 'trajectories.search', 'trajectories.message',
   'observability.stats', 'observability.tools', 'observability.risk', 'observability.risk_recent',
@@ -55,7 +55,7 @@ export const SERVED_CAPABILITIES = ['status.get', 'events.subscribe', 'runtime.s
   'skills.list', 'skills.get', 'skills.save', 'skills.validate', 'skills.test', 'skills.set_enabled', 'skills.delete',
   'skills.config.get', 'skills.config.set',
   'mcp.list', 'mcp.status', 'mcp.tools', 'mcp.save', 'mcp.set_enabled', 'mcp.delete',
-  'mcp.reconnect', 'mcp.refresh_tools', 'mcp.set_global_enabled', 'mcp.set_limits',
+  'mcp.reconnect', 'mcp.cancel_start', 'mcp.refresh_tools', 'mcp.set_global_enabled', 'mcp.set_limits',
   'computer.status', 'computer.pause', 'computer.stop', 'computer.cancel', 'computer.close',
   'computer.reconcile', 'computer.reconcile_hyprland_owner', 'computer.acknowledge_legacy_recovery',
   'computer.operator_reconcile', 'computer.release_owned_input', 'computer.activation.set'

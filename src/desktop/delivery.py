@@ -13,6 +13,7 @@ import mimetypes
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
+from pathlib import PurePath
 from typing import Protocol
 
 from ..llm.secret_scrubber import scrub_output_secrets
@@ -84,6 +85,27 @@ class ArtifactPost:
     hosts: tuple = ()
 
 
+# System MIME databases vary by platform. Only an explicit type can distinguish
+# audio-only WebM from video when both use .webm.
+_POST_MIME = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".flac": "audio/flac",
+    ".weba": "audio/webm",
+    ".webm": "video/webm",
+}
+
+
+def posted_file_mime(name: str, mime: str | None = None) -> str:
+    return (mime or _POST_MIME.get(PurePath(name).suffix.lower())
+            or mimetypes.guess_type(name)[0] or "application/octet-stream")
+
+
 class ArtifactPublisher:
     """Inject the existing authorized ArtifactStore and preserve its checks."""
     def __init__(self, artifacts, events):
@@ -116,8 +138,7 @@ class ArtifactPublisher:
                     stream.seek(position)
                 if type(data) is not bytes:
                     raise TypeError("Artifact streams must be binary")
-                mime = getattr(file, "mime", None) or mimetypes.guess_type(name)[0]
-                mime = mime or "application/octet-stream"
+                mime = posted_file_mime(name, getattr(file, "mime", None))
                 file = ArtifactPost(data, name, mime,
                     "image" if mime.startswith("image/") else "file",
                     getattr(file, "tool", "post_file"), tuple(getattr(file, "hosts", ())))

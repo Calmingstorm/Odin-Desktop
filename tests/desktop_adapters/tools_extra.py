@@ -1,12 +1,14 @@
 """Audited neutral inherited tools with authentic module-local Desktop setup.
 
-Only imports and the synthetic reader identity are transformed. Assertions,
-test signatures and parameter decorators remain the frozen upstream corpus.
+Adapt imports, the synthetic reader identity and the SSH subprocess fixture.
+Assertions, test signatures and parameter decorators remain the frozen upstream corpus.
 """
 
 from __future__ import annotations
 
 import ast
+import re
+from asyncio.subprocess import PIPE
 from types import ModuleType
 
 from tests.desktop_adapters.tools_cases import (
@@ -103,12 +105,41 @@ def adapted_tree(name):
     return ast.fix_missing_locations(transformed)
 
 
+def _machine_reply_clients(fake_clients):
+    """Keep the frozen spawn/cleanup checks; emulate the remote shell's per-call marker."""
+    def install(monkeypatch, *clients):
+        spawn = fake_clients(monkeypatch, *clients)
+        original_spawn = spawn.side_effect
+
+        async def framed_spawn(*args, **kwargs):
+            client = await original_spawn(*args, **kwargs)
+            if kwargs["stderr"] == PIPE:
+                marker = re.search(r"printf '\\n(odin-reply-[0-9a-f]+)\\n'", args[-1])
+                assert marker is not None
+                boundary = f"\n{marker[1]}\n".encode()
+                communicate = client.communicate
+
+                async def framed_communicate():
+                    stdout, _ = await communicate()
+                    return boundary + stdout, b""
+
+                client.communicate = framed_communicate
+            return client
+
+        spawn.side_effect = framed_spawn
+        return spawn
+
+    return install
+
+
 def load_suite(name):
     tree = adapted_tree(name)
     module = ModuleType(f"desktop_extra_frozen_{name}")
     module.__file__ = str(ROOT / f"tests/{name}.py")
     module.desktop_fixture_owner_id = owner_id
     exec(compile(tree, module.__file__, "exec"), module.__dict__)
+    if name == "test_successful_retry_provenance":
+        module._fake_clients = _machine_reply_clients(module._fake_clients)
     return module
 
 

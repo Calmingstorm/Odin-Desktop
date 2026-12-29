@@ -25,6 +25,7 @@ class ValidationTools(HandlerBase):
 
     @windows_variant("src.desktop.platform.windows_tools:handle_validate_action")
     async def _handle_validate_action(self, inp: dict) -> str:
+        from ..executor import _host_lease_ctx
         from ..post_validation import (
             format_report_summary,
             report_as_json,
@@ -62,9 +63,12 @@ class ValidationTools(HandlerBase):
                 return
             with lease:
                 token = active_lease.set(lease)
+                # OS lookup and governor admission must see the same target as transport.
+                target_token = _host_lease_ctx.set(lease)
                 try:
                     yield alias, "", lease.target.os
                 finally:
+                    _host_lease_ctx.reset(target_token)
                     active_lease.reset(token)
 
         async def _exec(
@@ -122,6 +126,7 @@ class ValidationTools(HandlerBase):
                     target=target,
                     use_command_shell=use_command_shell,
                     end_with_channel=True,
+                    machine_reply=True,
                 )
             )
 

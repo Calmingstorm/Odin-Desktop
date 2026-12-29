@@ -110,8 +110,12 @@ def test_check_command_reports_counts_without_engine_imports(inputs, tmp_path, c
     directory.mkdir()
     (directory / "phase2-file-plan.json").write_text(json.dumps(plan))
     (directory / "manifest.json").write_text(json.dumps(manifest))
+    for name in ("qualification-plan.json", "case-accounting.json"):
+        (directory / name).write_bytes((ROOT / "maintenance" / name).read_bytes())
     assert main(["--root", str(tmp_path)]) == 0
-    assert json.loads(capsys.readouterr().out)["replacement_rows"] == 30
+    result = json.loads(capsys.readouterr().out)
+    assert result["replacement_rows"] == 30
+    assert result["checked_case_replacements"] == 36
 
 
 def test_missing_or_malformed_input_is_not_a_passing_gate(tmp_path, capsys):

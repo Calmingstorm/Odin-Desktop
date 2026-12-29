@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ask } from '../../dialog'
 import { settingsUnavailableText as unavailableText } from '../../capability'
 import { management } from '../../stores/management'
+import { onSettingsMount } from '../../stores/settings'
 import { deletePreset, loadPersonality, savePersonality, savePreset, stateStore } from '../../stores/state'
 import { displayProfile, loadDisplayProfile, removeDisplayPicture } from '../../stores/display-profile'
 import AvatarPicker from '../../components/AvatarPicker.vue'
@@ -11,7 +12,7 @@ import appIcon from '../../../../../resources/icon.svg'
 import SettingsSection from '../../components/settings/SettingsSection.vue'
 import SettingsRow from '../../components/settings/SettingsRow.vue'
 
-onMounted(loadPersonality)
+onSettingsMount(loadPersonality)
 onMounted(() => void loadDisplayProfile())
 
 /** The choice as edited here. Each field follows what Odin has until the user changes it. */

@@ -13,7 +13,6 @@ collection) take the components directly — construction order in
 
 from __future__ import annotations
 
-import asyncio
 import re
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -21,11 +20,18 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..odin_log import get_logger
-from ..scheduler.scheduler import FailureNotReplayedError, NonRetryableScheduleError
+from ..scheduler.scheduler import (
+    FailureNotReplayedError,
+    NonRetryableScheduleError,
+    UncertainOrderError,
+)
 from ..tools import ToolResult
+from ..tools.execution_outcome import order_evidence
 from ..tools.nested_payload import validate_nested_payload
-from ..tools.output_delivery import DeliveredOutput
+from ..tools.output_authorization import tool_scope_allows
+from ..tools.output_delivery import TOOL_OUTPUT_MAX_CHARS, DeliveredOutput
 from ..tools.runtime_delivery import complete_output_text
+from ..tools.windows_host import runs_windows
 from .background_task import _check_condition, _is_error_output
 from .mcp_dispatch import uncertain_outcome as mcp_uncertain_outcome
 from .response_guards import scrub_response_secrets
@@ -90,6 +96,14 @@ _DIGEST_PROBES = {
         "df -h -I -l -T nodevfs,autofs",
         "t=$(top -l 1 -n 0) && printf '%s\\n' \"$t\" | grep '^PhysMem' && sysctl vm.swapusage",
     ),
+    "windows": (
+        "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop | "
+        "ForEach-Object { '{0} {1:N0} GB, {2:N0} GB free' -f "
+        "$_.DeviceID, ($_.Size / 1GB), ($_.FreeSpace / 1GB) }",
+        "$o = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop; "
+        "'Memory {0:N1} GB, {1:N1} GB free' -f "
+        "($o.TotalVisibleMemorySize / 1MB), ($o.FreePhysicalMemory / 1MB)",
+    ),
 }
 
 
@@ -98,6 +112,16 @@ def _digest_probes(host_os: object) -> tuple[str, str]:
     if isinstance(host_os, str) and host_os in _DIGEST_PROBES:
         return _DIGEST_PROBES[host_os]
     return _DIGEST_PROBES["linux"]
+
+
+def _notice_output(result: ToolResult, *, preview: int) -> str:
+    """Show inline output without a Discord cut. Keep retained envelopes short;
+    only a condition or a stored report should fetch the full producer output.
+    """
+    text = result.output
+    retained = isinstance(text, DeliveredOutput) and (text.retained_text_id or text.truncated)
+    limit = preview if retained or result.truncated else TOOL_OUTPUT_MAX_CHARS
+    return text if len(text) <= limit else text[:limit] + "\n… (truncated)"
 
 
 @dataclass(frozen=True)
@@ -222,8 +246,8 @@ class ScheduledEventHandlers:
         self, schedule: dict, channel: str
     ) -> tuple[str, list[str], int]:
         """Collect raw infrastructure data for the digest."""
-        tasks = []
-        labels = []
+        sections = []
+        failed = []
         req_id = schedule.get("requester_id") or None
         req_name = schedule.get("requester") or schedule.get("created_by") or "scheduler"
 
@@ -234,47 +258,29 @@ class ScheduledEventHandlers:
             else self._get_config().tools.hosts
         )
         for host_alias in aliases:
-            disk, memory = _digest_probes(self._declared_os(host_alias, aliases))
-            tasks.append(
-                self._execute_scheduled_tool(
-                    "run_command",
-                    {"host": host_alias, "command": disk},
-                    channel,
-                    req_id,
-                    req_name,
-                )
-            )
-            labels.append(f"Disk ({host_alias})")
-            tasks.append(
-                self._execute_scheduled_tool(
-                    "run_command",
-                    {"host": host_alias, "command": memory},
-                    channel,
-                    req_id,
-                    req_name,
-                )
-            )
-            labels.append(f"Memory ({host_alias})")
+            probes = _digest_probes(self._declared_os(host_alias, aliases))
+            for kind, command in zip(("Disk", "Memory"), probes, strict=True):
+                label = f"{kind} ({host_alias})"
+                # Desktop binds dispatch to the admitted task itself. Children
+                # created by gather inherit its context but not its authority.
+                try:
+                    result = await self._execute_scheduled_tool(
+                        "run_command", {"host": host_alias, "command": command},
+                        channel, req_id, req_name,
+                    )
+                except Exception as exc:
+                    result = exc
+                if isinstance(result, Exception) or (
+                    isinstance(result, ToolResult) and not result.ok
+                ):
+                    failed.append(label)
+                    sections.append(f"### {label}\nCollection failed: {str(result)[:300]}")
+                else:
+                    sections.append(f"### {label}\n{str(result)[:800]}")
 
-        if not labels:
+        if not sections:
             raise RuntimeError("No configured hosts available for digest checks")
-
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        sections = []
-        failed = []
-        for label, result in zip(labels, results):
-            if isinstance(result, (Exception, asyncio.CancelledError)):
-                failed.append(label)
-                sections.append(f"### {label}\nCollection failed: {str(result)[:300]}")
-            elif isinstance(result, ToolResult) and not result.ok:
-                failed.append(label)
-                sections.append(f"### {label}\nCollection failed: {str(result)[:300]}")
-            else:
-                output = result.output if isinstance(result, ToolResult) else str(result)
-                sections.append(f"### {label}\n{output[:800]}")
-
-        return "\n\n".join(sections), failed, len(labels)
+        return "\n\n".join(sections), failed, len(sections)
 
     def _declared_os(self, alias: str, legacy_hosts) -> object:
         """The target's declared OS: the registry when there is one, otherwise
@@ -282,9 +288,16 @@ class ScheduledEventHandlers:
         if self._host_registry is not None:
             get = getattr(self._host_registry, "get", None)
             target = get(alias) if callable(get) else None
-            return getattr(target, "os", None)
-        entry = legacy_hosts.get(alias) if isinstance(legacy_hosts, dict) else None
-        return getattr(entry, "os", None)
+        else:
+            target = legacy_hosts.get(alias) if isinstance(legacy_hosts, dict) else None
+        host_os = getattr(target, "os", None)
+        if host_os == "windows" and not runs_windows(target):
+            # runs_windows deliberately means Windows *over SSH*. Desktop
+            # itself can also be running on Windows, with local PowerShell.
+            from ..desktop.platform import current_platform
+
+            return "windows" if current_platform().name == "windows" else None
+        return host_os
 
     async def _execute_scheduled_tool(
         self,
@@ -308,6 +321,8 @@ class ScheduledEventHandlers:
         scheduled_token = scheduled_dispatch.set(tool_name == "spawn_agent")
         try:
             denial = self._tool_executor.check_permission(tool_name, execution_id)
+            if not tool_scope_allows(tool_name):
+                denial = "Permission denied: restricted tool authority."
             if isinstance(denial, str) and denial:
                 return ToolResult(
                     output=denial, ok=False, error="permission_denied", tool_name=tool_name
@@ -481,6 +496,16 @@ class ScheduledEventHandlers:
 
             try:
                 req_name = schedule.get("requester") or schedule.get("created_by") or "scheduler"
+                run = order_evidence.get()
+                orders_directly = tool_name == "generate_audio" or (
+                    tool_name == "audio_library" and tool_input.get("action") == "save_voice"
+                )
+                if run and run.mark_retry and not orders_directly:
+                    # A prior refusal may have disarmed this retry. Restore its
+                    # guard before another step can act, even with on_failure=continue.
+                    run.other_step_started = True
+                    if run.refused:
+                        await run.mark_retry(run)
                 result = await self._execute_scheduled_tool(
                     tool_name,
                     tool_input,
@@ -522,6 +547,7 @@ class ScheduledEventHandlers:
                 condition_source = (
                     agent_condition_text if agent_condition_text is not None else result
                 )
+                output = _notice_output(result, preview=1600)
 
                 if isinstance(result, ToolResult) and (
                     mcp_uncertain_outcome(result) or result.uncertain_outcome
@@ -532,7 +558,7 @@ class ScheduledEventHandlers:
                         # never make this run replayable.
                         results.append(
                             f"**Step {i + 1}** (`{step_desc}`): OUTCOME UNKNOWN\n```\n"
-                            f"{str(result)[:1600]}\n```"
+                            f"{output}\n```"
                         )
                         results.append(
                             f"**Step {i + 1}** (`{step_desc[:200]}`): OUTCOME UNKNOWN. "
@@ -542,6 +568,12 @@ class ScheduledEventHandlers:
                         await _publish_notice(channel, scrub_response_secrets(_summary()))
                     except Exception:
                         log.warning("Failed to post the unknown-outcome workflow report")
+                    if (tool_name in {"generate_audio", "audio_library"}
+                            and run and run.orders and not mcp_uncertain_outcome(result)):
+                        raise UncertainOrderError(
+                            f"Scheduled {tool_name} order has an unknown outcome; check the "
+                            "order before repeating it. Future scheduled runs are unchanged."
+                        )
                     raise NonRetryableScheduleError(
                         f"Scheduled {kind} {tool_name} has an unknown outcome; "
                         "manual resolution is required"
@@ -549,7 +581,7 @@ class ScheduledEventHandlers:
 
                 if isinstance(result, ToolResult) and not result.ok:
                     results.append(
-                        f"**Step {i + 1}** (`{step_desc}`): FAILED\n```\n{str(result)[:1600]}\n```"
+                        f"**Step {i + 1}** (`{step_desc}`): FAILED\n```\n{output}\n```"
                     )
                     on_failure = step.get("on_failure", "abort")
                     if on_failure == "abort":
@@ -559,10 +591,10 @@ class ScheduledEventHandlers:
                         results.append("Workflow aborted due to step failure.")
                         break
                 elif render_markdown:
-                    results.append(f"**Step {i + 1}** (`{step_desc}`): OK\n\n{str(result)[:1600]}")
+                    results.append(f"**Step {i + 1}** (`{step_desc}`): OK\n\n{output}")
                 else:
                     results.append(
-                        f"**Step {i + 1}** (`{step_desc}`): OK\n```\n{str(result)[:1600]}\n```"
+                        f"**Step {i + 1}** (`{step_desc}`): OK\n```\n{output}\n```"
                     )
             except NonRetryableScheduleError:
                 raise
@@ -710,7 +742,8 @@ class ScheduledEventHandlers:
                 if isinstance(result, ToolResult) and (
                     mcp_uncertain_outcome(result) or result.uncertain_outcome
                 ):
-                    text = f"**Scheduled check outcome unknown:** {schedule['description']}\n```\n{str(result)[:1800]}\n```"  # noqa: E501
+                    text = (f"**Scheduled check outcome unknown:** {schedule['description']}\n"
+                            f"```\n{_notice_output(result, preview=1800)}\n```")
                     try:
                         await _publish_notice(channel, scrub_response_secrets(text))
                     except Exception:
@@ -719,7 +752,8 @@ class ScheduledEventHandlers:
                         "Scheduled check has an unknown outcome; manual resolution is required"
                     )
                 if isinstance(result, ToolResult) and not result.ok:
-                    text = f"**Scheduled check failed:** {schedule['description']}\n```\n{str(result)[:1800]}\n```"  # noqa: E501
+                    text = (f"**Scheduled check failed:** {schedule['description']}\n"
+                            f"```\n{_notice_output(result, preview=1800)}\n```")
                     try:
                         await _publish_notice(channel, scrub_response_secrets(text))
                     except Exception:
@@ -760,7 +794,7 @@ class ScheduledEventHandlers:
                     else:
                         text = (
                             f"**Scheduled: {schedule['description']}**\n```\n"
-                            f"{str(result)[:1800]}\n```"
+                            f"{_notice_output(result, preview=1800)}\n```"
                         )
                         await _publish_notice(channel, scrub_response_secrets(text))
             except NonRetryableScheduleError:

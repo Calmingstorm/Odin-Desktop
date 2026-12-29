@@ -157,6 +157,9 @@ export interface ToolOutputPage {
   expires_at: string
 }
 
+/** Room for a full 180 s stereo, 48 kHz, 16-bit WAV (34,560,044 bytes), including a continued clip. */
+export const INLINE_AUDIO_BYTES = 50 * 1024 * 1024
+
 /** A file, image or stored report Odin produced, by core reference. */
 export interface ArtifactRef {
   ref: string
@@ -284,6 +287,8 @@ export interface RequestRef {
 
 export interface RunningRequest extends RequestRef {
   started_at: string
+  /** OpenAI's temporary wait, as a Unix timestamp in seconds. Absent or null when not waiting. */
+  retry_at?: number | null
 }
 
 export interface QueuedRequest extends RequestRef {
@@ -461,6 +466,7 @@ export interface BuiltinTool {
   enabled: boolean
   /** What the model experiences: the switch, the global switch, or a backend that hides the tool. */
   state: 'available' | 'disabled' | 'global_disabled' | 'unavailable'
+  unavailable_reason?: string
   input_schema: Record<string, unknown>
 }
 
@@ -512,6 +518,9 @@ export interface McpServer {
   transport: 'stdio' | 'http'
   enabled: boolean
   state: string
+  startup_id?: string
+  startup_elapsed_ms?: number
+  retry_pending?: boolean
   discovered_count: number
   published_count: number
   excluded_count: number
@@ -619,7 +628,7 @@ export interface HostPrepare {
   address: string
   ssh_user: string
   port?: number
-  /** 'windows' names this computer when the engine runs on Windows. */
+  /** Windows over SSH, or this computer when Desktop runs on Windows. */
   os?: 'linux' | 'macos' | 'windows'
   description?: string
   enabled?: boolean
@@ -680,12 +689,14 @@ export interface PublicKeyInfo {
   fingerprint: string
   authorized_keys_command: string
   permissions: string
+  windows_authorized_keys_command: string
+  windows_permissions: string
   effective_key_path: string
   desired_key_path: string
   restart_pending: boolean
 }
 
-export type ScheduleAction = 'reminder' | 'check' | 'workflow' | 'webhook'
+export type ScheduleAction = 'reminder' | 'check' | 'workflow' | 'webhook' | 'digest'
 
 /** One schedule, in the shape of Odin's GET /api/schedules. */
 export interface ScheduleRow {
@@ -801,8 +812,14 @@ export interface PersonalitySet {
 /** Memory scopes and their keys (GET /api/memory). */
 export type MemoryIndex = Record<string, { keys: string[]; count: number }>
 
-export interface NamedList {
+export interface ListTarget {
+  /** Exact key for get/delete; display the logical name and scope when available. */
   name: string
+  list_name?: string
+  scope?: 'personal' | 'shared'
+}
+
+export interface NamedList extends ListTarget {
   count: number
   updated_at: string
 }
@@ -979,6 +996,7 @@ export interface DesktopComputerStatus {
     foreground_available: boolean
     native_qualified: false
     input_supported: boolean
+    keyboard_blocker?: 'libxkbcommon_x11_missing'
     dispatch: 'none' | 'x11'
     reason: string
   }
@@ -1039,6 +1057,7 @@ export interface ManagementCalls {
   outboundWebhooksSave: [OutboundWebhookSave, OutboundWebhookTarget]
   outboundWebhooksDelete: [{ id: string; expected_revision: string }, { status: string; webhook_id: string }]
   outboundWebhooksTest: [{ id: string; expected_revision: string }, OutboundWebhookDelivery]
+  emailLoginTest: [{ protocol: 'imap' | 'smtp'; password?: string; expected_revision: string }, { accepted: boolean }]
   auditDiffs: [{ tool?: string; user?: string; date?: string; limit?: number | string }, ManagementRecord]
   auditFailures: [{ window?: number | string }, ManagementRecord]
   auditTail: [{ cursor?: string; lines?: number }, FollowRead]
@@ -1092,6 +1111,7 @@ export interface ManagementCalls {
   mcpSetEnabled: [{ name: string; enabled: boolean } & McpRevision, McpStatus]
   mcpDelete: [{ name: string } & McpRevision, McpMutationOutcome]
   mcpReconnect: [{ name: string } & McpRevision, McpMutationOutcome]
+  mcpCancelStart: [{ name: string; startup_id: string }, McpStatus]
   mcpRefreshTools: [{ name: string } & McpRevision, McpMutationOutcome]
   mcpTools: [{ name: string }, { server?: string; name?: string; tools: McpTool[] }]
   mcpSetGlobalEnabled: [{ enabled: boolean } & McpRevision, McpStatus | { saved: boolean; enabled: boolean; connected_count: number }]
@@ -1124,8 +1144,8 @@ export interface ManagementCalls {
   memoryDelete: [{ scope: string; key: string }, { status: string; scope: string; key: string }]
   memoryBulkDelete: [{ entries: Array<{ scope: string; key: string }> }, { status: string; count: number }]
   listsList: [Empty, { items: NamedList[] }]
-  listsGet: [{ name: string }, { name: string; items: unknown[] }]
-  listsDelete: [{ name: string }, { status: string; name: string }]
+  listsGet: [ListTarget, { name: string; items: unknown[] }]
+  listsDelete: [ListTarget, { status: string; name: string }]
   knowledgeList: [Empty, KnowledgeSource[]]
   knowledgeSearch: [{ q: string; limit?: number }, KnowledgeHit[]]
   knowledgeIngest: [{ source: string; content: string }, KnowledgeIngest]
@@ -1157,6 +1177,7 @@ export const MANAGEMENT: { [K in ManagementMethod]: { channel: string; core: str
   outboundWebhooksSave: { channel: 'odin:manage:webhooks.outbound.save', core: 'webhooks.outbound.save', command: true },
   outboundWebhooksDelete: { channel: 'odin:manage:webhooks.outbound.delete', core: 'webhooks.outbound.delete', command: true },
   outboundWebhooksTest: { channel: 'odin:manage:webhooks.outbound.test', core: 'webhooks.outbound.test', command: true },
+  emailLoginTest: { channel: 'odin:manage:integrations.email.test', core: 'integrations.email.test', command: true },
   auditDiffs: { channel: 'odin:manage:audit.diffs', core: 'audit.diffs', command: false },
   auditFailures: { channel: 'odin:manage:audit.failures', core: 'audit.failures', command: false },
   auditTail: { channel: 'odin:manage:audit.tail', core: 'audit.tail', command: false },
@@ -1209,6 +1230,7 @@ export const MANAGEMENT: { [K in ManagementMethod]: { channel: string; core: str
   mcpSetEnabled: { channel: 'odin:manage:mcp.set_enabled', core: 'mcp.set_enabled', command: true },
   mcpDelete: { channel: 'odin:manage:mcp.delete', core: 'mcp.delete', command: true },
   mcpReconnect: { channel: 'odin:manage:mcp.reconnect', core: 'mcp.reconnect', command: true },
+  mcpCancelStart: { channel: 'odin:manage:mcp.cancel_start', core: 'mcp.cancel_start', command: true },
   mcpRefreshTools: { channel: 'odin:manage:mcp.refresh_tools', core: 'mcp.refresh_tools', command: true },
   mcpTools: { channel: 'odin:manage:mcp.tools', core: 'mcp.tools', command: false },
   mcpSetGlobalEnabled: { channel: 'odin:manage:mcp.set_global_enabled', core: 'mcp.set_global_enabled', command: true },
@@ -1504,8 +1526,8 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
   }): Promise<Result<{ disposition: 'admitted' | 'rejected'; reason?: string }>>
   toolDetail(params: { request_id: string; invocation_id: string }): Promise<Result<ToolDetail>>
   toolOutput(params: { cursor: string; limit: number }): Promise<Result<ToolOutputPage>>
-  /** An image's bytes, for showing it inline. */
-  fetchArtifact(ref: string): Promise<Result<{ data: Uint8Array }>>
+  /** Bytes for an inline image (default) or audio player. The main process sets both limits. */
+  fetchArtifact(ref: string, preview?: 'audio'): Promise<Result<{ data: Uint8Array }>>
   /** Whether the core still has a file: one byte read. A file it no longer has is dropped from the private cache. */
   checkArtifact(ref: string): Promise<Result<{ available: boolean }>>
   openArtifact(params: { ref: string; name: string }): Promise<Result<{ opened: boolean }>>

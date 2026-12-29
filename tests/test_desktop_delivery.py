@@ -108,11 +108,13 @@ async def test_capability_binds_service_request_generation_and_exact_text(tmp_pa
 async def test_scrubbed_committed_reply_only_and_no_discord_length_rewrite(tmp_path):
     store, events, conversations, transcript, sink, delivery = build(tmp_path / "journal.db")
     ctx = context(conversations)
-    text = "api_key=synthetic-credential\n" + "Guarded content\n" * 2000
-    message = await delivery.send_reply(ctx, text, guarded=delivery.guarded_reply(ctx, text))
+    report = "> 1. ```json\n>    " + "x" * 8000 + "\n>    ```\nGuarded content\n"
+    text = "api_key=synthetic-credential\n" + report
+    message = await delivery.send_chunked(ctx, text, guarded=delivery.guarded_reply(ctx, text))
     assert "synthetic-credential" not in json.dumps(events.between("0"))
-    assert len(message["text"]) > 8000
-    assert message["text"].endswith("Guarded content\n")
+    assert message["text"].endswith(report)
+    items = transcript.list(ctx.conversation_id)["items"]
+    assert [item["text"] for item in items] == [message["text"]]
     assert "synthetic-credential" not in delivery.notifications.pending()[0]["preview"]
     store.close()
 

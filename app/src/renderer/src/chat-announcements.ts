@@ -1,8 +1,10 @@
 import { assistantName } from './assistant-name'
+import { retryLabel } from './retry-wait'
 
 /** Only structural task state enters live speech. Never pass message, draft, steer or tool text here. */
 export interface ChatAnnouncementState {
   running: string | null
+  retrySeconds?: number
   stopping: boolean
   terminal: string | null
   outcome: string | null
@@ -14,7 +16,12 @@ export interface ChatAnnouncementState {
 
 export function chatAnnouncement(previous: ChatAnnouncementState | undefined, next: ChatAnnouncementState): string {
   const lines: string[] = []
-  if (next.running && next.running !== previous?.running) lines.push(`${assistantName()} is working.`)
+  if (next.running && !next.stopping) {
+    const started = next.running !== previous?.running
+    if (next.retrySeconds) {
+      if (started || !previous?.retrySeconds) lines.push(retryLabel(next.retrySeconds))
+    } else if (started || previous?.retrySeconds) lines.push(`${assistantName()} is working.`)
+  }
   if (next.stopping && !previous?.stopping) lines.push('Stopping the current task.')
   if (previous && next.terminal && next.terminal !== previous.terminal) {
     const outcomes: Record<string, string> = {

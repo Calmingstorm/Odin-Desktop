@@ -163,6 +163,15 @@ class WorkService:
             connection.execute("INSERT INTO desktop_work VALUES (?,?,?,?)",
                                (kind, manager_id, generation, canonical_json(record)))
         self._watch(item)
+        if kind == "agent" and hasattr(item, "throttle_changed"):
+            def publish_wait():
+                row = self.store.connection.execute(
+                    "SELECT record FROM desktop_work WHERE kind='agent' AND id=? "
+                    "AND manager_generation=?", (manager_id, generation),
+                ).fetchone()
+                if row:
+                    self.refresh(json.loads(row[0]))
+            item.throttle_changed = publish_wait
         return self.refresh(record)
 
     def register_schedule(self, schedule: dict, *, current=None) -> dict:
@@ -270,6 +279,8 @@ class WorkService:
                 "inbox_sequence", "last_consumed_sequence", "inbox_events")}
             # Keep the retained truthful per-axis provenance policy intact.
             detail.update(agent_display_policy(item, self.display_config))
+            if state not in TERMINAL and _get(item, "retry_at") is not None:
+                detail["retry_at"] = item.retry_at
             active_children = [a for aid in self.agents.get_descendants(record["manager_id"])
                                if (a := self._items("agent").get(aid)) is not None
                                and (_get(a, "status") not in TERMINAL or
@@ -288,6 +299,8 @@ class WorkService:
         elif kind == "loop":
             detail = {key: _get(item, key) for key in ("mode", "interval_seconds",
                       "max_iterations", "iteration_count", "stop_condition")}
+            if state in {"completed", "error"} and _get(item, "end_notice"):
+                detail["end_notice"] = item.end_notice
             if state == "running":
                 actions = ["stop"]
         elif kind == "process":
@@ -344,6 +357,9 @@ class WorkService:
             self._watch(item)
         else:
             result = dict(record, actions=[])
+            if record["kind"] == "agent" and "retry_at" in record["detail"]:
+                result["detail"] = dict(record["detail"])
+                result["detail"].pop("retry_at")
             if record["kind"] == "schedule":
                 # Schedule records end only below; an ended or unconcluded one keeps its state.
                 if item is None and self.scheduler is not None and record["state"] in {

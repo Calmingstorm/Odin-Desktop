@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -278,6 +279,12 @@ def _placeholder_still_accurate(existing: Any, new_value: Any) -> bool:
         resolved = _substitute_env_vars(existing)
     except ValueError:
         return False
+    if isinstance(new_value, str) and not getattr(existing, "style", None):
+        from .env_text import bare_text
+
+        if _ENV_PLACEHOLDER.fullmatch(existing):
+            return bare_text(resolved) == new_value
+        return resolved.strip(" \t") == new_value
     # YAML scalars arrive as strings; the validated model has already coerced
     # them (port "3002" → 3002, enabled "true" → True). Compare the way YAML
     # itself would, so a typed placeholder is not flattened to a literal: a
@@ -318,15 +325,95 @@ def _assert_not_shared(node: Any, path: tuple[str, ...]) -> None:
         )
 
 
-def _load_document(config_path: Path) -> tuple[Any, int]:
+def _quote_flow_bindings(text: str, restore: dict[str, str] | None = None) -> str:
+    """Read bare flow templates as data; keep splices bare on a round-trip dump."""
+    import json
+
+    import yaml
+
+    masked = _ENV_PLACEHOLDER.sub(lambda m: "x" * len(m[0]), text)
+    depth = 0
+    edits = []
+    for token in yaml.scan(masked, Loader=yaml.SafeLoader):
+        if token.id in ("[", "{"):
+            depth += 1
+        elif token.id in ("]", "}"):
+            depth -= 1
+        elif depth and isinstance(token, yaml.ScalarToken) and not token.style:
+            start, end = token.start_mark.index, token.end_mark.index
+            if text[start:end] != masked[start:end]:
+                if restore is None:
+                    # A Desktop editor needs the actual template, not a dump marker.
+                    marker = json.dumps(text[start:end], ensure_ascii=False)
+                else:
+                    marker = f"odin-env-{uuid.uuid4().hex}"
+                    restore[marker] = text[start:end]
+                edits.append((start, end, marker))
+    for start, end, marker in reversed(edits):
+        text = text[:start] + marker + text[end:]
+    return text
+
+
+def _retain_flow_items(old, new, bindings, staged_env):
+    """Keep an existing bare list splice when a page resubmits its members."""
+    result = list(new)
+    offset = 0
+    for marker in old:
+        if not isinstance(marker, str) or marker not in bindings:
+            continue
+        spelling = bindings[marker]
+        if not _has_placeholder(spelling):
+            continue
+        # Use the startup reader's list semantics, including trailing commas,
+        # quoted names and a binding which contributes several entries.
+        items = _startup_view("tools: {disabled_tools: [" + spelling + "]}", staged_env)[
+            "tools"]["disabled_tools"]
+        items = list(dict.fromkeys(items))
+        if not items:
+            result.insert(offset, marker)
+            offset += 1
+            continue
+        for i in range(offset, len(result)):
+            if result[i] == spelling or result[i:i + len(items)] == items:
+                width = 1 if result[i] == spelling else len(items)
+                result[i:i + width] = [marker]
+                offset = i + 1
+                break
+    return result
+
+
+def _load_document(config_path: Path, *, for_dump: bool = False) -> tuple[Any, int]:
     """Round-trip load the config file. Returns (document, original mode)."""
+    try:
+        text = config_path.read_text()
+    except (OSError, UnicodeError) as exc:
+        log.warning("config file read failed: %s", type(exc).__name__)
+        raise ConfigPersistError("config file unreadable or malformed") from None
+    return _parse_document(text, for_dump=for_dump), os.stat(config_path).st_mode & 0o777
+
+
+def _parse_document(text: str, *, for_dump: bool = False) -> Any:
+    """Use the same strict, binding-aware reader for input and finished output."""
     from ruamel.yaml import YAML
 
     ry = YAML()
     ry.preserve_quotes = True
     try:
-        with open(config_path) as f:
-            existing = ry.load(f)
+        # Preserve YAML-escaped dollars through later round-trip dumps. A
+        # literal password must never turn into a live environment binding.
+        dollar = f"odin-dollar-{uuid.uuid4().hex}"
+        if for_dump:
+            text = re.sub(r"(?<!\\)((?:\\\\)*)\\x24(?=\{)", lambda m: m[1] + dollar, text)
+        restore = {dollar: r"\x24"} if dollar in text else {}
+        try:
+            existing = ry.load(text)
+        except Exception:
+            text = _quote_flow_bindings(text, restore if for_dump else None)
+            ry = YAML()
+            ry.preserve_quotes = True
+            existing = ry.load(text)
+        if restore:
+            existing._odin_bindings = restore
     except Exception as exc:
         # Generic client-facing message: ruamel parse errors (duplicate-key in
         # particular) echo the conflicting VALUES, which in this file are
@@ -335,7 +422,7 @@ def _load_document(config_path: Path) -> tuple[Any, int]:
         raise ConfigPersistError("config file unreadable or malformed") from None
     if existing is None:
         raise ConfigPersistError("config file is empty")
-    return existing, os.stat(config_path).st_mode & 0o777
+    return existing
 
 
 @windows_variant("src.desktop.platform.windows_engine:dump_atomic")
@@ -553,7 +640,7 @@ def _assert_startup_reader_loads(text: str) -> None:
     """Refuse to write a config the startup reader (PyYAML) cannot parse.
 
     The writer (ruamel) accepts some plain scalars in flow collections that
-    PyYAML rejects, and placeholders are substituted as text before parsing;
+    PyYAML rejects, and structural placeholders expand before parsing;
     writing such a file would stop Odin at the next start. The save fails
     instead, and the file on disk is left as it was."""
     import yaml
@@ -567,6 +654,7 @@ def _assert_startup_reader_loads(text: str) -> None:
             "refusing to save: the result would not load at the next start "
             f"({type(exc).__name__})"
         ) from None
+    _parse_document(text)
 
 
 def _flatten(data: Any, prefix: tuple = ()) -> Any:
@@ -696,7 +784,8 @@ def _dotted(path: tuple) -> str:
 
 def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
                      expected: list[tuple[tuple, Any]], *,
-                     staged_env: Mapping[str, str] | None = None, offline: bool = False) -> None:
+                     staged_env: Mapping[str, str] | None = None, offline: bool = False,
+                     preview: bool = False) -> None:
     """Refuse a write that does not load at startup as the save intends.
 
     Outside the edited paths (every spelling), the new file must load exactly
@@ -725,6 +814,10 @@ def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
         raise ConfigPersistError(
             f"refusing to save: the result would not load at the next start ({type(exc).__name__})"
         ) from None
+    # PyYAML silently takes the last duplicate. Both platform writers must
+    # also be able to reopen the final text for the next save, before I/O.
+    if not preview:
+        _parse_document(new_text)
     if old is not _MISSING:
         changed = _first_change_outside(old, new, edited)
         if changed is not None:
@@ -735,6 +828,14 @@ def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
     removed = []
     for spellings, value in expected:
         found = [(path, _lookup(new, path)) for path in spellings]
+        if len(spellings) == 1 and spellings[0][:2] == ("tools", "disabled_tools"):
+            path = spellings[0]
+            names = _lookup(new, path[:2])
+            if (len(path) == 3 and isinstance(names, list)
+                    and all(isinstance(n, str) for n in names)):
+                from .schema import ToolsConfig
+
+                found = [(path, _lookup(ToolsConfig._normalize_disabled_tools(names), path[2:]))]
         if value is DELETE_CONFIG_PATH:
             kept = [path for path, now in found if now is not _MISSING]
             # An image follow may legitimately restore a field's default.
@@ -757,6 +858,9 @@ def _assert_lossless(old_text: str, new_text: str, edited: list[tuple],
             # number through verbatim. Strings must never be folded/unescaped.
             if any(
                 now != resolved and not (
+                    path[:2] == ("tools", "tool_timeouts") and type(now) is int
+                    and _lookup(old, path) == now and str(now) == resolved
+                ) and not (
                     path == ("openai_compatible", "stream_stall_timeout_seconds")
                     and type(now) is int
                 )
@@ -835,8 +939,9 @@ def _yaml11_safe(value: Any) -> Any:
                 expanded = _substitute_env_vars(value)
             except ValueError:
                 return value  # staged setup is checked against its pending env
-            if not expanded or _yaml11_misreads(expanded) or (
-                "'" not in expanded and _needs_quotes(expanded)
+            if (
+                not expanded or expanded != expanded.strip(" \t") or _yaml11_misreads(expanded)
+                or ("'" not in expanded and _needs_quotes(expanded))
             ):
                 return SingleQuotedScalarString(value)
             return value
@@ -933,7 +1038,13 @@ def _webhook_identity(item: Any, index: int) -> str | None:
     # sees the round-trip YAML node. Resolve only for identity; never write the
     # resolved value back to the document.
     try:
-        url = _substitute_env_vars(url)
+        from .env_text import bare_text
+
+        resolved = _substitute_env_vars(url)
+        if not getattr(url, "style", None) and _has_placeholder(url):
+            resolved = (bare_text(resolved) if _ENV_PLACEHOLDER.fullmatch(url)
+                        else resolved.strip(" \t"))
+        url = resolved
     except ValueError:
         pass
     return uuid.uuid5(uuid.NAMESPACE_URL, f"outbound-webhook:{index}:{url}").hex[:12]
@@ -1160,7 +1271,8 @@ def _patch_config_paths(
     config_path = _resolve_path(path).resolve()
     if not config_path.exists():
         raise ConfigPersistError("config file does not exist")
-    document, orig_mode = _load_document(config_path)
+    document, orig_mode = _load_document(config_path, for_dump=True)
+    bindings = getattr(document, "_odin_bindings", {})
     old_text = config_path.read_text()
     old_view: list = []
 
@@ -1203,10 +1315,16 @@ def _patch_config_paths(
     # model that only restates its default, is deliberately left as it is).
     expected: list[tuple[tuple, Any]] = []
     changed = False
+    replacements: dict[tuple, Any] = {}
+    deletions = []
+    # A full dump can drop comments from an untouched multiline flow list,
+    # even when this save changes only a scalar elsewhere in the profile.
+    collection_edit = "#" in old_text
 
     # An explicit map replaces the entire schema default on load. Seed only
     # an absent map on its first partial edit, never a live/resolved sibling.
     profiles = ("openai_compatible", "model_profiles")
+    seeded_profiles = False
     if any(path[:2] == profiles and len(path) > 2 for path in edited):
         section = document.get("openai_compatible")
         if section is None or (isinstance(section, dict) and "model_profiles" not in section):
@@ -1217,6 +1335,7 @@ def _patch_config_paths(
                 section = document["openai_compatible"] = {}
             _assert_not_shared(section, ("openai_compatible",))
             section["model_profiles"] = OpenAICompatibleConfig().model_dump()["model_profiles"]
+            seeded_profiles = True
             edited.append(profiles)
             changed = True
 
@@ -1232,6 +1351,8 @@ def _patch_config_paths(
             )
         present_leaf = isinstance(existing_node, dict) and segments[-1] in existing_node
         previous = existing_node.get(segments[-1]) if present_leaf else None
+        if isinstance(previous, str):
+            previous = bindings.get(previous, previous)
         is_image_model = (
             tuple(segments[:-1]) == IMAGE_MODEL_PREFIX and segments[-1] in IMAGE_MODEL_DEFAULTS
         )
@@ -1239,7 +1360,9 @@ def _patch_config_paths(
         spellings = tuple((*segments[:-1], name) for name in (segments[-1], *aliases))
         if value is DELETE_CONFIG_PATH:
             expected.append((spellings, DELETE_CONFIG_PATH))
-        if value is DELETE_CONFIG_PATH and not present_leaf:
+        if value is DELETE_CONFIG_PATH and not present_leaf and not (
+            isinstance(existing_node, dict) and any(key in existing_node for key in aliases)
+        ):
             continue
         if (
             not explicit_pin
@@ -1306,12 +1429,18 @@ def _patch_config_paths(
                 _assert_not_shared(node[target], tuple(segments))
         if value is DELETE_CONFIG_PATH:
             for target in present:
+                deletions.append((*segments[:-1], target))
+                collection_edit = True
                 del node[target]
                 changed = True
             continue
         for target in present or [_yaml11_safe(leaf)]:
-            if not explicit_pin and _placeholder_still_accurate(
-                node.get(target) if hasattr(node, "get") else None, value
+            original = node.get(target)
+            if isinstance(original, str):
+                original = bindings.get(original, original)
+            if (
+                not explicit_pin
+                and _placeholder_still_accurate(original, value)
             ):
                 # The file holds ${VAR} and the submitted value is just what that
                 # placeholder already resolves to — a client that PUT back a whole
@@ -1374,14 +1503,64 @@ def _patch_config_paths(
                     and isinstance(value, str) and _has_placeholder(value)
                     and value == node.get("timeout")
                 )
-                node[target] = value if migrating else _yaml11_safe(value)
                 written = (*segments[:-1], str(target))
+                old = node.get(target)
+                replacements[written] = old
+                collection_edit |= isinstance(old, (list, dict)) or getattr(
+                    old, "style", None
+                ) in ("|", ">")
+                rendered = value if migrating else _yaml11_safe(value)
+                if (bindings and isinstance(old, list) and isinstance(rendered, list)
+                        and written == ("tools", "disabled_tools")):
+                    rendered = _retain_flow_items(old, rendered, bindings, staged_env)
+                node[target] = rendered
                 for sub, leaf_value in _flatten(value):
                     expected.append((((*written, *sub),), leaf_value))
             changed = True
 
     if changed:
-        _dump_atomic(document, config_path, orig_mode, guard=(old_text, edited, expected),
+        raw_text = None
+        if collection_edit:
+            from .collection_text import CollectionText
+
+            crlf = b"\r\n" in config_path.read_bytes()
+            try:
+                source = CollectionText(old_text)
+                if seeded_profiles:
+                    replacements[profiles] = None
+                for written, old in replacements.items():
+                    if not seeded_profiles or written[:2] != profiles or written == profiles:
+                        source.replace(written, old, _lookup(document, written))
+                for removed in deletions:
+                    if not seeded_profiles or removed[:2] != profiles:
+                        source.delete(removed)
+                raw_text = source.result()
+                if crlf:
+                    raw_text = raw_text.replace("\n", "\r\n")
+                for marker, spelling in bindings.items():
+                    raw_text = raw_text.replace(marker, spelling)
+                _assert_lossless(old_text, raw_text, edited, expected,
+                                 staged_env=staged_env, offline=offline, preview=True)
+            except Exception:
+                # Source spans can be misleading (aliases, tags). Fall back to
+                # the independently checked round-trip dump, never retry I/O.
+                raw_text = None
+        if raw_text is None and bindings:
+            # Restore before entering the platform-specific atomic writer.
+            import io
+
+            from ruamel.yaml import YAML
+
+            ry = YAML()
+            ry.preserve_quotes = True
+            ry.width = 1000000
+            buf = io.StringIO()
+            ry.dump(document, buf)
+            raw_text = buf.getvalue()
+            for marker, spelling in bindings.items():
+                raw_text = raw_text.replace(marker, spelling)
+        _dump_atomic(document, config_path, orig_mode, raw_text=raw_text,
+                     guard=(old_text, edited, expected),
                      staged_env=staged_env, offline=offline)
     elif expected or edited:
         # Nothing was written, so nothing claimed may be false: a removal the

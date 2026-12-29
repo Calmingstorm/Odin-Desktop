@@ -31,7 +31,7 @@ import json
 import time
 import unicodedata
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -51,6 +51,7 @@ from ..error_presentation import (
 )
 from ..llm import CircuitOpenError
 from ..llm.cache_session import bind_session, turn_session_id
+from ..llm.codex_throttle import ThrottleRoute, throttle_scope
 from ..llm.context_budget import (
     DEFAULT_DENSITY_MILLI,
     ContextBudgetSnapshot,
@@ -70,7 +71,6 @@ from ..llm.tool_replay import replay_mapping
 from ..observability.correlation import get_turn, set_turn
 from ..odin_log import get_logger
 from ..tools import ToolResult
-from ..tools.autonomous_loop import LOOP_STOP_SENTINEL
 from ..tools.effect_classifier import ToolEffectClass, classify_tool_effect
 from ..tools.output_streamer import current_call_id as _current_call_id
 from ..tools.output_streamer import current_stream_attribution as _current_stream_attribution
@@ -97,7 +97,7 @@ if TYPE_CHECKING:
     from .tool_catalog import ToolCatalog
     from .turn_recorder import TurnRecorder
 from .channel_state import ChatTurnInbox
-from .delivery import CONVERSATION_MAX_LEN, TOOL_STATUS_LABELS
+from .delivery import TOOL_STATUS_LABELS
 from .live_updates import LiveUpdateSegment
 from .llm_gateway import LLMServingIdentity
 from .mcp_dispatch import dispatch_mcp_tool, is_mcp_tool
@@ -521,6 +521,7 @@ class _LoopTurn:
     tools: list | None
     channel_id_str: str
     loop_cap: int
+    cancel_event: asyncio.Event | None = None
     _loop_details: list = field(default_factory=list)
     pending_image_blocks: list = field(default_factory=list)
     final_text: str = ""
@@ -2242,6 +2243,7 @@ class ToolLoopRunner:
                             ),
                             cancel_event=st._cancel,
                             on_wait=_on_wait,
+                            throttle_observer=self._chat_throttle_observer(st),
                         )
                         from ..usage.provenance import apply_accepted_usage
 
@@ -3402,6 +3404,11 @@ class ToolLoopRunner:
         except Exception as audit_err:
             log.warning("Audit log failed for %s: %s", tool_name, audit_err)
 
+    def _chat_throttle_observer(self, st):
+        publish = getattr(self, "_record_throttle", None)
+        source = object()  # concurrent image calls can be waiting independently
+        return (lambda event: publish(st.message, event, source)) if publish is not None else None
+
     async def _run_one_tool_with_timeout(
         self,
         st: _ChatTurn,
@@ -3420,7 +3427,14 @@ class ToolLoopRunner:
                 outer_timeout,
                 grace_seconds=WAIT_FOR_AGENTS_NATIVE_GRACE_SECONDS,
             )
-        tool_task = asyncio.create_task(self._run_one_tool(st, block))
+        if block.name == "generate_image":
+            route = ThrottleRoute(self._llm_gateway.recovery_policy().deadline_seconds,
+                                  step_deadline=time.monotonic() + t, cancel_event=st._cancel,
+                                  observer=self._chat_throttle_observer(st))
+            with throttle_scope(route):
+                tool_task = asyncio.create_task(self._run_one_tool(st, block))
+        else:
+            tool_task = asyncio.create_task(self._run_one_tool(st, block))
         cancel_task: asyncio.Task | None = None
         effect_free = classify_tool_effect(block.name, block.input) == (
             ToolEffectClass.EFFECT_FREE_OBSERVATION
@@ -3699,8 +3713,7 @@ class ToolLoopRunner:
         _cap_msg = (
             f"Hit the chat tool-iteration cap ({st.chat_cap}) after "
             f"{len(st.tools_used_in_loop)} tool calls. Task may be partially "
-            f"complete. Raise `tools.max_tool_iterations_chat` in config "
-            f"(or via the web UI) if this happens often."
+            f"complete. Raise Chat tool iterations in Settings if this happens often."
         )
         await self._turn_recorder._save_turn_trajectory(
             st._trajectory,
@@ -3749,6 +3762,7 @@ class ToolLoopRunner:
         st = self._prepare_loop_turn(prompt, message.channel, prev_context, user_id, policy,
                                      admitted_message=message)
         st.allow_empty_reply = allow_empty_reply
+        st.cancel_event = cancel_event
 
         for _iteration in range(st.loop_cap):
             if cancel_event is not None and cancel_event.is_set():
@@ -3915,6 +3929,7 @@ class ToolLoopRunner:
         is_error: bool = False,
         failure_class: str = "",
         error_text: str = "",
+        reason: str = "",
     ) -> str:
         """Persist the loop turn and run gated reflection at every exit.
         (The old `_finish` closure.)"""
@@ -3942,7 +3957,8 @@ class ToolLoopRunner:
         )
         from ..tools.autonomous_loop import LoopIterationResult
 
-        return LoopIterationResult(outcome_text, is_error=is_error, failure_class=failure_class)
+        return LoopIterationResult(
+            outcome_text, is_error=is_error, failure_class=failure_class, reason=reason)
 
     def _maybe_compress_loop(self, st: _LoopTurn, serving, config, *, budget_snapshot=None) -> None:
         """Loop pre-send compaction (campaign phase 4 — loops previously had
@@ -4113,6 +4129,8 @@ class ToolLoopRunner:
                         policy=policy,
                         breaker=breaker,
                         retry_circuit_open=False,
+                        wait_on_throttle=True,
+                        cancel_event=cancel_event,
                         deadline_seconds=(
                             None if rescue_passes == 0 else generation_deadline - time.monotonic()
                         ),
@@ -4355,6 +4373,7 @@ class ToolLoopRunner:
                 st.msg_proxy,
                 st.user_id,
                 audit_owned_by_caller=True,
+                **({"loop_cancel": st.cancel_event} if tool_name == "generate_image" else {}),
             )
             if self._native_tools.handles(tool_name):
                 # Do not bind across native tools such as spawn_agent: child
@@ -4526,6 +4545,7 @@ class ToolLoopRunner:
                 st, st.final_text + "\n\n" + INCOMPLETE_RESPONSE_NOTE,
                 is_error=True, failure_class="llm_incomplete",
                 error_text=st.final_text + "\n\n" + INCOMPLETE_RESPONSE_NOTE,
+                reason=INCOMPLETE_RESPONSE_NOTE.strip("[]"),
             )
         # Only treat final_text as a clean success when the loop ended NATURALLY
         # (a tool-free response). If we fell out by exhausting the cap, any
@@ -4535,17 +4555,6 @@ class ToolLoopRunner:
         # text).
         if st.completed_naturally:
             final_text = scrub_output_secrets(st.final_text)
-            if len(final_text) > CONVERSATION_MAX_LEN:
-                # The loop manager decides to stop from LOOP_STOP in this
-                # text, so the display cut must neither remove the request nor
-                # post a fragment of it: take the marker out, cut the display
-                # text, then append one intact marker.
-                stop_requested = LOOP_STOP_SENTINEL in final_text
-                if stop_requested:
-                    final_text = final_text.replace(LOOP_STOP_SENTINEL, "")
-                final_text = final_text[: CONVERSATION_MAX_LEN - 50] + "\n... (truncated)"
-                if stop_requested:
-                    final_text += "\n" + LOOP_STOP_SENTINEL
             _had_tool_errors = any(d.get("error") for d in st._loop_details)
             _first_err = next((d for d in st._loop_details if d.get("error")), None)
             # Iteration succeeded after a mid-flight tool error: the turn is
@@ -4574,15 +4583,18 @@ class ToolLoopRunner:
                 _partial = "\n\nLast partial output before the cap:\n" + scrub_output_secrets(
                     st.final_text[:1000],
                 )
-            return await self._finish_loop(
-                st,
+            reason = (
                 f"Iteration hit the loop tool-iteration cap ({st.loop_cap}) "
                 f"after {st.tool_calls_made} tool calls without a final summary. "
-                f"Raise `tools.max_tool_iterations_loop` in config (or via the "
-                f"web UI) if this happens repeatedly." + _partial,
+                f"Raise Loop tool iterations in Settings if this happens repeatedly."
+            )
+            return await self._finish_loop(
+                st,
+                reason + _partial,
                 is_error=True,
                 failure_class="iteration_cap",
                 error_text=f"loop iteration cap {st.loop_cap} reached",
+                reason=reason,
             )
 
         return await self._finish_loop(st, "(no response)")
@@ -4590,6 +4602,23 @@ class ToolLoopRunner:
     # ------------------------------------------------------------------
     # Loop tool dispatch (unchanged by the P1 carve)
     # ------------------------------------------------------------------
+
+    def _image_throttle_scope(self, tool_name, tool_input, *, autonomous=False, loop_cancel=None):
+        if tool_name != "generate_image":
+            return nullcontext()
+        from ..agents.execution_context import current_agent_dispatch
+
+        dispatch = current_agent_dispatch()
+        timeout = self._outer_tool_timeout(tool_name, tool_input)
+        if dispatch and dispatch.agent.phase_deadline is not None:
+            timeout = min(timeout, dispatch.agent.phase_deadline - time.time())
+        return throttle_scope(ThrottleRoute(
+            self._llm_gateway.recovery_policy().deadline_seconds,
+            wait_first=autonomous or dispatch is not None,
+            step_deadline=time.monotonic() + timeout,
+            cancel_event=loop_cancel,
+            observer=dispatch.agent.observe_generation_progress if dispatch else None,
+        ))
 
     async def dispatch_loop_tool(
         self,
@@ -4599,6 +4628,7 @@ class ToolLoopRunner:
         user_id: str,
         *,
         audit_owned_by_caller: bool = False,
+        loop_cancel: asyncio.Event | None = None,
     ) -> str | dict | ToolResult:
         """Dispatch a tool call to the correct handler within a loop iteration.
 
@@ -4608,7 +4638,12 @@ class ToolLoopRunner:
         if audit_owned_by_caller:
             # Explicit ownership, not inherited ContextVars: native child tasks
             # must not acquire their parent's call identity or suppress audits.
-            return await self.dispatch_loop_tool_inner(tool_name, tool_input, msg_proxy, user_id)
+            with ToolLoopRunner._image_throttle_scope(
+                self, tool_name, tool_input, autonomous=True, loop_cancel=loop_cancel,
+            ):
+                return await self.dispatch_loop_tool_inner(
+                    tool_name, tool_input, msg_proxy, user_id,
+                )
         t0 = time.monotonic()
         attribution = None
         try:
@@ -4637,7 +4672,10 @@ class ToolLoopRunner:
                     )
             except Exception:
                 pass
-            result = await self.dispatch_loop_tool_inner(tool_name, tool_input, msg_proxy, user_id)
+            with ToolLoopRunner._image_throttle_scope(self, tool_name, tool_input):
+                result = await self.dispatch_loop_tool_inner(
+                    tool_name, tool_input, msg_proxy, user_id,
+                )
             return result
         except BaseException as exc:
             failure = exc

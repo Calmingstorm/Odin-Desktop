@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ...tools.ssh import is_local_address
+from ...tools.windows_host import runs_windows
 from .windows_exec import (
     default_interpreter,
     interpreters_for,
@@ -29,7 +30,7 @@ from .windows_patch import apply_on_host
 from .windows_read import is_absolute, read_on_host
 from .windows_remote import run_ssh_command as remote_ssh
 from .windows_ssh import known_hosts_option
-from .windows_validate import POWERSHELL_START, VALIDATION_HOSTS, local_alias
+from .windows_validate import POWERSHELL_START, VALIDATION_HOSTS
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,9 +40,28 @@ if TYPE_CHECKING:
     from ...tools.hosts.control import HostCandidate
 
 
-# Lifted from the Linux original.
+def _remote(self, alias):
+    resolved = self._resolve_host(alias) if alias else None
+    return resolved is not None and not is_local_address(resolved[0])
+
+
 async def handle_read_file(self, inp: dict) -> str | tuple[str, int]:
-    from src.tools.handlers.files_docs import _READ_FILE_BODY_MAX_CHARS, _READ_FILE_RAW_BODY_MAX_BYTES, _READ_FILE_RESULT_MAX_CHARS, _drop_known_awk_warnings, base64, binascii, json, scrub_output_secrets, shlex  # noqa: E501, I001
+    if _remote(self, inp.get("host")):
+        from ...tools.handlers.files_docs import FilesDocsTools
+
+        handler = FilesDocsTools._handle_read_file
+        return await getattr(handler, "linux_original", handler)(self, inp)
+
+    from src.tools.handlers.files_docs import (
+        _READ_FILE_BODY_MAX_CHARS,
+        _READ_FILE_RAW_BODY_MAX_BYTES,
+        _READ_FILE_RESULT_MAX_CHARS,
+        _drop_known_awk_warnings,
+        base64,
+        binascii,
+        json,
+        scrub_output_secrets,
+    )
     path = inp.get("path")
     host = inp.get("host")
     if not path:
@@ -66,7 +86,6 @@ async def handle_read_file(self, inp: dict) -> str | tuple[str, int]:
     if raw_start > 2**53 - 1:
         return "Error: 'start_line' must not exceed 9007199254740991."
     start_line = raw_start
-    start_label = f"n{start_line}"
 
     raw_mode = inp.get("raw", False)
     if type(raw_mode) is not bool:
@@ -81,189 +100,8 @@ async def handle_read_file(self, inp: dict) -> str | tuple[str, int]:
     numbered_budget = min(_READ_FILE_BODY_MAX_CHARS, result_budget - 256)
     raw_budget = min(_READ_FILE_RAW_BODY_MAX_BYTES, result_budget - 600)
 
-    # Bound output at the SOURCE. _run_on_host eventually passes through
-    # ssh._truncate_output(), whose 16K head+tail splice would destroy the
-    # contiguity and interval guarantees of a selected range. This awk
-    # program emits only a contiguous prefix of the requested range. It
-    # also probes one following record so a full-count result can say
-    # whether more source lines exist. Numbered mode renders source numbers
-    # and a trailing cursor; raw mode puts the interval/cursor in a framed
-    # envelope without altering the framed source content.
-    numbered_awk_program = r"""BEGIN {
-used = 0
-selected = 0
-returned = 0
-last_returned = 0
-continuation = 0
-oversize_line = 0
-}
-NR < start { next }
-selected >= count { continuation = NR; exit }
-{
-selected++
-prefix = sprintf("%.0f: ", NR)
-line = prefix $0
-separator = (returned > 0 ? "\n" : "")
-needed = length(separator) + length(line)
-if (used + needed > budget) {
-    if (returned == 0) {
-        oversize_line = NR
-        exit
-    }
-    continuation = NR
-    exit
-}
-# The newline ends the record (not the next one), so a diagnostic awk
-# prints while reading the next record starts on a line of its own.
-printf "%s\n", line
-used += needed
-returned++
-last_returned = NR
-}
-END {
-if (returned > 0) printf "\n"
-if (oversize_line > 0) {
-    printf "Error: source line %.0f exceeds the read_file output budget; " \
-        "no lines returned.", oversize_line
-} else if (returned == 0) {
-    printf "[returned empty range starting at start_line=%s]", substr(start_label, 2)
-} else if (continuation > 0) {
-    printf "[returned %.0f-%.0f, continue at start_line=%.0f]", \
-        start, last_returned, continuation
-} else {
-    printf "[returned %.0f-%.0f]", start, last_returned
-}
-}"""
-    # Raw mode base64-encodes selected bytes only across the host command's
-    # text transport, then the handler restores visible UTF-8 source inside
-    # a length-framed public envelope. Direct source bytes would otherwise
-    # be damaged by the host transport's UTF-8 replacement decode. The
-    # public frame keeps numbering and cursor metadata outside the content;
-    # its byte count makes boundaries unambiguous even when source text
-    # contains the marker literals.
-    raw_awk_program = r"""BEGIN {
-used = 0
-selected = 0
-returned = 0
-last_returned = 0
-continuation = 0
-oversize_line = 0
-pending = 0
-}
-NR < start { next }
-pending {
-if (returned == 0) oversize_line = pending_nr
-else continuation = pending_nr
-pending = 0
-exit
-}
-selected >= count { continuation = NR; exit }
-{
-selected++
-line_bytes = length($0)
-needed = line_bytes + 1
-if (used + needed > budget) {
-    # The sole undecidable case is a final, unterminated line for which
-    # the synthetic newline would be the only byte over budget.
-    if (used + line_bytes <= budget) {
-        pending = 1
-        pending_nr = NR
-        pending_line = $0
-        next
-    }
-    if (returned == 0) oversize_line = NR
-    else continuation = NR
-    exit
-}
-returned++
-body[returned] = $0
-used += needed
-last_returned = NR
-}
-END {
-if (pending) {
-    if (final_newline == 0) {
-        returned++
-        body[returned] = pending_line
-        used += length(pending_line)
-        last_returned = pending_nr
-    } else if (returned == 0) {
-        oversize_line = pending_nr
-    } else {
-        continuation = pending_nr
-    }
-} else if (returned > 0 && continuation == 0 && final_newline == 0) {
-    # Every accepted record was budgeted with a newline.  At EOF, the last
-    # record has none when the source's final byte was not LF.
-    used--
-}
-
-if (oversize_line > 0) {
-    printf "ERROR\t%.0f\n", oversize_line > metadata
-    exit
-}
-
-printf "ODIN_READ_FILE_RAW_META_V1\t%s\t%.0f\t", \
-    substr(start_label, 2), count > metadata
-if (returned > 0) printf "%.0f\t%.0f\t", start, last_returned >> metadata
-else printf "-\t-\t" >> metadata
-if (continuation > 0) {
-    printf "%.0f\t%.0f\n", continuation, used >> metadata
-} else {
-    printf "-\t%.0f\n", used >> metadata
-}
-
-for (i = 1; i <= returned; i++) {
-    printf "%s", body[i]
-    if (i < returned || continuation > 0 || final_newline != 0) printf "\n"
-}
-}"""
-    safe_path = shlex.quote(str(path))
-    # awk would warn and return an empty range for a directory (or a
-    # symlink to one); make it a real failure in both modes.
-    directory_check = (
-        f"if [ -d {safe_path} ]; then "
-        f"printf 'Error: %s is a directory, not a file.\\n' {safe_path}; exit 1; fi; "
-    )
-    if raw_mode:
-        # The command's stdout is internal ASCII base64 plus one terminal metadata
-        # line. The source bytes live only in a private temporary file, so
-        # the text-only host transport never decodes or rewrites them.
-        command = directory_check + (
-            # Every artifact is independently and atomically allocated.
-            # Predictable suffixes both inherited the service umask and
-            # allowed a local attacker to pre-create a sidecar between
-            # mktemp and the first redirect.
-            "metadata=$(mktemp) || exit 1; "
-            'body=$(mktemp) || { rm -f -- "$metadata"; exit 1; }; '
-            'encoded=$(mktemp) || { rm -f -- "$metadata" "$body"; exit 1; }; '
-            'trap \'rm -f -- "$metadata" "$body" "$encoded"\' EXIT; '
-            'chmod -- 600 "$metadata" "$body" "$encoded" || exit 1; '
-            f"final_newline=$(tail -c 1 < {safe_path} 2>/dev/null | wc -l); "
-            f"LC_ALL=C awk -v start={start_line} "
-            f"-v start_label={shlex.quote(start_label)} "
-            f"-v count={lines} -v budget={raw_budget} "
-            f'-v final_newline="$final_newline" '
-            '-v metadata="$metadata" '
-            f'{shlex.quote(raw_awk_program)} < {safe_path} > "$body"; '
-            # Not "status": zsh (the macOS login shell) makes it read-only.
-            "rc=$?; "
-            'if [ $rc -ne 0 ]; then cat -- "$metadata"; '
-            'rm -f -- "$body"; exit $rc; fi; '
-            'base64 < "$body" > "$encoded"; rc=$?; '
-            "if [ $rc -ne 0 ]; then exit $rc; fi; "
-            "tr -d '\\r\\n' < \"$encoded\"; rc=$?; "
-            "printf '\\n'; cat -- \"$metadata\"; exit $rc"
-        )
-    else:
-        command = directory_check + (
-            f"awk -v start={start_line} -v start_label={shlex.quote(start_label)} "
-            f"-v count={lines} -v budget={numbered_budget} "
-            f"{shlex.quote(numbered_awk_program)} < {safe_path}"
-        )
-    # Windows: a local read runs in Python, printing what the awk command prints.
     raw = await read_on_host(
-        self, host, command, path=path, start=start_line, start_label=start_label,
+        self, host, path=path, start=start_line,
         count=lines, budget=raw_budget if raw_mode else numbered_budget, raw_mode=raw_mode)
     is_tuple = isinstance(raw, tuple)
     if is_tuple:
@@ -410,24 +248,31 @@ def check_host_inventory_compat(tools_config: Any) -> DiagnosticResult:
 
 # Lifted from the Linux original.
 def validate_host_details(alias: Any, body: Mapping[str, Any]) -> dict[str, Any]:
-    from src.tools.hosts.control import HostTrustError, _ALIAS_RE, _HOSTNAME_RE, _USER_RE, _clean_line, ipaddress, scrub_output_secrets  # noqa: E501, I001
+    from ...tools.hosts.control import validate_host_details as validate
+
+    raw_address = body.get("address", "")
+    if not is_local_address(str(raw_address).strip()):
+        return getattr(validate, "linux_original", validate)(alias, body)
+    # Only localhost and the two loopback literals reach here. Keep the local
+    # account spellings accepted by the Windows app before SSH PCs.
+    from src.tools.hosts.control import (
+        _ALIAS_RE,
+        _USER_RE,
+        HostTrustError,
+        _clean_line,
+        scrub_output_secrets,
+    )
+
     name = _clean_line(alias, "alias", 64, required=True)
     if not _ALIAS_RE.fullmatch(name) or name.startswith("-"):
         raise HostTrustError("alias must start with a letter and use letters, digits, . _ or -")
-    address = _clean_line(body.get("address", ""), "address", 253, required=True)
-    if address.startswith("-") or any(char in address for char in "[]/@ "):
-        raise HostTrustError("address is not a plain hostname or IP address")
-    try:
-        ipaddress.ip_address(address)
-    except ValueError:
-        if not _HOSTNAME_RE.fullmatch(address):
-            raise HostTrustError("address is not a valid hostname or IP address")
+    address = _clean_line(raw_address, "address", 253, required=True)
     ssh_user = _clean_line(body.get("ssh_user", "root"), "ssh_user", 64, required=True)
     if not _USER_RE.fullmatch(ssh_user) or ssh_user.startswith("-"):
         raise HostTrustError("ssh_user is invalid")
     host_os = _clean_line(body.get("os", "linux"), "os", 16, required=True).lower()
     if host_os not in supported_host_os(address):
-        raise HostTrustError("os must be 'linux' or 'macos' ('windows' is for this computer only)")
+        raise HostTrustError("os must be 'linux', 'macos' or 'windows'")
     port = body.get("port", 22)
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise HostTrustError("port must be an integer between 1 and 65535")
@@ -450,131 +295,18 @@ def validate_host_details(alias: Any, body: Mapping[str, Any]) -> dict[str, Any]
 
 # Lifted from the Linux original (HostEnrollmentManager._test).
 async def host_test(self, candidate: HostCandidate) -> HostCandidate:
-    from src.tools.hosts.control import _PROBE_LINE, _TEST_TIMEOUT, _is_host_key_mismatch, _run_argv, _ssh_reason, is_local_address, replace, sanitized_diagnostic, time  # noqa: E501, I001
-    token = candidate.token
-    if is_local_address(candidate.address):
-        argv = None  # Windows: this computer is checked through its command runner
-    else:
-        legacy = candidate.trust_mode == "legacy"
-        key_alias = (
-            candidate.address if candidate.trust_mode == "ca"
-            else f"odin-{candidate.host_id}"
-        )
-        known_hosts = (
-            self.registry.effective_legacy_known_hosts_path
-            if legacy
-            else self.registry.materialize_trust(
-                candidate.host_id,
-                key_alias,
-                candidate.trust_mode,
-                candidate.host_keys,
-            )
-        )
-        if not legacy:
-            if known_hosts in self._registry_trust_paths():
-                # It was already committed, even if that generation gets
-                # replaced during the SSH await below.
-                self._candidate_trust.pop(known_hosts, None)
-            else:
-                self._candidate_trust[known_hosts] = self._trust_identity(candidate)
-        # One write on a line of its own: the output also carries what ssh
-        # itself prints, a login banner or a warning about the connection.
-        remote = (
-            "case \"$(uname -s)\" in Linux) platform=linux;; "
-            "Darwin) platform=macos;; *) platform=unknown;; esac; "
-            "printf '\\nodin-host-test %s\\n' \"$platform\""
-        )
-        argv = [
-            "ssh",
-            "-i",
-            self.registry.effective_key_path,
-            "-o",
-            known_hosts_option(known_hosts),
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "IdentitiesOnly=yes",
-            "-o",
-            "PasswordAuthentication=no",
-            "-o",
-            "KbdInteractiveAuthentication=no",
-            "-o",
-            "PreferredAuthentications=publickey",
-            "-o",
-            "ControlMaster=no",
-            *(
-                []
-                if legacy
-                else ["-o", f"HostKeyAlias={key_alias}"]
-            ),
-            "-o",
-            "ConnectTimeout=10",
-            "-p",
-            str(candidate.port),
-            "--",
-            f"{candidate.ssh_user}@{candidate.address}",
-            remote,
-        ]
-    output = b""
-    try:
-        code, output = await (local_host_test(_TEST_TIMEOUT) if argv is None
-                              else _run_argv(argv, _TEST_TIMEOUT))
-    except TimeoutError:
-        result = {
-            "ok": False, "checked_at": time.time(), "platform": "",
-            "detail": "connection test timed out",
-        }
-    else:
-        if isinstance(output, str):  # Windows: this computer's check returns text
-            output = output.encode("utf-8", "replace")
-        probe = _PROBE_LINE.search(output)
-        observed = probe[1].decode() if probe else ""
-        ok = code == 0 and observed == candidate.os
-        if ok:
-            detail = "authentication and platform verified"
-        elif code == 0 and probe:
-            detail = sanitized_diagnostic(
-                f"platform mismatch: observed {observed}; selected {candidate.os}"
-            )
-        else:
-            detail = _ssh_reason(output) or f"ssh exit {code}"
-        result = {
-            "ok": ok,
-            "checked_at": time.time(),
-            "platform": observed,
-            "detail": detail,
-        }
-    # The SSH await must not mutate a staged inventory while its desired
-    # state is being persisted. Recheck identity inside the publication lock.
-    async with self._publication_lock:
-        active = self.registry.get(candidate.alias)
-        mismatch = not result["ok"] and _is_host_key_mismatch(output)
-        testing_active_identity = bool(
-            active is not None
-            and candidate.address == active.address
-            and candidate.ssh_user == active.ssh_user
-            and candidate.os == active.os
-            and candidate.port == active.port
-            and candidate.trust_mode == active.trust_mode
-            and candidate.host_keys == active.host_keys
-        )
-        if testing_active_identity and (mismatch or result["ok"]):
-            self.registry.mark_test_result(
-                candidate.alias, result, host_key_mismatch=mismatch
-            )
-    candidate = replace(candidate, tested=bool(result["ok"]), test_result=result)
-    # Discard/expiry may occur while SSH is running; do not resurrect it.
-    if token in self._candidates:
-        self._candidates[token] = candidate
-    return candidate
+    return await self._test_platform(
+        candidate, local_test=local_host_test, trust_option=known_hosts_option,
+    )
 
 
 # Lifted from the Linux original.
 async def handle_run_script(self, inp: dict) -> str | tuple[str, int]:
     """Write a script to a temp file, execute it, and clean up."""
-    from src.tools.handlers.system import _NODE_SCRIPTS, ToolFailure, _truncate_lines, base64, is_test_command, is_test_failure, os, shlex  # noqa: E501, I001
+    from src.tools.handlers.system import ToolFailure, _truncate_lines, is_test_command, is_test_failure  # noqa: E501, I001
+    from src.tools.input_defaults import default_if_empty
+
+    from .windows_exec import SCRIPT_EXTENSIONS
     host = inp.get("host")
     script = inp.get("script")
     if not host:
@@ -583,25 +315,20 @@ async def handle_run_script(self, inp: dict) -> str | tuple[str, int]:
             return "Error: 'host' is required for run_script."
     if not script:
         return "Error: 'script' is required for run_script."
-    interpreter = inp.get("interpreter", default_interpreter(self, host))
+    resolved = self._resolve_host(host)
+    if not resolved:
+        return f"Unknown or disallowed host: {host}"
+    address, ssh_user, _os = resolved
+    if not is_local_address(address):
+        from ...tools.handlers.system import SystemTools
 
-    allowed, denial, governor_note = self._govern_command(script, host)
+        handler = SystemTools._handle_run_script
+        return await getattr(handler, "linux_original", handler)(self, {**inp, "host": host})
+    interpreter = default_if_empty(inp.get("interpreter"), default_interpreter(self, host))
+    kind = "command" if interpreter == "powershell" else "script"
+    allowed, denial, governor_note = self._govern_command(script, host, kind=kind)
     if not allowed:
         return denial
-
-    # Map interpreter to file extension
-    ext_map = {
-        "bash": ".sh",
-        "sh": ".sh",
-        "python3": ".py",
-        "python": ".py",
-        "node": ".js",
-        "ruby": ".rb",
-        "perl": ".pl",
-        "powershell": ".ps1",
-    }
-    ext = ext_map.get(interpreter, ".sh")
-    filename = inp.get("filename") or f"odin_script{ext}"
 
     # Sanitize interpreter to prevent injection
     allowed_interpreters = interpreters_for(self, host)
@@ -611,34 +338,7 @@ async def handle_run_script(self, inp: dict) -> str | tuple[str, int]:
             f"Use one of: {', '.join(sorted(allowed_interpreters))}"
         )
 
-    resolved = self._resolve_host(host)
-    if not resolved:
-        return f"Unknown or disallowed host: {host}"
-    address, ssh_user, _os = resolved
-
-    # Base64-encode script to avoid all quoting/heredoc issues
-    encoded = base64.b64encode(script.encode()).decode()
-
-    # The file keeps a real extension: Node runs `import` and top-level
-    # await only by it. mktemp on macOS fills in the random part only at
-    # the end of a name, so the extension is added once the file is ours.
-    stem, extension = os.path.splitext(os.path.basename(filename))
-    if interpreter == "node" and extension not in _NODE_SCRIPTS:
-        extension += ext
-    named = f'"$TMPF"{shlex.quote(extension or ext)}'
-    # Write to temp file, execute, capture output, clean up. The traps go
-    # in right after the file exists, so a stopped script (TERM, HUP or
-    # INT to its group) still removes it; only a KILL can leave it.
-    cmd = (
-        f"TMPF=$(mktemp /tmp/{shlex.quote(stem)}.XXXXXXXX) && "
-        """trap 'rm -f "$TMPF"' EXIT && """
-        "trap 'exit 129' HUP && trap 'exit 130' INT && trap 'exit 143' TERM && "
-        f'mv -f "$TMPF" {named} && TMPF={named} && '
-        f"echo '{encoded}' | base64 -d > \"$TMPF\" && "
-        f'chmod +x "$TMPF" && '
-        f'{interpreter} "$TMPF" 2>&1; EXIT=$?; '
-        f'rm -f "$TMPF"; exit $EXIT'
-    )
+    filename = inp.get("filename") or f"odin_script{SCRIPT_EXTENSIONS[interpreter]}"
 
     # Stream output if enabled for this tool
     on_output = None
@@ -649,19 +349,8 @@ async def handle_run_script(self, inp: dict) -> str | tuple[str, int]:
             channel_id=host,
         )
 
-    if is_local_address(address):  # Windows: this computer runs the script from a private file
-        code, output = await run_local_script(
-            self, address, ssh_user, interpreter, script, filename, on_output)
-    else:
-        code, output = await self._exec_command(
-            address,
-            cmd,
-            ssh_user,
-            on_output=on_output,
-            # run_script executes arbitrary user script text, same hazard.
-            use_workspace=True,
-            end_with_channel=True,
-        )
+    code, output = await run_local_script(
+        self, address, ssh_user, interpreter, script, filename, on_output)
     if finish_cb:
         try:
             await finish_cb()
@@ -860,7 +549,15 @@ def ensure_process_registry(self):
 
 # Lifted from the Linux original.
 async def handle_apply_patch(self, inp: dict) -> str | tuple[str, int]:
-    from src.tools.handlers.files_docs import Path, _APPLY_PATCH_COMMAND_MAX_BYTES, __file__, base64, json, shlex, zlib  # noqa: E501, I001
+    import json
+    import shlex
+
+    from ...tools.handlers.files_docs import FilesDocsTools
+
+    if _remote(self, inp.get("host")):
+        handler = FilesDocsTools._handle_apply_patch
+        return await getattr(handler, "linux_original", handler)(self, inp)
+
     host = inp.get("host")
     root = inp.get("root")
     patch_text = inp.get("patch_text")
@@ -882,107 +579,16 @@ async def handle_apply_patch(self, inp: dict) -> str | tuple[str, int]:
     if not resolved:
         return f"Unknown or disallowed host: {host}", 1
 
-    # The governor sees a representative write command before any staged
-    # payload reaches the host. The patch itself is transported as base64,
-    # never interpolated as shell syntax.
+    # Only the representative write command goes through the governor. The child
+    # receives the actual plan on stdin, never as shell syntax.
     allowed, denial, _ = self._govern_command(f"apply_patch --root {shlex.quote(root)}", host)
     if not allowed:
         return denial, 1
 
-    runner = Path(__file__).resolve().parents[1] / "apply_patch.py"
     plan_json = json.dumps(plan, ensure_ascii=True, separators=(",", ":"))
-    wrapper = (
-        runner.read_text(encoding="utf-8")
-        + "\nimport json\nimport sys as _sys\n"
-        + "try:\n"
-        + "    _plan = json.loads(_sys.stdin.read())\n"
-        + "    _changed = apply_plan(_sys.argv[1], _plan)\n"
-        + "    _result = {'ok': True, 'changed': _changed}\n"
-        + "except PatchRollbackError as _exc:\n"
-        + "    _result = {'ok': False, 'error': str(_exc), 'rollback_failed': True, "
-        + "'rollback_failures': _exc.failures, "
-        + "'recovery_artifacts': _exc.recovery_artifacts}\n"
-        + "except BaseException as _exc:\n"
-        + "    _result = {'ok': False, 'error': f'{type(_exc).__name__}: {_exc}', "
-        + "'rollback_failed': False}\n"
-        + "print(json.dumps(_result, ensure_ascii=True, separators=(',', ':')))\n"
+    return FilesDocsTools._patch_result(
+        await apply_on_host(self, host, root=root, plan_json=plan_json)
     )
-    runner_b64 = base64.b64encode(wrapper.encode("utf-8")).decode("ascii")
-    plan_b64 = base64.b64encode(plan_json.encode("utf-8")).decode("ascii")
-    safe_root = shlex.quote(root)
-    command = (
-        "runner=$(mktemp) || exit 1; "
-        'plan=$(mktemp) || { rm -f -- "$runner"; exit 1; }; '
-        'trap \'rm -f -- "$runner" "$plan"\' EXIT; '
-        'chmod -- 600 "$runner" "$plan" || exit 1; '
-        f'printf %s {shlex.quote(runner_b64)} | base64 -d > "$runner" || exit 1; '
-        f'printf %s {shlex.quote(plan_b64)} | base64 -d > "$plan" || exit 1; '
-        f'python3 "$runner" {safe_root} < "$plan"'
-    )
-    if len(command.encode("utf-8")) > _APPLY_PATCH_COMMAND_MAX_BYTES:
-        runner_z = base64.b64encode(zlib.compress(wrapper.encode("utf-8"))).decode("ascii")
-        plan_z = base64.b64encode(zlib.compress(plan_json.encode("utf-8"))).decode("ascii")
-        decoder = shlex.quote(
-            "import base64,sys,zlib; "
-            "sys.stdout.buffer.write(zlib.decompress(base64.b64decode(sys.stdin.buffer.read())))"
-        )
-        command = (
-            "runner=$(mktemp) || exit 1; "
-            'plan=$(mktemp) || { rm -f -- "$runner"; exit 1; }; '
-            'trap \'rm -f -- "$runner" "$plan"\' EXIT; '
-            'chmod -- 600 "$runner" "$plan" || exit 1; '
-            f'printf %s {shlex.quote(runner_z)} | python3 -c {decoder} > "$runner" || exit 1; '
-            f'printf %s {shlex.quote(plan_z)} | python3 -c {decoder} > "$plan" || exit 1; '
-            f'python3 "$runner" {safe_root} < "$plan"'
-        )
-        size = len(command.encode("utf-8"))
-        if size > _APPLY_PATCH_COMMAND_MAX_BYTES:
-            return (
-                f"Error: compressed apply_patch command is {size} bytes; "
-                f"limit is {_APPLY_PATCH_COMMAND_MAX_BYTES} bytes. "
-                "Nothing was dispatched or written. "
-                "Split the patch into smaller apply_patch calls.",
-                1,
-            )
-    # Windows: this computer applies the plan in a child process of its own.
-    raw = await apply_on_host(self, host, command, root=root, plan_json=plan_json)
-    if isinstance(raw, tuple):
-        text, code = str(raw[0]), int(raw[1])
-    else:
-        text, code = str(raw), 1
-    if code != 0:
-        return text, code
-    try:
-        # The runner's JSON is the end of the output, after what ssh
-        # printed when it had to log in for this command (see read_file).
-        result = json.loads(text[max(text.rfind('{"ok":'), 0) :])
-    except (json.JSONDecodeError, TypeError):
-        return "Error: apply_patch host returned an invalid result envelope.", 1
-    if not isinstance(result, dict) or result.get("ok") is not True:
-        error = (
-            result.get("error", "unknown host-side failure")
-            if isinstance(result, dict)
-            else "invalid result"
-        )
-        if isinstance(result, dict) and result.get("rollback_failed") is True:
-            artifacts = result.get("recovery_artifacts")
-            retained = (
-                " Retained private recovery artifacts: " + ", ".join(artifacts)
-                if isinstance(artifacts, list)
-                and artifacts
-                and all(isinstance(path, str) for path in artifacts)
-                else ""
-            )
-            return (
-                "Error: apply_patch rollback failed; manual recovery required: "
-                f"{error}.{retained}",
-                1,
-            )
-        return f"Error: apply_patch failed without changing the final file set: {error}", 1
-    changed = result.get("changed")
-    if not isinstance(changed, list) or not all(isinstance(item, str) for item in changed):
-        return "Error: apply_patch host returned an invalid result envelope.", 1
-    return "Applied patch successfully:\n" + "\n".join(f"- {item}" for item in changed), 0
 
 
 # Lifted from the Linux original.
@@ -999,6 +605,7 @@ async def exec_command(
     max_ssh_attempts: int | None = None,
     ssh_multiplex: bool = True,
     end_with_channel: bool = False,
+    machine_reply: bool = False,
 ) -> tuple[int, str]:
     """Execute a command locally or via SSH depending on host address.
 
@@ -1056,6 +663,11 @@ async def exec_command(
             command, timeout=timeout, on_output=on_output, cwd=cwd,
             command_shell=self._command_shell_mode() if use_command_shell else "sh",
         )
+    if runs_windows(target):
+        # Windows OpenSSH has no ControlMaster, even for PC-to-PC calls.
+        return await self._exec_on_windows(
+            target, command, timeout, on_output, max_ssh_attempts, False,
+        )
     ssh_retry = self.config.ssh_retry
     if target is not None:
         address = target.address
@@ -1083,6 +695,8 @@ async def exec_command(
     )
     if end_with_channel:
         ssh_kwargs["end_with_channel"] = True
+    if machine_reply:
+        ssh_kwargs["machine_reply"] = True
     bh = self.bulkheads.get("ssh")
     if bh:
         try:
@@ -1133,8 +747,10 @@ def read_pdf_lock() -> dict:
 
 # Lifted from the Linux original.
 async def handle_http_probe(self, inp: dict) -> str | tuple[str, int]:
-    from src.tools.handlers.browser_web import _truncate_lines  # noqa: I001
+    from src.dns import run_dns
+    from src.tools.handlers.browser_web import _truncate_lines
     from src.tools.http_probe_ops import build_http_probe_command, normalize_probe_headers
+    from src.tools.windows_host.calls import curl_text
 
     try:
         # Decode strict wire headers before host authorization and retain
@@ -1147,7 +763,7 @@ async def handle_http_probe(self, inp: dict) -> str | tuple[str, int]:
     # Validate before acquiring a generation lease: refused construction
     # has no transport and must not pin the host generation.
     try:
-        cmd = build_http_probe_command(inp)
+        cmd = await run_dns(build_http_probe_command, inp)
     except ValueError as e:
         return f"http_probe error: {e}", 1
 
@@ -1158,6 +774,8 @@ async def handle_http_probe(self, inp: dict) -> str | tuple[str, int]:
             return f"Unknown or disallowed host: {host}"
         target = lease.target
         address, ssh_user = target.address, target.ssh_user
+        if runs_windows(target):
+            cmd = curl_text(cmd)
     else:
         lease = None
         target = None
@@ -1186,7 +804,13 @@ async def handle_http_probe(self, inp: dict) -> str | tuple[str, int]:
 
 # Lifted from the Linux original.
 async def handle_validate_action(self, inp: dict) -> str:
-    from src.tools.handlers.validation import ContextVar, HostLease, Iterator, contextmanager, log  # noqa: E501, F401, I001
+    from src.tools.executor import _host_lease_ctx
+    from src.tools.handlers.validation import (
+        ContextVar,
+        Iterator,
+        contextmanager,
+        log,
+    )
     from src.tools.post_validation import (
         format_report_summary,
         report_as_json,
@@ -1224,9 +848,11 @@ async def handle_validate_action(self, inp: dict) -> str:
             return
         with lease:
             token = active_lease.set(lease)
+            target_token = _host_lease_ctx.set(lease)
             try:
                 yield alias, "", lease.target.os
             finally:
+                _host_lease_ctx.reset(target_token)
                 active_lease.reset(token)
 
     async def _exec(
@@ -1289,11 +915,17 @@ async def handle_validate_action(self, inp: dict) -> str:
                 target=target,
                 use_command_shell=use_command_shell or local,
                 end_with_channel=True,
+                machine_reply=True,
             )
         )
 
     # Windows: checks aimed at this computer get Windows probes (windows_validate).
-    hosts = VALIDATION_HOSTS.set((local_alias(self), default_host))
+    def local_alias(alias):
+        lease = active_lease.get()
+        return bool(lease and lease.target.alias == alias
+                    and is_local_address(lease.target.address))
+
+    hosts = VALIDATION_HOSTS.set((local_alias, default_host))
     try:
         report = await run_bundle(
             raw_checks,

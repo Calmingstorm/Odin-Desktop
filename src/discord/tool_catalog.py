@@ -19,6 +19,9 @@ from ..tools import get_tool_definitions
 
 log = get_logger("tools")
 
+_SOUND_TOOLS = frozenset({"generate_audio", "audio_library"})
+LIVE_MEDIA_TOOLS = _SOUND_TOOLS | {"generate_image", "analyze_audio"}
+
 
 class ToolCatalog:
     def __init__(
@@ -33,6 +36,8 @@ class ToolCatalog:
         get_email_config: Callable | None = None,
         get_builtin_definitions: Callable | None = None,
         get_audio_provider: Callable[[], str | None] | None = None,
+        codex_logged_in: Callable[[], bool] | None = None,
+        sound_available: Callable[[], bool] | None = None,
     ) -> None:
         self.get_config = get_config
         self.computer_available = computer_available
@@ -46,6 +51,8 @@ class ToolCatalog:
         # registry, never the static documentation catalog.
         self.get_builtin_definitions = get_builtin_definitions
         self.get_audio_provider = get_audio_provider
+        self.codex_logged_in = codex_logged_in
+        self.sound_available = sound_available
         # Published MCP tool definitions (MCP campaign P3). None keeps the
         # catalog MCP-free; the provider returns ONLY tools satisfying the
         # publication predicate, and every publication transition invalidates
@@ -65,7 +72,7 @@ class ToolCatalog:
         from ..tools.command_shell import apply_shell_contracts
 
         if self.cached is not None:
-            tools = self._audio_filter(self.cached)
+            tools = self._live_filter(self.cached)
             return apply_shell_contracts(tools, config.tools.command_shell)
         builtin = (self.get_builtin_definitions() if self.get_builtin_definitions is not None
                    else get_tool_definitions(command_shell=None))
@@ -105,11 +112,8 @@ class ToolCatalog:
         operator_disabled = set(normalize_disabled_tools(config.tools.disabled_tools))
         if operator_disabled:
             builtin = [t for t in builtin if t["name"] not in operator_disabled]
-        # Filter out tools that require unconfigured backends
-        hidden = self.backend_hidden_names(config)
-        # Audio routing is live and also consumer-specific. Do not cache
-        # that decision in the shared main/agent/loop catalog.
-        hidden.discard("analyze_audio")
+        # Never bake login or per-consumer routing into the shared cache.
+        hidden = self._static_hidden_names(config)
         if hidden:
             builtin = [t for t in builtin if t["name"] not in hidden]
         # Per-spawn agent model/effort catalogue: expose each axis's field +
@@ -137,28 +141,46 @@ class ToolCatalog:
                     merged.append(mcp_def)
         if cache_result:
             self.cached = merged
-        return apply_shell_contracts(self._audio_filter(merged), config.tools.command_shell)
+        return apply_shell_contracts(self._live_filter(merged), config.tools.command_shell)
 
-    def audio_available(self) -> bool:
+    def _live_hidden_names(self, config, reasons: dict[str, str] | None = None) -> set[str]:
+        """One live decision for both model requests and the operator inventory."""
         from ..audio import enabled
+        from ..tools.image.selector import image_tool_available
 
-        return enabled(self.get_audio_provider() if self.get_audio_provider is not None else None)
+        media: dict[str, str] = {}
+        if not getattr(getattr(config, "openai_codex", None), "enabled", False):
+            media = dict.fromkeys(LIVE_MEDIA_TOOLS, "Codex is switched off.")
+        elif self.codex_logged_in is None or not self.codex_logged_in():
+            media = dict.fromkeys(LIVE_MEDIA_TOOLS, "No ChatGPT account is logged in.")
+        else:
+            if self.sound_available is None or not self.sound_available():
+                media.update(dict.fromkeys(_SOUND_TOOLS, "OpenAI Sound is unavailable."))
+            if not image_tool_available(config, logged_in=True):
+                media["generate_image"] = "Native image generation is switched off."
+            route = self.get_audio_provider() if self.get_audio_provider else None
+            if route != "codex":
+                media["analyze_audio"] = "Audio input requires a Codex chat."
+            elif not enabled(route):
+                media["analyze_audio"] = "The FFmpeg audio worker is unavailable."
+        if reasons is not None:
+            reasons.update(media)
+        return set(media)
 
-    def _audio_filter(self, definitions: list[dict]) -> list[dict]:
-        if self.audio_available():
-            return definitions
-        return [tool for tool in definitions if tool["name"] != "analyze_audio"]
+    def _live_filter(self, definitions: list[dict]) -> list[dict]:
+        hidden = self._live_hidden_names(self.get_config())
+        return [tool for tool in definitions if tool["name"] not in hidden]
 
-    def backend_hidden_names(self, config=None) -> set[str]:
-        """Built-ins hidden because their backend is not configured or their
-        optional dependency is absent — shared by catalog assembly and the
-        Tools-management inventory (state ``unavailable``). Behavior-identical
-        to the historical inline filters."""
+    def backend_hidden_names(
+        self, config=None, *, reasons: dict[str, str] | None = None,
+    ) -> set[str]:
+        """All unavailable built-ins, optionally explaining live media requirements."""
         if config is None:
             config = self.get_config()
+        return self._static_hidden_names(config) | self._live_hidden_names(config, reasons)
+
+    def _static_hidden_names(self, config) -> set[str]:
         hidden: set[str] = set()
-        if not self.audio_available():
-            hidden.add("analyze_audio")
         email = self.get_email_config() if self.get_email_config else getattr(config, "email", None)
         if not email or not email.enabled:
             hidden.update({"email_send", "email_search", "email_read", "email_list_recent"})
@@ -173,12 +195,6 @@ class ToolCatalog:
             self.computer_available is not None and not self.computer_available()
         ):
             hidden.update({"computer_session", "computer_observe", "computer_act"})
-        # generate_image: visible only when native generation is structurally
-        # available (Codex provider selected and native generation enabled).
-        from ..tools.image.selector import image_tool_available
-
-        if not image_tool_available(config):
-            hidden.add("generate_image")
         # PDF is always offered: its optional dependency resolves on first use.
         return hidden
 

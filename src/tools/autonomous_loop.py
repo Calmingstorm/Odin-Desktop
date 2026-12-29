@@ -30,24 +30,34 @@ class LoopIterationResult(str):
 
     A str subclass preserves existing callback consumers and legacy callbacks.
     Failures must not be inferred from model text (which can quote errors).
+    ``reason`` is the failure alone, when the text also holds an unfinished answer.
     """
 
     is_error: bool
     failure_class: str
+    reason: str
 
-    def __new__(cls, text: str, *, is_error: bool = False, failure_class: str = ""):
+    def __new__(cls, text: str, *, is_error: bool = False, failure_class: str = "",
+                reason: str = ""):
         result = super().__new__(cls, text)
         result.is_error = is_error
         result.failure_class = failure_class
+        result.reason = reason
         return result
+
+    def raise_for_error(self) -> None:
+        """Signal failure before a Desktop iteration's request is settled."""
+        if self.is_error:
+            raise _IterationError(str(self), self.failure_class, self.reason)
 
 
 class _IterationError(Exception):
     """Internal carrier for an already formatted tool-loop failure."""
 
-    def __init__(self, text: str, failure_class: str = "") -> None:
+    def __init__(self, text: str, failure_class: str = "", reason: str = "") -> None:
         super().__init__(text)
         self.failure_class = failure_class
+        self.reason = reason
 
 
 # Type for the LLM iteration callback:
@@ -69,6 +79,17 @@ MAX_BACKOFF_SECONDS = 300  # Cap exponential backoff at 5 minutes
 RUNAWAY_THRESHOLD = 3  # Identical outputs before interval increase
 
 LOOP_STOP_SENTINEL = "LOOP_STOP"
+
+
+def _end_notice(loop_id: str, runs: int, failed_in_a_row: int, last_error: str) -> str:
+    """What a loop posts after its last planned run."""
+    if not failed_in_a_row:
+        return f"Loop `{loop_id}` completed after {runs} iterations."
+    if runs == 1:
+        return f"Loop `{loop_id}` ended: its only iteration failed. Error: {last_error}"
+    which = "all of them" if failed_in_a_row >= runs else "the last one"
+    return f"Loop `{loop_id}` ended after {runs} iterations and {which} failed. Error: {last_error}"
+
 
 # Logical loop ownership follows child tasks created by the iteration pipeline.
 # asyncio.current_task() cannot identify self-stop from a gathered tool child: the
@@ -96,6 +117,7 @@ class LoopInfo:
     last_trigger: float | None = None
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
     status: str = "running"  # running, stopped, completed, error
+    end_notice: str = ""
     _task: asyncio.Task | None = field(default=None, repr=False)
     _cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     _stop_requested: bool = field(default=False, repr=False)
@@ -385,6 +407,7 @@ class LoopManager:
         start_time = time.monotonic()
         consecutive_identical = 0
         consecutive_errors = 0
+        last_error = ""
         last_output = ""
         from ..audio import loop_heard
 
@@ -448,8 +471,8 @@ class LoopManager:
                         reset_turn(_turn_token)
                     if info._cancel_event.is_set():
                         break
-                    if isinstance(response, LoopIterationResult) and response.is_error:
-                        raise _IterationError(str(response), response.failure_class)
+                    if isinstance(response, LoopIterationResult):
+                        response.raise_for_error()
                     response = scrub_output_secrets(response.strip()) if response else ""
                     consecutive_errors = 0  # Reset on success
                 except Exception as e:
@@ -478,6 +501,9 @@ class LoopManager:
                     # exception text (which can carry upstream HTML pages).
                     err_msg = (scrub_output_secrets(str(e)) if isinstance(e, _IterationError)
                                else user_facing_llm_failure(e))
+                    # What the model had written so far is not for the channel: a silent
+                    # loop posts only what it marks.
+                    last_error = (e.reason if isinstance(e, _IterationError) else "") or err_msg
                     info._iteration_history.append(
                         f"Iteration {info.iteration_count}: ERROR - {err_msg}"
                     )
@@ -497,7 +523,7 @@ class LoopManager:
                         try:
                             await self._publish(info,
                                 f"Loop `{info.id}` stopped after {MAX_CONSECUTIVE_ERRORS} "
-                                f"consecutive errors. Last error: {err_msg}"
+                                f"consecutive errors. Last error: {last_error}"
                             )
                         except Exception:
                             pass
@@ -548,14 +574,17 @@ class LoopManager:
                             old_interval,
                             info.interval_seconds,
                         )
-                        try:
-                            await self._publish(info,
-                                f"Loop `{info.id}`: {RUNAWAY_THRESHOLD} identical "
-                                f"outputs detected — increasing interval from "
-                                f"{old_interval}s to {info.interval_seconds}s."
-                            )
-                        except Exception:
-                            pass
+                        # A quiet watch says the same thing every time by
+                        # design, so a silent loop slows down silently (#869).
+                        if info.mode != "silent":
+                            try:
+                                await self._publish(info,
+                                    f"Loop `{info.id}`: {RUNAWAY_THRESHOLD} identical "
+                                    f"outputs detected — increasing interval from "
+                                    f"{old_interval}s to {info.interval_seconds}s."
+                                )
+                            except Exception:
+                                pass
                         consecutive_identical = 0
                 else:
                     consecutive_identical = 0
@@ -598,10 +627,14 @@ class LoopManager:
                 if info._stop_requested:
                     info.status = "stopped"
                 else:
-                    info.status = "completed"
+                    # A loop of up to four runs ends here before five failures
+                    # in a row stop it above (#925).
+                    runs = info.iteration_count
+                    all_failed = runs > 0 and consecutive_errors >= runs
+                    info.status = "error" if all_failed else "completed"
                     try:
-                        await self._publish(info,
-                            f"Loop `{info.id}` completed after {info.iteration_count} iterations."
+                        await self._publish(
+                            info, _end_notice(info.id, runs, consecutive_errors, last_error)
                         )
                     except Exception:
                         pass
@@ -700,4 +733,9 @@ class LoopManager:
             raise RuntimeError(
                 "Loop conversation delivery unavailable. Do not replay the iteration."
             )
-        await info._publish(info, scrub_output_secrets(text))
+        text = scrub_output_secrets(text)
+        if info.status in {"completed", "error"}:
+            # Work retains only the same public ending as the conversation, never
+            # iteration history (which can contain unfinished answers).
+            info.end_notice = text
+        await info._publish(info, text)

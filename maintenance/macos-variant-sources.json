@@ -9,7 +9,7 @@
   "src/desktop/ipc_auth.py:private_parent -> src.desktop.platform.macos_files:private_parent": "cfd7e25a55ffe3d666356cd30127071c87b5f44dd218925f92b104ddb3207737",
   "src/desktop/paths.py:private_directory -> src.desktop.platform.macos_files:private_directory": "2856c8d8a9fe42226b2580f4e50714ade8f95a90d292646eb53444aaaaef9f92",
   "src/desktop/platform/media_files.py:TemporaryFile -> src.desktop.platform.macos_audio:private_temporary_file": "b09ec169c2da6c4ac605bc877b87bb3155da56d6c353a014e973b05a383f5cd2",
-  "src/desktop/provisioning.py:fresh_config_document -> src.desktop.platform.macos_desktop:fresh_config_document": "df5bb1e829877b01175e1435b976011a3015cf59d216309dcd46a9e9b835eb7a",
+  "src/desktop/provisioning.py:fresh_config_document -> src.desktop.platform.macos_desktop:fresh_config_document": "3cc8aef615cfbbc08702bad661b6dc6fc1e841456322cec39b172b6b398ba9e4",
   "src/desktop/resource_cleanup.py:current_boot_id -> src.desktop.platform.darwin:current_boot_id": "cdd27755fd9275684612491402031f071a0c6e4ed170e83550bcc78804cf51b6",
   "src/desktop/ssh_sockets.py:check_socket_path -> src.desktop.platform.macos_desktop:check_socket_path": "06d37edf671d82a83a44658c69d90eb66d7fc66cb9f87bc2bcd90f81935c7b62",
   "src/desktop/ssh_sockets.py:prepare_socket_directory -> src.desktop.platform.macos_desktop:prepare_socket_directory": "a2e7fc59f450468b2582deff341a934e496177c24f83824e5ccf22a2c9bd8a63",
@@ -19,7 +19,7 @@
   "src/runtime/pdf_resources.py:_read_lock -> src.desktop.platform.macos_resources:read_pdf_lock": "6312a7fae081e8da81d0924a252cd2f3551940cc6735acd99cff3c1fae070a97",
   "src/tools/command_shell.py:apply_shell_contracts -> src.desktop.platform.macos_shell:apply_shell_contracts": "0166e13812315068f84c0769f8d6aaa820c0bbd63919955f4fe2ee2e6b3648d2",
   "src/tools/executor.py:_ensure_process_registry -> src.desktop.platform.macos_jobs:ensure_process_registry": "080be7123a771d38b1c52616b31eefb8f6cae6bb617ad75aa54db4e3296f1c23",
-  "src/tools/executor.py:_exec_command -> src.desktop.platform.macos_jobs:exec_command": "047fab0a6695ad1066fde01cfeb2a60b3c80d6ed8f3bf062d4b5914385b9a0bf",
-  "src/tools/executor.py:_govern_command -> src.desktop.platform.macos_safety:govern_command": "11d43248aa6e5172019f872db9b9acdd90de50a155708188d887d96cf8f1155c",
-  "src/tools/hosts/control.py:_test -> src.desktop.platform.macos_desktop:host_test": "9a3629055c23031627cbc69564405901bee50df2e581bbb1941adee58e4d44cb"
+  "src/tools/executor.py:_exec_command -> src.desktop.platform.macos_jobs:exec_command": "2549b62ffeb4b807a6ef415ec44c446ddf4b9512a789648de4ede88af781fd4a",
+  "src/tools/executor.py:_govern_command -> src.desktop.platform.macos_safety:govern_command": "ba655bbe1f5dfeb5d4bbd28001cdcd7b377620a2717a602bc8b660c653c968ce",
+  "src/tools/hosts/control.py:_test -> src.desktop.platform.macos_desktop:host_test": "1f174f853d2ad473e76924264dc775565cf1a74702299d3d344671804e913a8a"
 }

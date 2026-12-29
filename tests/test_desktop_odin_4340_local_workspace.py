@@ -273,7 +273,11 @@ _CLASSIFIED_SPAWN_SITES: dict[str, str] = {
     "src/tools/ssh.py": "run_local_command — takes cwd from the caller; THE seam",
     "src/tools/local_supervisor.py": "fixed absolute -I helper; forwards validated cwd/env",
     "src/tools/local_supervisor_worker.py": "shell owner inherits caller-validated cwd/env",
+    "src/desktop/platform/macos_jobs.py": "fixed helper argv, forwards validated command cwd",
+    "src/desktop/platform/macos_supervisor_worker.py": "runs the command with the supplied cwd",
+    "src/desktop/platform/windows_exec.py": "uses the selected command workspace for local jobs",
     # --- deliberately does not ----------------------------------------------
+    "src/desktop/platform/windows_process.py": "isolated job watchdog with fixed code and handles",
     "src/audio/_worker.py": (
         "fixed bubblewrap argv and cwd=/; only anonymous media descriptors, no user paths"
     ),
@@ -285,12 +289,26 @@ _CLASSIFIED_SPAWN_SITES: dict[str, str] = {
         "argv-form ssh-keyscan/ssh-keygen/ssh enrollment probes with validated endpoint fields "
         "and fixed commands; no user shell command or relative workspace path"
     ),
+    "src/tools/windows_host/transport.py": (
+        "argv-form ssh to a Windows PC; the loader and PowerShell execute remotely"
+    ),
+    "src/tools/windows_host/on_pc/run_once.py": "runs on the remote PC to start its PowerShell",
+    "src/tools/windows_host/on_pc/apart.py": "runs on the remote PC to start its job keeper",
+    "src/desktop/platform/windows_remote.py": "OpenSSH transport for a remote command or file",
+    "src/desktop/platform/windows_desktop.py": "ssh-keygen with explicit profile key path",
+    "src/desktop/provisioning.py": "ssh-keygen with explicit profile key path",
+    "src/desktop/computer_binding.py": "isolated X11 probe with fixed script and display argv",
+    "src/desktop/workspace_diagnostics.py": "fixed git argv with explicit workspace root",
+    "src/desktop/platform/macos_audio.py": "isolated audio worker with explicit media input",
+    "src/desktop/platform/windows_audio_source.py": "remote media read over argv-form SSH",
+    "src/runtime/pdf_resources.py": "isolated PDF runtime probe with explicit resource path",
+    "src/computer/runtime/x11_launcher.py": "controlled X11 launch, not the command pipeline",
     "src/tools/mcp/transport_stdio.py": (
         "operator-configured MCP server process, not a user command; spawns "
         "with an allowlisted env, an owned process group, and an explicit "
         "validated cwd (never Odin's process cwd implicitly)"
     ),
-    "src/tools/skill_manager.py": "argv-form `pip install <specs>`, no user-supplied relative path",
+    "src/desktop/skill_install.py": "standalone pip dependency install with explicit argv",
     "src/tools/workspace.py": "`sudo -n install -d` provisioning the workspace itself",
     # Fixed-profile experimental desktop runtime, not arbitrary command routes.
     # This is cwd/argv accounting, NOT approval of desktop safety or API wiring.
@@ -331,7 +349,6 @@ _CLASSIFIED_SPAWN_SITES: dict[str, str] = {
         "/workspace cwd and :77 env; input uses validated arguments and type -- text, "
         "not a shell; containment depends on worker/profile, not this helper alone"
     ),
-    "src/web/api/self_update.py": "argv-form git/gh during self-update, inside the install",
     "src/computer/runtime/wayland_guardian.py": (
         "operator-pinned trusted native guardian and inherited EI FD; absolute argv, "
         "sanitized environment, UID drop, no shell or arbitrary command; writes only IPC"
@@ -364,8 +381,6 @@ _CLASSIFIED_SPAWN_SITES: dict[str, str] = {
         "only inside verified private bwrap namespace, fixed GNOME/Xvfb/GTK probe argv; "
         "private /home/probe cwd, no host display/bus/devices or arbitrary command input"
     ),
-    "src/packaging/validate.py": "build-time packaging check, not a runtime path",
-    "src/restart.py": "os.execve re-exec of Odin himself",
 }
 
 
@@ -400,8 +415,13 @@ def _modules_that_spawn_processes() -> set[str]:
                 continue
             if func.attr.startswith("exec") and owner_name != "os":
                 continue
-            found.add(str(path.relative_to(repo)))
+            found.add(path.relative_to(repo).as_posix())
     return found
+
+
+def test_every_local_execution_route_is_classified() -> None:
+    """Require a workspace decision for every spawn site, including remote-only code."""
+    assert _modules_that_spawn_processes() == set(_CLASSIFIED_SPAWN_SITES)
 
 
 # --- Every _exec_command / _run_on_host CALLER classified --------------------
@@ -414,12 +434,14 @@ def _modules_that_spawn_processes() -> set[str]:
 _CLASSIFIED_COMMAND_CALLERS: dict[tuple[str, str], str] = {
     # --- opt in: arbitrary user-supplied command text -----------------------
     ("src/tools/handlers/system.py", "_handle_run_command"): "WORKSPACE",
-    ("src/tools/handlers/system.py", "_handle_run_script"): "WORKSPACE",
+    ("src/tools/handlers/system.py", "_execute_script"): "WORKSPACE",
     ("src/tools/handlers/system.py", "_run_one"): "WORKSPACE",  # run_command_multi
     # CONDITIONAL: forwards run_bundle's per-check decision — command
     # checks opt in, fixed-shape probes keep process cwd (round 11).
     ("src/tools/handlers/validation.py", "_exec"): "CONDITIONAL",
-    ("src/tools/skill_context.py", "run_on_host"): "WORKSPACE",
+    ("src/desktop/platform/windows_exec.py", "run_local_script"): "WORKSPACE",
+    ("src/desktop/platform/windows_tools.py", "_exec"): "CONDITIONAL",
+    ("src/desktop/platform/windows_helpers.py", "probe"): "remote curl probe",
     # The branch-freshness git commands for a failed test run where that test
     # ran (#699): never in Odin's own install directory.
     ("src/tools/executor.py", "exec_where_tests_run"): "WORKSPACE",
@@ -455,7 +477,7 @@ def _command_call_sites() -> dict[tuple[str, str], list[str]]:
     import ast
 
     repo = Path(__file__).resolve().parents[1]
-    sites: dict[tuple[str, str], bool] = {}
+    sites: dict[tuple[str, str], list[str]] = {}
     for path in sorted((repo / "src").rglob("*.py")):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -490,9 +512,18 @@ def _command_call_sites() -> dict[tuple[str, str], list[str]]:
                     # A forwarded variable/attribute: the decision is made
                     # upstream (run_bundle's per-check flag).
                     category = "dynamic"
-            key = (str(path.relative_to(repo)), enclosing)
+            key = (path.relative_to(repo).as_posix(), enclosing)
             sites.setdefault(key, []).append(category)
     return sites
+
+
+def test_every_command_caller_is_classified() -> None:
+    """Every individual call must opt in, forward the decision, or be a fixed probe."""
+    actual = _command_call_sites()
+    assert set(actual) == set(_CLASSIFIED_COMMAND_CALLERS)
+    for key, classification in _CLASSIFIED_COMMAND_CALLERS.items():
+        expected = {"WORKSPACE": "true", "CONDITIONAL": "dynamic"}.get(classification, "none")
+        assert set(actual[key]) == {expected}, (key, actual[key])
 
 
 class _NoThread:

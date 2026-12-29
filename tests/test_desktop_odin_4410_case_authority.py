@@ -6,6 +6,7 @@ import pytest
 
 from scripts.maintenance import phase2_suites as checker
 from tests.desktop_adapters.step8_6a_tools import CORPUS_EXCLUSIONS as MCP_ROWS
+from tests.desktop_adapters.step8_review_health import CORPUS_EXCLUSIONS as HEALTH_ROWS
 from tests.desktop_adapters.step8_review_search_attachments import (
     CORPUS_EXCLUSIONS as ATTACHMENT_ROWS,
 )
@@ -15,7 +16,8 @@ ATTACHMENTS = "tests/test_attachments.py"
 MCP = "tests/test_mcp_client_eras.py"
 CARRIED = {
     ATTACHMENTS: ATTACHMENT_ROWS["test_attachments"],
-    MCP: MCP_ROWS["test_mcp_client_eras"],
+    MCP: [row for row in MCP_ROWS["test_mcp_client_eras"]
+          if row["reviewer"] == checker.ODIN_4410_REVIEWER],
 }
 AUTHORITY = (checker.ODIN_4410_REVIEWER, checker.ODIN_4410_CASE_SOURCE_SHA256,
              checker.ODIN_4410_CASE_REASONS)
@@ -23,6 +25,26 @@ AUTHORITY = (checker.ODIN_4410_REVIEWER, checker.ODIN_4410_CASE_SOURCE_SHA256,
 
 def carried(path):
     return deepcopy(CARRIED[path])
+
+
+@pytest.mark.parametrize("path,rows,count", [
+    (MCP, MCP_ROWS["test_mcp_client_eras"], 4),
+    ("tests/test_output_executor_fences.py", HEALTH_ROWS["test_output_executor_fences"], 1),
+])
+def test_4461_retirements_are_exact_and_keep_the_4410_authority(path, rows, count):
+    sha = checker.ODIN_4461_CASE_SOURCE_SHA256[path]
+    expected = [{"case": case, "reviewer": checker.ODIN_4461_REVIEWER, "reason": reason,
+                 "source_path": path, "source_sha256": sha}
+                for case, reason in sorted(checker.ODIN_4461_CASE_REASONS[path].items())]
+    assert len(expected) == count
+    assert rows == CARRIED.get(path, []) + expected
+    assert checker._case_retirements(ROOT, path, sha, rows)
+    assert not checker._case_retirements_before_4461(ROOT, path, sha, rows)
+    assert not checker._case_retirements(ROOT, path, sha, rows + expected)
+    for field in expected[0]:
+        altered = deepcopy(rows)
+        altered[-1][field] = "unreviewed"
+        assert not checker._case_retirements(ROOT, path, sha, altered)
 
 
 @pytest.mark.parametrize("path", [ATTACHMENTS, MCP])

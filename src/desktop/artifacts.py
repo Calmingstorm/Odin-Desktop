@@ -105,7 +105,8 @@ class ArtifactStore:
                 ref, owner, conversation_id, request_id, scrub_output_secrets(name),
                 scrub_output_secrets(mime), len(data), kind, hashlib.sha256(data).hexdigest(),
                 tool, canonical_json(list(hosts)), data, None, None))
-            row = db.execute("SELECT * FROM desktop_artifacts WHERE ref=?", (ref,)).fetchone()
+            row = db.execute("""SELECT ref,name,mime,size,kind FROM desktop_artifacts
+                WHERE ref=?""", (ref,)).fetchone()
             return self._descriptor(row)
 
     def register_retained(self, snapshot: BinarySnapshot, *, owner: str,
@@ -157,7 +158,7 @@ class ArtifactStore:
             raise ResultReadError("bad_request", "Expected an artifact reference")
         with self.store.transaction() as db:
             # Metadata is checked before loading a potentially large BLOB.
-            row = db.execute("""SELECT ref,owner,conversation_id,tool,hosts,size,
+            row = db.execute("""SELECT rowid,ref,owner,conversation_id,tool,hosts,size,
                 source_cursor,expires_at FROM desktop_artifacts WHERE ref=?""", (ref,)).fetchone()
             if (row is None or row["owner"] != owner
                     or (conversation_id is not None and row["conversation_id"] != conversation_id)
@@ -183,9 +184,14 @@ class ArtifactStore:
                 if not isinstance(snapshot, BinarySnapshot):
                     raise ResultReadError("not_found", "Artifact is unavailable")
                 data = snapshot.data[offset:end]
+            elif offset == end:
+                data = b""
             else:
-                data = db.execute("SELECT substr(data,?,?) FROM desktop_artifacts WHERE ref=?",
-                                  (offset + 1, end - offset, ref)).fetchone()[0]
+                # substr(data, ...) loads the entire BLOB for each IPC page. A
+                # three-minute WAV would read tens of GB to return just 35 MB.
+                with db.blobopen("desktop_artifacts", "data", row["rowid"], readonly=True) as blob:
+                    blob.seek(offset)
+                    data = blob.read(end - offset)
             return {"data_b64": base64.b64encode(data).decode("ascii"),
                     "size": row["size"], "eof": end == row["size"]}
 

@@ -6,6 +6,7 @@ import type { ScheduleRow, ScheduleRun, ScheduleSave } from '../../../shared/api
 import { act, failure, management } from './management'
 import { isUnavailable } from '../capability'
 import { onCoreEvent, onReady } from '../store'
+import { scheduleNext } from '../schedule-observations'
 
 export const schedules = reactive({
   list: [] as ScheduleRow[],
@@ -56,7 +57,7 @@ export async function saveSchedule(change: ScheduleSave, saved?: (row: ScheduleR
   const key = 'id' in change ? `schedule:${change.id}` : 'schedule:new'
   return act(key, () => odin.schedulesSave(change), (row) => {
     saved?.(row)
-    return `Saved. ${row.next_run ? 'It runs next ' + new Date(row.next_run).toLocaleString() + '.' : ''}`.trim()
+    return `Saved. ${scheduleNext(row)}`.trim()
   }, loadSchedules)
 }
 
@@ -100,9 +101,9 @@ export async function checkCron(expression: string, timezone = ''): Promise<void
   const zone = timezone.trim()
   const result = await odin.schedulesValidateCron({ expression: expression.trim(), ...(zone ? { timezone: zone } : {}) })
   if (mine !== latestCron) return
-  schedules.cron = result.ok
-    ? { expression, timezone: zone, next_runs: result.result.next_runs, error: '' }
-    : { expression, timezone: zone, next_runs: [], error: result.error.message }
+  const error = !result.ok ? result.error.message
+    : result.result.valid === false ? 'Invalid cron expression or no future runs.' : ''
+  schedules.cron = { expression, timezone: zone, next_runs: result.ok && !error ? result.result.next_runs : [], error }
 }
 
 // Work controls and automatic scheduler completions can change a definition while Settings is open.

@@ -6,17 +6,18 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests.test_codex_limit_aware import pool_with_accounts
+from tests.test_desktop_codex_quota_recovery import QUOTA_BODY
 
 
 class Reply:
-    def __init__(self, events=(), status=200, reorder=None, error=None):
+    def __init__(self, events=(), status=200, reorder=None, error=None, *, body=b""):
         self.status = status
         self.headers = {
             "x-codex-primary-used-percent": "10", "x-codex-primary-window-minutes": "300"
         }
         self.content = self
         self.events, self.reorder, self.error = events, reorder, error
-        self.body = b'{"error":{"message":"rate limited"}}'
+        self.body = body
 
     async def __aenter__(self):
         return self
@@ -36,7 +37,9 @@ class Reply:
         if self.error:
             raise self.error
 
-    async def read(self, n):
+    async def read(self, n: int = -1) -> bytes:
+        if n < 0:
+            n = len(self.body)
         chunk, self.body = self.body[:n], self.body[n:]
         return chunk
 
@@ -129,9 +132,13 @@ async def test_unsuccessful_reply_retains_failures(path, failure):
         expected = LLMIncompleteResponseError
     elif failure == "empty":
         events = [{"type": "response.completed", "response": {}}]
-    elif failure == "429":
+    if failure == "429":
+        # A bare 429 is a temporary throttle and retries even with max_retries=1.
         expected = LLMRateLimitError
-    client = client_for(pool, Reply(events, status=429 if failure == "429" else 200, error=error))
+        reply = Reply(status=429, body=QUOTA_BODY)
+    else:
+        reply = Reply(events, error=error)
+    client = client_for(pool, reply)
     if failure == "empty":
         result = await (
             client._stream_request({}) if path == "text" else client._stream_tool_request({})
@@ -152,7 +159,8 @@ async def test_unsuccessful_reply_retains_failures(path, failure):
 @pytest.mark.asyncio
 async def test_retry_success_clears_reacquired_account_only():
     pool = failed_pool()
-    client = client_for(pool, Reply(status=429), Reply(completed()), retries=2)
+    throttle = Reply(status=429, body=b'{"error":{"message":"rate limited"}}')
+    client = client_for(pool, throttle, Reply(completed()), retries=2)
     assert await client._stream_request({}) == "reply"
     assert pool.quota_check_failure(0) == "HTTP 401"
     assert pool.quota_check_failure(1) is None

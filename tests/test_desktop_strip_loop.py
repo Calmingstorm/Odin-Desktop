@@ -542,10 +542,82 @@ ODIN_437_441_RESUME_EDITS = {
 }
 
 
+# Keep the earlier edit chains for these two methods as well as the v4.46.1 pins below.
+ODIN_4461_LOOP_EDITS = {
+    "_call_loop_llm": (
+        ("                        retry_circuit_open=False,\n",
+         "                        retry_circuit_open=False,\n"
+         "                        wait_on_throttle=True,\n"
+         "                        cancel_event=cancel_event,\n"),
+    ),
+    "_run_one_loop_tool": (
+        ("                audit_owned_by_caller=True,\n",
+         "                audit_owned_by_caller=True,\n"
+         '                **({"loop_cancel": st.cancel_event} '
+         'if tool_name == "generate_image" else {}),\n'),
+    ),
+}
+
+# SHA-256 of _methods on Odin v4.46.1:src/discord/tool_loop.py, not of the port.
+ODIN_4461_LOOP_SHA256 = {
+    "_finish_loop": "bda2656df0466b9079ee076447402c8e0b0c3917df07d1887a1da0e1c24b4431",
+    "_call_loop_llm": "44e3e7cc82e50c9e23af46a7c52c26c8ae369affcec11844f71c443bb43e5cf9",
+    "_run_one_loop_tool": "c4ed1b69bde3b7295ad78aacc952c29be378df9040de9eb27d8bc0f143af618b",
+    "_run_one_tool_with_timeout":
+        "dcd5540b649a872831a6e5b4628a8684713aadd5ab1714f553fed6f25701a5aa",
+    "_finalize_cap_hit": "aa5d9719596189ec3b0b270ab532c0f56f55c99d8003016cab5545ddb5981c94",
+    "_image_throttle_scope": "11df9796458be8909239a1549c34746820cd55bd363250b8c19f96b59147be3d",
+    "dispatch_loop_tool": "65d693aecfb8b7b12820e491c14184de1b41aefe4b00598938ecbb52ba229dcc",
+}
+
+# Undo only these exact Desktop edits before hashing. Chat publishes wait events and
+# has no Discord turn ID; loop cancellation travels directly, not via a Discord proxy.
+DESKTOP_TO_ODIN_4461 = {
+    "_run_one_tool_with_timeout": (
+        ("cancel_event=st._cancel,\n"
+         "                                  observer=self._chat_throttle_observer(st))",
+         "cancel_event=st._cancel)"),
+        ('                    attribution={"call_id": block.id, "iteration": st.iteration},\n',
+         '                    attribution={\n'
+         '                        "call_id": block.id, "iteration": st.iteration,\n'
+         '                        "turn_id": str(getattr(st.message, "id", "")),\n'
+         '                    },\n'),
+    ),
+    "_finalize_cap_hit": (
+        ('            f"complete. Raise Chat tool iterations in Settings if this happens often."',
+         '            f"complete. Raise `tools.max_tool_iterations_chat` in config "\n'
+         '            f"(or via the web UI) if this happens often."'),
+    ),
+    "_run_one_loop_tool": (
+        ('                **({"loop_cancel": st.cancel_event} '
+         'if tool_name == "generate_image" else {}),\n',
+         ''),
+    ),
+    "_image_throttle_scope": (
+        ("tool_input, *, autonomous=False, loop_cancel=None):", "tool_input, msg_proxy):"),
+        ("deadline_seconds,\n            wait_first=autonomous or dispatch is not None,",
+         "deadline_seconds, wait_first=True,"),
+        ("cancel_event=loop_cancel,",
+         'cancel_event=getattr(msg_proxy, "cancel_event", None) if not dispatch else None,'),
+    ),
+    "dispatch_loop_tool": (
+        ("        loop_cancel: asyncio.Event | None = None,\n", ""),
+        ("            with ToolLoopRunner._image_throttle_scope(\n"
+         "                self, tool_name, tool_input, autonomous=True, loop_cancel=loop_cancel,\n"
+         "            ):",
+         "            with ToolLoopRunner._image_throttle_scope("
+         "self, tool_name, tool_input, msg_proxy):"),
+        ("            with ToolLoopRunner._image_throttle_scope(self, tool_name, tool_input):",
+         "            with ToolLoopRunner._image_throttle_scope("
+         "self, tool_name, tool_input, msg_proxy):"),
+    ),
+}
+
+
 def _later(name, text, edits=None):
-    """``text`` with Odin 4.31.0-4.34.0's edits to ``name``, then 4.35.0's and 4.37.0-4.41.0's,
-    when those releases edited it (an explicit ``edits`` map is applied alone)."""
-    stages = ((ODIN_431_434_LOOP_EDITS, ODIN_435_LOOP_EDITS, ODIN_437_441_LOOP_EDITS)
+    """Apply the ordered loop edits through v4.46.1, or just the explicit map."""
+    stages = ((ODIN_431_434_LOOP_EDITS, ODIN_435_LOOP_EDITS, ODIN_437_441_LOOP_EDITS,
+               ODIN_4461_LOOP_EDITS)
               if edits is None else (edits,))
     for stage in stages:
         for old, new in stage.get(name, ()):
@@ -609,6 +681,16 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
         assert desktop[name] == _later(name, baseline[name]), name
     for name, digest in (*ODIN_431_434_LOOP_ADDED.items(), *ODIN_435_LOOP_ADDED.items()):
         assert hashlib.sha256(desktop[name].encode()).hexdigest() == digest, name
+    for name, digest in ODIN_4461_LOOP_SHA256.items():
+        upstream = _later(name, desktop[name], DESKTOP_TO_ODIN_4461)
+        assert hashlib.sha256(upstream.encode()).hexdigest() == digest, name
+    # Desktop alone has a per-call progress publisher (concurrent image waits).
+    assert desktop["_chat_throttle_observer"] == (
+        'def _chat_throttle_observer(self, st):\n'
+        '        publish = getattr(self, "_record_throttle", None)\n'
+        '        source = object()  # concurrent image calls can be waiting independently\n'
+        '        return (lambda event: publish(st.message, event, source)) '
+        'if publish is not None else None')
     adapted = {
         "run", "run_resumed", "_prepare_chat_turn", "_scoped_tools_for_request",
         "_call_llm", "run_autonomous", "_finalize_loop", "__init__",
@@ -622,8 +704,10 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
         *ODIN_421_LOOP_EDITS, *ODIN_422_LOOP_EDITS, *ODIN_427_LOOP_EDITS,
         # Exactly Odin 4.31.0-4.34.0's, 4.35.0's and 4.37.0-4.41.0's edits, pinned above.
         *ODIN_431_434_LOOP_EDITS, *ODIN_435_LOOP_EDITS, *ODIN_437_441_LOOP_EDITS,
+        *ODIN_4461_LOOP_SHA256,
     }
     assert (baseline.keys() | ODIN_431_434_LOOP_ADDED.keys() | ODIN_435_LOOP_ADDED.keys()
+            | {"_image_throttle_scope", "_chat_throttle_observer"}
             == desktop.keys())
     for name in baseline.keys() - adapted:
         assert desktop[name] == baseline[name], name

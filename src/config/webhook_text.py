@@ -8,12 +8,15 @@ The caller validates the complete parsed document before the atomic commit.
 from __future__ import annotations
 
 import io
+from itertools import pairwise
 from typing import Any
 
 from ruamel.yaml import YAML
 from ruamel.yaml.nodes import MappingNode, ScalarNode, SequenceNode
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString, SingleQuotedScalarString
-from ruamel.yaml.tokens import AliasToken, AnchorToken, BlockEntryToken, FlowEntryToken
+from ruamel.yaml.tokens import AliasToken, AnchorToken, BlockEntryToken, FlowEntryToken, ValueToken
+
+from .schema import _ENV_PLACEHOLDER
 
 
 def _yaml() -> YAML:
@@ -54,15 +57,37 @@ def _entry(node: Any, key: str) -> tuple[Any, Any]:
     return None, None
 
 
+def _source_nodes(text: str, tokens: list) -> Any:
+    """Locate empty values at their own delimiter, not the next YAML token."""
+    root = _yaml().compose(text)
+    # ruamel marks a bare '-' at the end of the dash, but can put both
+    # marks of an empty mapping value on the NEXT key or after a trailer.
+    # Use the actual colon (allow spaces before it), or the key itself for
+    # a colonless flow entry. Fix the source tree once, including nested rows.
+    colons = {prev.end_mark.index: token.end_mark for prev, token in pairwise(tokens)
+              if isinstance(token, ValueToken)}
+    pending = [root]
+    seen = set()
+    while pending:
+        node = pending.pop()
+        if node in seen:  # aliases can form cycles
+            continue
+        seen.add(node)
+        if isinstance(node, MappingNode):
+            for key, value in node.value:
+                if _implicit_null(value):
+                    value.start_mark = value.end_mark = colons.get(key.end_mark.index, key.end_mark)
+                else:
+                    pending.append(value)
+        elif isinstance(node, SequenceNode):
+            pending.extend(node.value)
+    return root
+
+
 def _content_end(node: Any) -> int:
     """Exclude comments attached to block containers, including nested ones."""
     if isinstance(node, MappingNode) and not node.flow_style:
-        return max(
-            # Implicit nulls can start AFTER the trailer. The colon is the
-            # last syntax belonging to such an entry, not that null's mark.
-            key.end_mark.index + 1 if _implicit_null(value) else _content_end(value)
-            for key, value in node.value
-        )
+        return max(_content_end(value) for _, value in node.value)
     if isinstance(node, SequenceNode) and not node.flow_style:
         return max(_content_end(value) for value in node.value)
     return int(node.end_mark.index)
@@ -79,11 +104,17 @@ class WebhookTextPatch:
         self.text = text
         self.newline = "\r\n" if "\r\n" in text else "\n"
 
+    def _masked(self) -> str:
+        # Bare ${VAR} in flow rows is only valid YAML after substitution. Keep
+        # offsets into the original text, including after each individual edit.
+        return _ENV_PLACEHOLDER.sub(lambda m: "x" * len(m[0]), self.text)
+
     def _nodes(self) -> tuple[Any, Any, Any, Any]:
         from .persistence import ConfigPersistError
 
-        parser = _yaml()
-        root = parser.compose(self.text)
+        masked = self._masked()
+        tokens = list(_yaml().scan(masked))
+        root = _source_nodes(masked, tokens)
         _, section = _entry(root, "outbound_webhooks")
         key, sequence = _entry(section, "targets")
         # Aliases point at the original node's source marks, not the alias's
@@ -93,7 +124,7 @@ class WebhookTextPatch:
             if any(
                 isinstance(token, (AnchorToken, AliasToken))
                 and start <= token.start_mark.index < end
-                for token in parser.scan(self.text)
+                for token in tokens
             ):
                 raise ConfigPersistError("cannot safely edit anchored webhook config")
         return root, section, key, sequence
@@ -112,8 +143,10 @@ class WebhookTextPatch:
         self._splice(position, position, prefix + lines)
 
     def _indented(self, value: Any, indent: int) -> str:
+        # A one-space list needs less than the two spaces emitted before a dash.
         return "".join(
-            " " * indent + line + self.newline for line in _render(value).splitlines()
+            " " * indent + line[max(0, -indent):] + self.newline
+            for line in _render(value).splitlines()
         )
 
     def _append_entry(self, mapping: Any, key: str, value: Any) -> None:
@@ -175,29 +208,25 @@ class WebhookTextPatch:
         trailing = any(
             isinstance(token, FlowEntryToken)
             and _content_end(last) <= token.start_mark.index < node.end_mark.index - 1
-            for token in _yaml().scan(self.text)
+            for token in _yaml().scan(self._masked())
         )
         return " " if trailing else ", "
 
     def delete(self, index: int) -> None:
-        _, _, _, sequence = self._nodes()
-        if sequence.flow_style and len(sequence.value) == 1:
-            row = sequence.value[index]
-            self._splice(row.start_mark.index, sequence.end_mark.index - 1, "")
-            return
         _, _, key, sequence = self._nodes()
         row = sequence.value[index]
         if sequence.flow_style:
             start, end = row.start_mark.index, _content_end(row)
             separators = [
-                token.start_mark.index for token in _yaml().scan(self.text)
+                token.start_mark.index for token in _yaml().scan(self._masked())
                 if isinstance(token, FlowEntryToken)
             ]
-            if index + 1 < len(sequence.value):
-                comma = next(
-                    position for position in separators
-                    if end <= position < sequence.value[index + 1].start_mark.index
-                )
+            # Prefer the following comma, including an optional trailing one.
+            # Never remove the gap: it may hold notes even after the only row.
+            stop = (sequence.value[index + 1].start_mark.index
+                    if index + 1 < len(sequence.value) else sequence.end_mark.index)
+            comma = next((position for position in separators if end <= position < stop), None)
+            if comma is not None:
                 self._splice(comma, comma + 1, "")
             elif index:
                 comma = next(
@@ -210,7 +239,7 @@ class WebhookTextPatch:
             self._splice(start, end, "")
             return
         entries = [
-            token for token in _yaml().scan(self.text)
+            token for token in _yaml().scan(self._masked())
             if isinstance(token, BlockEntryToken)
             and token.start_mark.column == sequence.start_mark.column
             and sequence.start_mark.index <= token.start_mark.index < sequence.end_mark.index
@@ -226,31 +255,56 @@ class WebhookTextPatch:
     def _replace_value(self, key: Any, value: Any, replacement: Any) -> None:
         rendered = _render(replacement, flow=True, style=getattr(value, "style", None))
         if _implicit_null(value):
-            position = self.text.index(":", key.end_mark.index) + 1
-            self._splice(position, position, " " + rendered)
+            position = value.end_mark.index
+            prefix = ": " if position == key.end_mark.index else " "
+            self._splice(position, position, prefix + rendered)
             return
         start, end = value.start_mark.index, _content_end(value)
+        if value.start_mark.column == key.start_mark.column:
+            # An indentless sequence becomes a flow value below its key.
+            rendered = "  " + rendered
+        if getattr(value, "style", None) in ("|", ">"):
+            header = self.text[start:end].split("\n", 1)[0].rstrip("\r")
+            if "#" in header:
+                rendered += " #" + header.split("#", 1)[1]
         # Literal/folded scalar spans include their final newline. Preserve the
         # line boundary when replacing them with a quoted scalar/flow value.
         if self.text[start:end].endswith("\n"):
             rendered += self.newline
         self._splice(start, end, rendered)
 
-    def update(self, index: int, fields: dict[str, Any]) -> None:
+    def update(self, index: int, fields: dict[str, Any], *, old_events: list | None = None) -> None:
         for field, replacement in fields.items():
             _, _, _, sequence = self._nodes()
             row = sequence.value[index]
             key, value = _entry(row, field)
             if key is None:
                 self._append_entry(row, field, replacement)
+            elif (field == "events" and isinstance(value, SequenceNode)
+                  and isinstance(old_events, list) and isinstance(replacement, list)):
+                from .collection_text import CollectionText
+                from .persistence import _quote_flow_bindings
+
+                try:
+                    candidate = CollectionText(self.text).replace_events(
+                        key, value, old_events, replacement)
+                    parsed = _yaml().load(_quote_flow_bindings(candidate))
+                    if parsed["outbound_webhooks"]["targets"][index][field] == replacement:
+                        self.text = candidate
+                        continue
+                except Exception:
+                    # Unusual layouts may not support a comment-preserving edit.
+                    # The original replacement still gets full document validation.
+                    pass
+                self._replace_value(key, value, replacement)
             else:
                 self._replace_value(key, value, replacement)
 
     def validate(self, expected: Any) -> None:
-        from .persistence import ConfigPersistError
+        from .persistence import ConfigPersistError, _quote_flow_bindings
 
         try:
-            actual = _yaml().load(self.text)
+            actual = _yaml().load(_quote_flow_bindings(self.text))
         except Exception:
             raise ConfigPersistError("webhook source edit could not be validated") from None
         if actual != expected:

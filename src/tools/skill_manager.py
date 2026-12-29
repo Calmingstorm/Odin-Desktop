@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextvars
+import functools
 import importlib.util
 import json
 import os
 import re
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -14,6 +17,7 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, wait
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -29,6 +33,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion
 
+from ..async_utils import to_thread_settled
 from ..desktop.paths import private_directory
 from ..llm.secret_scrubber import is_credential_key, scrub_output_secrets
 from ..odin_log import get_logger
@@ -328,11 +333,14 @@ def _install_packages(specs: list[str], timeout: int = _PIP_INSTALL_TIMEOUT,
     # Only then: a plain interpreter's call (Odin's) stays exactly as it was.
     environment = ({"env": {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}}
                    if sys.dont_write_bytecode else {})
+    from ..desktop.skill_install import InstallCancelledError, run_pip
+
     try:
-        result = subprocess.run(
+        result = run_pip(
+            target,
             [sys.executable, *flags, "-m", "pip", "install", "--quiet",
              "--disable-pip-version-check", *destination, *specs],
-            capture_output=True, text=True, timeout=timeout, **environment,
+            timeout=timeout, **environment,
         )
         if result.returncode == 0:
             if target is not None:
@@ -341,6 +349,8 @@ def _install_packages(specs: list[str], timeout: int = _PIP_INSTALL_TIMEOUT,
             return True, ""
         return False, (_pip_failure_output(result.stdout, result.stderr)
                        or "pip installation failed")
+    except InstallCancelledError:
+        raise
     except subprocess.TimeoutExpired as exc:
         output = _pip_failure_output(exc.stdout, exc.stderr)
         return False, f"pip install timed out after {timeout}s" + (f"\n{output}" if output else "")
@@ -763,6 +773,7 @@ class LoadedSkill:
     diagnostics: list[SkillDiagnostic] = field(default_factory=list)
     last_execution: SkillExecutionStats | None = None
     total_executions: int = 0
+    source: str | None = field(default=None, repr=False)
 
 
 def _write_skill_source(path: Path, code: str, *, exclusive: bool = False) -> None:
@@ -809,6 +820,34 @@ def _write_skill_source(path: Path, code: str, *, exclusive: bool = False) -> No
         temporary.unlink(missing_ok=True)
 
 
+_loading_skill = contextvars.ContextVar("loading_skill", default=False)
+
+
+class _SkillConnect:
+    """Let a skill use connections opened during setup on its execution thread (#177).
+
+    Like the original sqlite3.connect, a callable object does not bind to instances
+    when stored on a class.
+    """
+
+    def __init__(self, connect):
+        functools.update_wrapper(self, connect)
+
+    def __call__(self, *args, **kwargs):
+        if _loading_skill.get() and len(args) < 5:  # check_same_thread is argument five
+            # A factory with its own constructor gets exactly what the skill passed.
+            factory = kwargs.get("factory", sqlite3.Connection)
+            if all(getattr(factory, name, None) is getattr(sqlite3.Connection, name)
+                   for name in ("__new__", "__init__")):
+                kwargs.setdefault("check_same_thread", False)
+        return self.__wrapped__(*args, **kwargs)
+
+
+# The bundled SQLite is serialized. Keep both public aliases stable across
+# concurrent loads; only the loading context changes Python's thread check.
+sqlite3.connect = sqlite3.dbapi2.connect = _SkillConnect(sqlite3.connect)
+
+
 class SkillManager:
     """Manages user-created Python skill files in data/skills/."""
 
@@ -821,6 +860,7 @@ class SkillManager:
         *,
         allowed_urls: tuple[str, ...] = (),
         config_store=None,
+        defer_load: bool = False,
     ) -> None:
         self.skills_dir = Path(skills_dir)
         if not self.skills_dir.is_absolute() or ".." in self.skills_dir.parts:
@@ -865,12 +905,53 @@ class SkillManager:
         self._settled = threading.Condition(self._activation_lock)
         self._reserved: set[str] = set()
         self._reloading = False
+        self._closing = False
+        self._owner_loop: asyncio.AbstractEventLoop | None = None
+        self._deferred = defer_load
         # Optional service references — set after construction via set_services()
         self._knowledge_store = None
         self._embedder = None
         self._session_manager = None
         self._scheduler = None
-        self._load_all()
+        if not defer_load:
+            self._load_all()
+
+    def start(self, loop: asyncio.AbstractEventLoop, *, module_on_owner: bool = False) -> None:
+        """Bind the shared chat/settings manager and qualify deferred files in this worker."""
+        self._owner_loop = loop
+        if self._deferred:
+            self._load_all(module_on_owner=module_on_owner)
+            self._deferred = False
+
+    def _on_owner(self, callback: Callable[[], None]) -> None:
+        """Run module setup or catalog changes on the execution loop.
+
+        Never hold the activation lock across this handoff. A callback, rather than
+        a task, survives cancellation of the chat that submitted the worker. Do not
+        pass that chat's request authority to the callback.
+        """
+        loop = self._owner_loop
+        if loop is None:
+            return callback()
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            current = None
+        if current is loop:
+            return callback()
+        result: Future[None] = Future()
+
+        def run():
+            try:
+                result.set_result(callback())
+            except BaseException as exc:
+                result.set_exception(exc)
+
+        loop.call_soon_threadsafe(run, context=contextvars.Context())
+        while not wait([result], timeout=1).done:
+            if not loop.is_running():
+                raise RuntimeError("Skill owner loop stopped")
+        result.result()
 
     @contextmanager
     def _change(self, name: str) -> Iterator[SkillBusy | None]:
@@ -891,6 +972,8 @@ class SkillManager:
 
     def _reserve(self, name: str) -> SkillBusy | None:
         """Claim a name for one change, or say why not. The caller holds the lock."""
+        if self._closing:
+            return SkillBusy("Skills are shutting down. Nothing was changed.")
         if self._reloading:
             return SkillBusy(
                 "Skills are being reloaded. Nothing was changed; try again when that is done."
@@ -948,28 +1031,43 @@ class SkillManager:
         self._session_manager = session_manager
         self._scheduler = scheduler
 
-    def _load_all(self) -> None:
+    def _load_all(self, *, module_on_owner: bool = False) -> None:
+        # A refresh prepares a new generation privately. Until the last file has
+        # qualified, prompts, dispatch and the editor all see the previous one.
+        candidates = {}
+        errors = {}
         for path in sorted(self.skills_dir.glob("*.py")):
-            loaded = self._load_skill(path)
-            if loaded:
+            loaded = self._load_skill(path, module_on_owner=module_on_owner)
+            if isinstance(loaded, str):
+                errors[path.name] = loaded
+            else:
+                candidates[loaded[0].name] = loaded
+
+        def publish_all():
+            for name in tuple(self._skills):
+                self._unload_skill(name)
+            self.definition_errors = errors
+            for loaded in candidates.values():
                 self._publish(*loaded)
+
+        self._on_owner(publish_all)
         if self._skills:
             log.info("Loaded %d skill(s): %s", len(self._skills), ", ".join(self._skills))
 
-    def _prepare_dependencies(self, path: Path, source: str) -> list[SkillDiagnostic]:
+    def _prepare_dependencies(self, path: Path, source: str) -> tuple[bool, list[SkillDiagnostic]]:
         deps = _extract_dependencies_from_source(source)
         if not deps:
-            return []
-        _, _, diagnostics = resolve_dependencies(deps, self._packages_dir)
+            return False, []
+        _, installed, diagnostics = resolve_dependencies(deps, self._packages_dir)
         for d in diagnostics:
             lvl = log.warning if d.level == "warn" else log.error
             lvl("Skill %s deps: %s", path.name, d.message)
-        return diagnostics
+        return bool(installed), diagnostics
 
     def _load_skill(
-        self, path: Path, source: str | None = None,
-    ) -> tuple[LoadedSkill, ModuleType] | None:
-        """Load startup files or proposed source. Only _publish changes the live skill."""
+        self, path: Path, source: str | None = None, *, module_on_owner: bool = False,
+    ) -> tuple[LoadedSkill, ModuleType] | str:
+        """Return a candidate or a diagnostic; neither is published here."""
         module_name = self._module_prefix + path.stem
 
         # Pre-load: extract and resolve dependencies from source *before*
@@ -978,33 +1076,46 @@ class SkillManager:
             try:
                 source = path.read_text()
             except Exception as e:
-                self.definition_errors[path.name] = type(e).__name__ + ": cannot read skill module"
                 log.error("Cannot read skill file %s: %s", path, e)
-                return None
+                return type(e).__name__ + ": cannot read skill module"
 
-        dep_diagnostics = self._prepare_dependencies(path, source)
+        installed, dep_diagnostics = self._prepare_dependencies(path, source)
         try:
             spec = importlib.util.spec_from_file_location(module_name, path)
             if not spec or not spec.loader:
-                self.definition_errors[path.name] = "LoadError: cannot create module spec"
                 log.warning("Cannot create module spec for %s", path)
-                return None
+                return "LoadError: cannot create module spec"
 
-            module = importlib.util.module_from_spec(spec)
             # Validate the source we just read, not an importlib timestamp/size
             # cache that can still contain a previous same-size edit.
             code = compile(source, str(path), "exec")
+
             # Dataclasses need registration during exec; pickle needs the same
             # name after restart. Restore the accepted module until publication.
-            previous_module = sys.modules.get(module_name)
-            sys.modules[module_name] = module
-            try:
-                exec(code, module.__dict__)
-            finally:
-                if previous_module is None:
-                    sys.modules.pop(module_name, None)
-                else:
-                    sys.modules[module_name] = previous_module
+            module = importlib.util.module_from_spec(spec)
+
+            def execute_module():
+                previous_module = sys.modules.get(module_name)
+                sys.modules[module_name] = module
+                try:
+                    exec(code, module.__dict__)
+                finally:
+                    if previous_module is None:
+                        sys.modules.pop(module_name, None)
+                    else:
+                        sys.modules[module_name] = previous_module
+
+            # As in 1.13.1, app startup and link installs may open loop-bound
+            # resources here. Hand off only module execution, never pip or checks.
+            # Saves and reloads keep their worker and SQLite compatibility context.
+            if self._owner_loop is None:
+                execute_module()
+            elif module_on_owner:
+                self._on_owner(execute_module)
+            else:
+                context = contextvars.Context()
+                context.run(_loading_skill.set, True)
+                context.run(execute_module)
 
             # Shared startup/create/edit/install publication boundary. Loading
             # remains trusted execution; no mandatory static preflight is added.
@@ -1019,7 +1130,17 @@ class SkillManager:
             if (isinstance(actual_deps, list)
                     and all(isinstance(dep, str) for dep in actual_deps)
                     and actual_deps != _extract_dependencies_from_source(source)):
-                _, _, dynamic_diagnostics = resolve_dependencies(actual_deps, self._packages_dir)
+                from ..desktop.skill_install import InstallCancelledError
+
+                try:
+                    _, _, dynamic_diagnostics = resolve_dependencies(
+                        actual_deps, self._packages_dir)
+                except InstallCancelledError as exc:
+                    # If the first install already changed the packages, a stop
+                    # during a second, dynamic install must not restore old code.
+                    if not installed:
+                        raise
+                    dynamic_diagnostics = [SkillDiagnostic("error", str(exc))]
                 dep_diagnostics.extend(dynamic_diagnostics)
                 for d in dynamic_diagnostics:
                     lvl = log.warning if d.level == "warn" else log.error
@@ -1028,9 +1149,8 @@ class SkillManager:
             # Validate execute function
             execute_fn = getattr(module, "execute", None)
             if not callable(execute_fn):
-                self.definition_errors[path.name] = "LoadError: missing execute() function"
                 log.warning("Skill %s: missing execute() function", path.name)
-                return None
+                return "LoadError: missing execute() function"
 
             # Parse rich metadata from definition
             metadata, meta_diagnostics = SkillMetadata.from_definition(definition)
@@ -1051,14 +1171,12 @@ class SkillManager:
                 status=SkillStatus.LOADED,
                 metadata=metadata,
                 diagnostics=all_diagnostics,
+                source=source,
             ), module
 
         except Exception as e:
-            self.definition_errors[path.name] = (
-                type(e).__name__ + ": invalid skill definition or module"
-            )
             log.error("Failed to load skill %s: %s", path.name, e)
-            return None
+            return type(e).__name__ + ": invalid skill definition or module"
 
     def _publish(
         self, skill: LoadedSkill, module: ModuleType, *, disabled: bool | None = None
@@ -1099,7 +1217,8 @@ class SkillManager:
         return None
 
     def create_skill(
-        self, name: str, code: str, *, enabled: bool = True, exclusive: bool = False
+        self, name: str, code: str, *, enabled: bool = True, exclusive: bool = False,
+        module_on_owner: bool = False,
     ) -> str:
         """Load new code, then write its file and publish it.
 
@@ -1134,7 +1253,7 @@ class SkillManager:
                             return ToolFailure(f"Failed to record the skill as disabled: {e}")
                         self._disabled = candidate
             return self._create_reserved(name, code, enabled=enabled, exclusive=exclusive,
-                                         exists=exists)
+                                         exists=exists, module_on_owner=module_on_owner)
         finally:
             with self._activation_lock:
                 if recorded and name not in self._skills:
@@ -1147,7 +1266,8 @@ class SkillManager:
             self._release(name)
 
     def _create_reserved(
-        self, name: str, code: str, *, enabled: bool, exclusive: bool, exists: ToolFailure
+        self, name: str, code: str, *, enabled: bool, exclusive: bool, exists: ToolFailure,
+        module_on_owner: bool,
     ) -> str:
         path = self.skills_dir / f"{name}.py"
         with self._activation_lock:
@@ -1159,7 +1279,8 @@ class SkillManager:
         if exclusive and path.exists():
             return exists
         try:
-            result = self._save_skill(name, path, code, exclusive=exclusive, enabled=enabled)
+            result = self._save_skill(name, path, code, exclusive=exclusive, enabled=enabled,
+                                      module_on_owner=module_on_owner)
         except FileExistsError:
             return exists
         return result
@@ -1175,23 +1296,20 @@ class SkillManager:
             return self._save_skill(name, skill.file_path, code)
 
     def _save_skill(
-        self, name: str, path: Path, code: str, *, exclusive: bool = False, enabled: bool = True
+        self, name: str, path: Path, code: str, *, exclusive: bool = False, enabled: bool = True,
+        module_on_owner: bool = False,
     ) -> str:
         previous = self._skills.get(name)
         # A file that failed to load is not in _skills. Preserve its own
         # diagnostic if a proposed repair also fails, just as we preserve its source.
         repair = not previous and path.exists()
-        previous_error = self.definition_errors.get(path.name)
         note = f" The previous {path.name} was kept unchanged." if repair else ""
-        loaded = self._load_skill(path, code)
-        if not loaded:
+        loaded = self._load_skill(path, code, module_on_owner=module_on_owner)
+        if isinstance(loaded, str):
+            if not repair:
+                self._on_owner(lambda: self.definition_errors.update({path.name: loaded}))
             if previous:
                 return ToolFailure("New code failed to load. Reverted to previous version.")
-            if repair:
-                if previous_error is None:
-                    self.definition_errors.pop(path.name, None)
-                else:
-                    self.definition_errors[path.name] = previous_error
             return ToolFailure(
                 "Skill file written but failed to load. Check syntax and required "
                 "exports (SKILL_DEFINITION dict + async execute function)." + note
@@ -1199,7 +1317,10 @@ class SkillManager:
         skill, module = loaded
         if skill.name != name:
             if not repair:
-                self.definition_errors.pop(path.name, None)
+                def clear_error() -> None:
+                    self.definition_errors.pop(path.name, None)
+
+                self._on_owner(clear_error)
             if previous:
                 note = " Reverted to previous version."
             return ToolFailure(
@@ -1215,7 +1336,8 @@ class SkillManager:
         except Exception as e:
             return ToolFailure(f"Failed to write skill file: {e}")
 
-        self._publish(skill, module, disabled=None if previous else not enabled)
+        disabled = None if previous else not enabled
+        self._on_owner(lambda: self._publish(skill, module, disabled=disabled))
         if previous:
             return f"Skill '{name}' updated and reloaded successfully."
         if not enabled:
@@ -1236,7 +1358,7 @@ class SkillManager:
         if self._config_store is not None:
             self._config_store.delete(name)
         path.unlink(missing_ok=True)
-        self._unload_skill(name)
+        self._on_owner(lambda: self._unload_skill(name))
         # Clean up config file and disabled state
         config_path = self._config_dir / f"{name}.json"
         config_path.unlink(missing_ok=True)
@@ -1264,7 +1386,7 @@ class SkillManager:
             return ToolFailure(f"Skill '{name}' not found.")
         path = self.skills_dir / filename
         path.unlink(missing_ok=True)
-        del self.definition_errors[filename]
+        self._on_owner(lambda: self.definition_errors.__delitem__(filename))
         return f"Skill '{name}' deleted."
 
     def enable_skill(self, name: str) -> str:
@@ -1450,19 +1572,18 @@ class SkillManager:
         ]
 
     def reload(self) -> None:
-        """Requalify disk modules, fencing stale definitions before publication."""
+        """Requalify disk modules without publishing a partial catalog."""
         with self._activation_lock:
             # One reload at a time. Creates, edits and deletes in progress
             # finish first, and none starts until this reload is done.
             while self._reloading:
                 self._settled.wait()
+            if self._closing:
+                return
             self._reloading = True
             while self._reserved:
                 self._settled.wait()
         try:
-            for name in tuple(self._skills):
-                self._unload_skill(name)
-            self.definition_errors.clear()
             with self._activation_lock:
                 self._disabled = self._load_disabled_set()
             self._load_all()
@@ -1470,6 +1591,12 @@ class SkillManager:
             with self._activation_lock:
                 self._reloading = False
                 self._settled.notify_all()
+
+    def drain(self) -> None:
+        """Fence and await even a native worker whose chat was cancelled."""
+        with self._settled:
+            self._closing = True
+            self._settled.wait_for(lambda: not self._reloading and not self._reserved)
 
     def close(self) -> None:
         """Retire only this profile's imported modules."""
@@ -1583,6 +1710,13 @@ class SkillManager:
             "definition_keys": definition_keys,
         }
 
+    def _read_source(self, skill: LoadedSkill) -> str:
+        # The file may already hold the next generation. Preserve the usual
+        # direct disk read (including local edits) outside a pending change.
+        if (self._reloading or skill.name in self._reserved) and skill.source is not None:
+            return skill.source
+        return skill.file_path.read_text()
+
     def get_skill_info(self, name: str) -> dict | None:
         """Return detailed info for a single skill, or None if not found."""
         skill = self._skills.get(name)
@@ -1590,7 +1724,7 @@ class SkillManager:
             return None
         code = None
         try:
-            code = skill.file_path.read_text()
+            code = self._read_source(skill)
         except Exception:
             pass
         return {
@@ -1764,7 +1898,7 @@ class SkillManager:
             return "Downloaded file is not valid UTF-8 text."
 
         # Validate the code
-        report = self.validate_skill_code(code, url)
+        report = await to_thread_settled(self.validate_skill_code, code, url)
         if not report["valid"]:
             errors = "; ".join(report["errors"])
             return f"Invalid skill code: {errors}"
@@ -1798,6 +1932,8 @@ class SkillManager:
             return "Skill code missing a static SKILL_DEFINITION['name']."
 
         # Create the skill (handles name validation, duplicate checks, loading)
+        if self._owner_loop is not None:
+            return await to_thread_settled(self.create_skill, name, code, module_on_owner=True)
         return self.create_skill(name, code)
 
     # -- Export --
@@ -1811,7 +1947,7 @@ class SkillManager:
         if not skill:
             return ToolFailure(f"Skill '{name}' not found.")
         try:
-            code = skill.file_path.read_text()
+            code = self._read_source(skill)
             return code.encode("utf-8"), f"{name}.py"
         except Exception as e:
             return f"Failed to read skill file: {e}"

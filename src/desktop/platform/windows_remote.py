@@ -1,4 +1,4 @@
-"""Windows variants of Odin's SSH paths (phase 3: from this computer to Linux hosts).
+"""Windows variants of Odin's SSH paths from this computer to managed hosts.
 
 Each is the Linux body with only its POSIX steps replaced: Windows' OpenSSH by its
 absolute path and without a console window, no ControlMaster, a client ended by its
@@ -9,21 +9,19 @@ and the copied ones (``run_ssh_command`` and its line reader, from the pinned
 from __future__ import annotations
 
 import asyncio
+import secrets
 from typing import TYPE_CHECKING
 
 from ...tools.command_shell import CommandUnavailable
-from ...tools.ssh_options import KEEPALIVE_OPTIONS
 from .windows_engine import _publish_path
 from .windows_ssh import (
-    COMMAND_LINE_LIMIT,
     CREATE_NO_WINDOW,
     UNCONFIRMED_EXIT_NOTE,
-    command_line_units,
+    command_line_problem,
+    direct_argv,
     end_client,
     end_client_settled,
     keyscan_hint,
-    known_hosts_option,
-    openssh,
     openssh_argv,
     scan_host_keys,
 )
@@ -145,6 +143,7 @@ async def run_ssh_command(
     target_id: str = "",
     multiplex: bool = True,
     end_with_channel: bool = False,
+    machine_reply: bool = False,
 ) -> tuple[int, str]:
     """Run a command on a remote host via SSH. Returns (exit_code, output).
 
@@ -176,31 +175,22 @@ async def run_ssh_command(
     from src.tools.remote_foreground import remote_foreground_command
     if not multiplex:
         pool = None
-    remote_command = remote_foreground_command(command) if end_with_channel else command
+    # Print inside the final shell, after startup files. Login stderr can
+    # arrive even after the reply. Only the command's own stderr belongs in it.
+    remote_command = command
+    boundary = ""
+    if machine_reply:
+        marker = f"odin-reply-{secrets.token_hex(16)}"
+        boundary = f"\n{marker}\n"
+        remote_command = f"exec 2>&1; printf '\\n{marker}\\n'; {command}"
+    if end_with_channel:
+        remote_command = remote_foreground_command(remote_command)
     if pool is not None:
         ssh_args: list[str] = []
     else:
-        ssh_args = [
-            openssh("ssh"),
-            "-i",
-            ssh_key_path,
-            "-o",
-            known_hosts_option(known_hosts_path),
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "IdentitiesOnly=yes",
-            "-o",
-            "ConnectTimeout=10",
-            *KEEPALIVE_OPTIONS,
-            "-o",
-            "BatchMode=yes",
-            "-p",
-            str(port),
-            *(["-o", f"HostKeyAlias={host_key_alias}"] if host_key_alias else []),
-            f"{ssh_user}@{host}",
-            remote_command,
-        ]
+        ssh_args = direct_argv(
+            host, remote_command, ssh_key_path, known_hosts_path, ssh_user, port, host_key_alias,
+        )
 
     from src.observability.diagnostics import command_display, safe_error
 
@@ -259,13 +249,8 @@ async def run_ssh_command(
             # Windows: CreateProcess refuses a command line over its limit. Say so before
             # anything is started, so nothing is sent (never a shortened or unwrapped
             # command instead), without echoing the command or its key paths.
-            units = command_line_units(ssh_args)
-            if units > COMMAND_LINE_LIMIT:
-                return 1, (
-                    f"Error: this command is too long to start from Windows: {units:,} characters "
-                    f"with ssh's options and Odin's wrapper, over Windows' limit of "
-                    f"{COMMAND_LINE_LIMIT:,}. Nothing was sent. Shorten it, or put it in a file on "
-                    "the host and run that.")
+            if problem := command_line_problem(ssh_args):
+                return 1, CommandUnavailable(problem)
             # The ssh client is a direct child (no new session: killing the
             # client is sufficient, and ControlMaster mux masters must stay
             # untouched). With end_with_channel, the closing channel is what
@@ -274,10 +259,11 @@ async def run_ssh_command(
                 *ssh_args,
                 stdin=asyncio.subprocess.PIPE if end_with_channel else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
+                stderr=asyncio.subprocess.PIPE if machine_reply else asyncio.subprocess.STDOUT,
                 creationflags=CREATE_NO_WINDOW,
             )
-            if on_output is not None:
+            reply = None
+            if on_output is not None and not machine_reply:
                 exit_code, output = await read_lines_with_callback(
                     proc,
                     timeout,
@@ -285,19 +271,32 @@ async def run_ssh_command(
                     single_deadline=end_with_channel,
                     settled_cleanup=True,
                 )
-            elif end_with_channel:
-                # Never communicate(): it closes stdin at once, which would
-                # end the remote command at once.
-                assert proc.stdout is not None
-                async with asyncio.timeout(timeout):
-                    stdout = await proc.stdout.read()
-                    await proc.wait()
-                output = stdout.decode("utf-8", errors="replace")
-                exit_code = proc.returncode or 0
             else:
-                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                if end_with_channel:
+                    # communicate() would close channel stdin at once. Drain
+                    # both pipes concurrently under the same deadline.
+                    assert proc.stdout is not None
+                    async with asyncio.timeout(timeout):
+                        if machine_reply:
+                            assert proc.stderr is not None
+                            stdout, stderr = await asyncio.gather(
+                                proc.stdout.read(), proc.stderr.read(),
+                            )
+                        else:
+                            stdout, stderr = await proc.stdout.read(), None
+                        await proc.wait()
+                else:
+                    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
                 output = stdout.decode("utf-8", errors="replace")
                 exit_code = proc.returncode or 0
+                if machine_reply:
+                    # Only stdout carries a reply. Keep both streams intact for
+                    # failed connections, with ssh's own final diagnostic last.
+                    _, found, body = output.partition(boundary)
+                    if found:
+                        reply = body
+                    if stderr:
+                        output += ("\n" if output else "") + stderr.decode("utf-8", "replace")
 
             if pool is not None:
                 # Compatibility with a live socket inherited from the old
@@ -316,6 +315,14 @@ async def run_ssh_command(
                 note = _lost_connection_note(host)
                 output = output.rstrip("\n") + "\n" + note if output.strip() else note
 
+            if machine_reply and 0 <= exit_code < 255:
+                # Even a plausible answer with a zero exit is not evidence
+                # without its boundary. A settled empty reply is valid.
+                if reply is None:
+                    code = exit_code if end_with_channel else exit_code or 1
+                    return code, CommandUnavailable(_truncate_output(output))
+                return exit_code, _truncate_output(reply)
+
             if end_with_channel:
                 # Handed to ssh once, so it is never sent again. 255 is ssh's
                 # own failure status (a lost channel) and also a status the
@@ -326,6 +333,8 @@ async def run_ssh_command(
                 # Neither an ambiguous SSH exit nor a killed local client
                 # supplies evidence for a command comparison.
                 if exit_code == 255 or exit_code < 0:
+                    if machine_reply:
+                        output = output.replace(boundary, "\n", 1)
                     return exit_code, CommandUnavailable(_truncate_output(output))
                 return exit_code, _truncate_output(output)
             if lost:
@@ -466,27 +475,9 @@ async def read_binary_file(
     # signal. `--` stops option parsing for option-like paths.
     quoted = shlex.quote(path)
     remote_command = f"head -c {max_bytes + 1} -- {quoted}"
-    ssh_args = [
-        openssh("ssh"),
-        "-i",
-        ssh_key_path,
-        "-o",
-        known_hosts_option(known_hosts_path),
-        "-o",
-        "StrictHostKeyChecking=yes",
-        "-o",
-        "IdentitiesOnly=yes",
-        "-o",
-        "ConnectTimeout=10",
-        *KEEPALIVE_OPTIONS,
-        "-o",
-        "BatchMode=yes",
-        "-p",
-        str(port),
-        *(["-o", f"HostKeyAlias={host_key_alias}"] if host_key_alias else []),
-        f"{ssh_user}@{address}",
-        remote_command,
-    ]
+    ssh_args = direct_argv(
+        address, remote_command, ssh_key_path, known_hosts_path, ssh_user, port, host_key_alias,
+    )
     log.info("SSH binary read from %s@%s: %s", ssh_user, address, path)
     proc: asyncio.subprocess.Process | None = None
     try:

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, toRef, nextTick, ref, watch, type Component } from 'vue'
+import { computed, onUnmounted, toRef, nextTick, ref, watch, type Component } from 'vue'
 import { odin } from '../bridge'
 import CodexAccounts from '../components/CodexAccounts.vue'
 import { NAV, navOf } from '../settings-form'
@@ -8,7 +8,7 @@ import { settingsControlId } from '../settings-accessibility'
 import Advanced from './settings/Advanced.vue'
 import DataPrivacy from './settings/DataPrivacy.vue'
 import { state } from '../store'
-import { loadSettings, settings } from '../stores/settings'
+import { loadSettings, onSettingsMount, settings } from '../stores/settings'
 import General from './settings/General.vue'
 import Hosts from './settings/Hosts.vue'
 import Mcp from './settings/Mcp.vue'
@@ -82,7 +82,7 @@ watch(() => [state.settingsTarget, active.value, settings.meta, settings.error, 
 }, { immediate: true })
 onUnmounted(() => { state.settingsTarget = '' })
 
-onMounted(() => void loadSettings())
+onSettingsMount(loadSettings)
 </script>
 
 <template>

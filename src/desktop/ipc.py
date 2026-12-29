@@ -2,10 +2,8 @@
 
 Core serializes subscribe response + replay + setting subscribed and publish with
 its journal lock. A dispatcher returning None has already sent its own response.
-The transport reads requests sequentially per connection. Step-one CoreService
-also serializes dispatch across all connections, including awaited replay sends.
-Future long-running methods need safe per-request concurrency without weakening
-command admission or snapshot/replay/publication ordering.
+Most requests run sequentially per connection. Prompts and skill installs
+must not prevent that same connection from issuing other commands.
 """
 from __future__ import annotations
 
@@ -29,6 +27,15 @@ from .protocol import (
     validate_max_frame,
     validate_request,
 )
+
+# These journalled effects never edit core settings or publish settings events.
+CONCURRENT_EFFECTS = frozenset({
+    "skills.save", "integrations.email.test", "webhooks.outbound.test",
+    "knowledge.import", "knowledge.ingest", "knowledge.reingest", "knowledge.delete",
+    "knowledge.restore", "knowledge.merge",
+})
+_JOURNALLED_REQUESTS = CONCURRENT_EFFECTS | {"providers.ollama.set"}
+_CONCURRENT_REQUESTS = _JOURNALLED_REQUESTS | {"secrets.unlock", "models.discover"}
 
 _BYE_REASONS = {"unauthorized", "incompatible", "wrong_profile", "protocol_error",
                 "shutdown", "parent_lost", "internal_error"}
@@ -69,6 +76,8 @@ class IpcServer:
         self.max_frame = validate_max_frame(max_frame)
         self.connections: set[Connection] = set()
         self._tasks: set[asyncio.Task] = set()
+        self._skill_saves: set[asyncio.Task] = set()
+        self._active_effects: dict[str, asyncio.Event] = {}
         self._writers: set[asyncio.StreamWriter] = set()
         self._server = None
         self._ipc = current_platform().ipc
@@ -106,7 +115,7 @@ class IpcServer:
 
     async def _serve(self, reader, writer):
         connection = None
-        unlock_tasks = set()
+        connection_tasks = set()
         try:
             uid = self._ipc.peer(writer)
             if uid != self._ipc.owner:
@@ -141,14 +150,19 @@ class IpcServer:
                     await connection.send({"t": "pong", "n": message["n"]})
                 elif message.get("t") == "req":
                     validate_request(message)
-                    if message["method"] == "secrets.unlock":
-                        # Only this named human-prompt operation is concurrent.
-                        # Ordinary requests retain their ordered serving path.
-                        task = asyncio.create_task(self._unlock_request(connection, message))
-                        unlock_tasks.add(task)
+                    if message["method"] in _CONCURRENT_REQUESTS:
+                        # A journalled effect belongs to the server, not its socket.
+                        # Finish its receipt on disconnect; shutdown still cancels
+                        # network work, but waits for a skill installation to settle.
+                        task = asyncio.create_task(self._concurrent_request(connection, message))
                         self._tasks.add(task)
-                        task.add_done_callback(unlock_tasks.discard)
                         task.add_done_callback(self._tasks.discard)
+                        if message["method"] == "skills.save":
+                            self._skill_saves.add(task)
+                            task.add_done_callback(self._skill_saves.discard)
+                        elif message["method"] not in _JOURNALLED_REQUESTS:
+                            connection_tasks.add(task)
+                            task.add_done_callback(connection_tasks.discard)
                         await asyncio.sleep(0)
                         continue
                     response = await self.dispatch(connection, message)
@@ -166,9 +180,9 @@ class IpcServer:
             # Never log exception text: callback/payload errors may contain credentials.
             await self._bye(writer, "internal_error")
         finally:
-            for task in tuple(unlock_tasks):
+            for task in tuple(connection_tasks):
                 task.cancel()
-            await asyncio.gather(*unlock_tasks, return_exceptions=True)
+            await asyncio.gather(*connection_tasks, return_exceptions=True)
             if connection is not None:
                 self.connections.discard(connection)
             self._writers.discard(writer)
@@ -178,9 +192,23 @@ class IpcServer:
             except (OSError, TimeoutError):
                 pass
 
-    async def _unlock_request(self, connection, message):
+    async def _concurrent_request(self, connection, message):
         try:
-            response = await self.dispatch(connection, message)
+            ident = message["id"]
+            active = self._active_effects.get(ident)
+            if active is not None:
+                # A reconnect can replay an ID before the first socket's command
+                # commits. Wait for that receipt, then recheck its exact binding
+                # through normal dispatch. Never cache parameters or responses.
+                await active.wait()
+            leader = active is None and message["method"] in _JOURNALLED_REQUESTS
+            if leader:
+                self._active_effects[ident] = asyncio.Event()
+            try:
+                response = await self.dispatch(connection, message)
+            finally:
+                if leader:
+                    self._active_effects.pop(ident).set()
             if not self.authority.accepts(connection.owner_context):
                 raise PermissionError
             if response is not None:
@@ -218,13 +246,17 @@ class IpcServer:
 
     async def shutdown(self, reason: str = "shutdown") -> None:
         await self.close_listener()
+        # Core has signalled the package workers to stop. Give admitted saves
+        # their final receipt before bye; no producer may touch a closed store.
+        await asyncio.gather(*self._skill_saves, return_exceptions=True)
         await asyncio.gather(*(self._bye(c.writer, reason) for c in tuple(self.connections)))
         for writer in tuple(self._writers):
             writer.close()
         current = asyncio.current_task()
         tasks = [task for task in self._tasks if task is not current]
         for task in tasks:
-            task.cancel()
+            if task not in self._skill_saves:
+                task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         if self._server is not None:
             try:

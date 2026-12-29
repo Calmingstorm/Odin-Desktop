@@ -217,22 +217,17 @@ async def _odins_command(args: dict) -> str:
     """The command Odin's own handler (the Linux original behind the router) sends."""
     odin = FilesDocsTools.__new__(FilesDocsTools)
     odin._deps = SimpleNamespace(config=lambda: SimpleNamespace())
+    odin._resolve_host = lambda alias: ("192.0.2.10", "u", "linux")
     sent = []
 
-    async def run_on_host(_host, command):
+    async def run_on_host(_host, command, *, machine_reply):
+        assert machine_reply
         sent.append(command)
         return "", 0
 
     odin._run_on_host = run_on_host
     await FilesDocsTools._handle_read_file.linux_original(odin, args)
     return sent[0]
-
-
-def _ignoring_indentation(command: str) -> str:
-    """The command with each line's leading spaces removed. The Windows copy of the handler is
-    lifted with one dedent of the whole function (the port's convention), which also dedents
-    the awk program text inside it. awk ignores that whitespace."""
-    return "\n".join(line.lstrip(" ") for line in command.split("\n"))
 
 
 @pytest.mark.parametrize("raw", [False, True], ids=["numbered", "raw"])
@@ -244,11 +239,7 @@ async def test_a_remote_read_sends_odins_own_command(budget, raw):
     await handle_read_file(fake, args)
 
     odin = await _odins_command(args)
-    assert len(calls) == 1
-    assert _ignoring_indentation(calls[0]) == _ignoring_indentation(odin)
-    # Everything around the awk program is byte for byte Odin's.
-    assert calls[0].split("\n", 1)[0] == odin.split("\n", 1)[0]
-    assert calls[0].rsplit("\n", 1)[1] == odin.rsplit("\n", 1)[1]
+    assert calls == [odin]  # including indentation inside the awk program
     assert calls[0].startswith("if [ -d ")  # the directory guard, in both modes
     assert "status=$?" not in calls[0]
     assert ("rc=$?" in calls[0]) is raw
@@ -260,12 +251,13 @@ async def test_a_remote_numbered_read_drops_only_gawks_locale_warning(budget):
     other = "awk: cmd. line:3: warning: something else\n"
     calls = []
 
-    async def exec_command(address, command, ssh_user, target=None):
+    async def run_on_host(host, command, *, machine_reply):
+        assert machine_reply
         calls.append(command)
-        return 0, "1: caf\ufffd\n" + warning + other + "\n[returned 1-1]"
+        return "1: caf\ufffd\n" + warning + other + "\n[returned 1-1]", 0
 
     fake, _ = read_tool(address="192.0.2.10")
-    fake._exec_command = exec_command
+    fake._run_on_host = run_on_host
 
     text, code = await handle_read_file(fake, {"path": "/srv/latin1.txt", "host": "server"})
 

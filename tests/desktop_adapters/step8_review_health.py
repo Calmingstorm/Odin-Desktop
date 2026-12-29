@@ -27,7 +27,20 @@ CORPUS_SELECTIONS = {
     "test_campaign_agent_routes_coverage": None,
     "test_output_executor_fences": None,
 }
-CORPUS_EXCLUSIONS = {}
+CORPUS_EXCLUSIONS = {
+    # Replaced by test_desktop_odin_4461_output_executor_fences.py: the exact
+    # target must now also request a machine reply, not the combined SSH stream.
+    "test_output_executor_fences": [
+        {
+            "case": "test_remote_transport_uses_exact_target_without_reresolving_alias",
+            "reviewer": "Odin Desktop 1.14.0 carry of Odin 4.46.1",
+            "reason": "Odin #919 requests a machine reply on the exact SSH target. Both "
+                      "requirements run in tests/test_desktop_odin_4461_output_executor_fences.py",
+            "source_path": "tests/test_output_executor_fences.py",
+            "source_sha256": "04d20c34d86cce820027cfcd64490adf39d53d2e4084eef9a2c922ada1699c86",
+        },
+    ],
+}
 SUITES = {
     "test_campaign_agent_routes_coverage":
         "3b430120bb2dadec994cc73262dc10b03a9089ce6e0fc35f6653b142a6da49f7",
@@ -271,4 +284,5 @@ def load(namespace):
         actual = [key for key in vars(module) if key.startswith("test_")]
         if sorted(actual) != sorted(expected):
             raise ValueError("incomplete inherited suite export")
-        register_module(namespace, module, prefix=name, full_class_name=True)
+        register_module(namespace, module, prefix=name, full_class_name=True,
+                        excluded=[item['case'] for item in CORPUS_EXCLUSIONS.get(name, ())])

@@ -7,26 +7,32 @@ conversation to inspect its current request, replies and tool activity. Use its
 **Stop**, **Steer** or **Queue** controls as described in
 [Chat and results](chat-and-results.md#steer-queue-stop-and-resume).
 
-In chat, open **Work**, then select **Refresh** to fetch the current list. Raven's
+In chat, open **Work**, then select **Refresh** to fetch the current list. The
 Work column separates **Running now**, **Scheduled** and **Finished**, with the
 kind, state, details and offered controls on each row. Empty sections are hidden.
-Schedules stay in **Scheduled**, including paused rules; **Finished** is not a
+Paused rules stay in **Scheduled**. **Finished** is not a
 promise that resources were released or external effects were undone. Read the
 row's **Settlement**, especially any warning that release is not confirmed.
 
 **Open conversation …** returns to the work's conversation where that link is
-available. Closing the Work column does not stop anything. **Settings → Scheduled
-and running work** also lists schedules and work grouped by kind. These screens
-now use the real core's work and schedule services. If a particular connection
-reports unavailable, that is not an empty list or proof nothing is running.
+available. Closing the Work column does not stop anything. **Settings → Work**
+also lists schedules and running work. **Unavailable** doesn't mean the list is empty.
 
 | Kind | Meaning | Limit |
 |---|---|---|
-| Task or workflow | A finite chain of steps, possibly depending on earlier results. | Cancel does not undo completed steps. |
+| Task or workflow | A chain of steps. The card shows progress, such as **Step 2 of 3**. | Cancel does not undo completed steps. |
 | Agent | A separate reasoning worker, possibly with child agents. | Steer can be queued before the agent reads it. |
 | Loop | Repeated reasoning cycles with a limit or stopping condition. | Stop prevents future cycles, not past effects. |
 | Process | A tracked command on its original host. | A Stop request or missing PID alone does not prove all descendants or effects are gone. |
 | Schedule | A saved time, recurring-time or event rule for a supported action. | Pause changes future firing, not an already-running action. |
+
+**Waiting** on an agent with **OpenAI is busy** means the agent is still
+running. The countdown shows when it will try again. Agents and loops normally
+wait and retry on the same account. You can still **Cancel** a waiting agent.
+
+If every run of a loop fails, its card says **Failed** and shows the last
+error. If some runs succeeded but the last failed, the card can say **Done**.
+Read the ending on the card to see what failed.
 
 Use only the controls offered for that exact row. Records are bound to the
 original owner, conversation, run and generation, not just a reusable name or PID.
@@ -60,23 +66,34 @@ if it remains unresolved.
 
 ## Manage a schedule
 
-1. Open **Settings → Scheduled and running work → New schedule**. **Ctrl+,** (**⌘,** on macOS) opens
+1. Open **Settings → Work → New schedule**. **Ctrl+,** (**⌘,** on macOS) opens
    Settings.
 2. Enter a description, select an existing destination under **Reports in**, and
-   choose the action and timing. **Once** uses this computer's local clock and
-   must be in the future. **On a schedule** uses a cron expression and time zone.
+   choose the action and timing. For a disk and memory summary from your hosts,
+   choose **Digest**. **Once** uses this computer's local clock and must be in
+   the future. **On a schedule** uses a cron expression. **Time zone** starts
+   with the zone in **Settings → General**, or this computer's if none is set.
+   Clear the field to use UTC.
    Resolve warnings about nonexistent or repeated local times before saving.
    **On a webhook trigger** is event-based, not a timer; configure the inbound
    source separately in the ingress section. An outgoing Webhook action is not
    an inbound listener. Do not put credentials in descriptions, commands or URLs.
-3. Select **Create**, then read the returned schedule state and **Next** time.
-   Creation is not proof the action ran. A cron preview is not a run receipt.
+3. Check **Next** in the cron preview, then select **Create**. The preview
+   shows up to five dates in the chosen time zone. If fewer remain, it says how many.
 4. On an existing row, **Pause/Resume** changes future timing. **Run now** requests
    a new execution, even if the rule is paused; it is not a history refresh.
    **Runs** reads existing history. **Edit → Save** changes the rule. An inert
    one-time rule needs **Set a new time** where offered before it can run again.
 5. **Reset failures** clears failure/retry bookkeeping, not an unknown effect.
    **Delete…** removes the rule, not completed effects or a running action.
+
+**Next retry** means Odin plans to try a failed run again. Regular runs wait
+for the retry. A **Suspended retry** isn't counting down to an automatic run.
+
+A cron expression can end, for example when its seventh field limits the years.
+After the last run settles with no retry left, the row says **Ended** and
+**No more scheduled runs**. This also applies to a finished one-time schedule.
+**Ended** tells you about timing, not success. Check **Runs** for the result.
 
 The run history distinguishes **Succeeded**, **Failed**, **Not run** and
 **Unknown**. Read the error and recovery text, not just the label. In particular,
@@ -88,8 +105,8 @@ as an erasure procedure. The deleted row's **Runs** control is no longer availab
 
 ## Background recovery
 
-Refresh the original Work record or read **Settings → Scheduled and running work
-→ Runs** for the original schedule before using another control. Review its
+Refresh the original Work record or read **Settings → Work → Runs** for the
+original schedule before using another control. Review its
 conversation, errors, missed-run observations and settlement. Runs reads history;
 Run now executes. Pause does not stop an already-dispatched effect.
 
@@ -132,8 +149,8 @@ is safe to repeat. Use the original conversation and recovery records.
 
 ### Missed runs after wake or restart: D12
 
-- Overdue reminders are coalesced into **one catch-up notice** for the rule, not
-  a burst of every missed reminder.
+- Overdue reminders and digests get **one catch-up notice** per rule, not a
+  burst of every missed run.
 - Missed actions, including checks and workflows, wait for an explicit user run.
   There is no automatic catch-up workflow replay. Recurring rules move past the
   missed slots; missed one-time actions do not secretly execute later.

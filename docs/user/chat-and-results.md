@@ -25,6 +25,12 @@ The bottom **Odin status** bar keeps connection state, **Status/Usage** report
 buttons and actionable warnings, including awaiting receipts, unknown effects and
 cleanup attention. A connected core is not proof a request or external effect succeeded.
 
+**OpenAI is busy. Trying again in …** means OpenAI asked Odin to wait, not
+that your account's allowance is used up. For a chat, Odin tries another ready
+account for that request if possible. Otherwise the countdown shows when Odin
+will try again, within the request's time limit (five minutes by default).
+There's no need to send the message again. **Stop** cancels the wait.
+
 The conversation **Actions** menu offers rename, archive, reset context, delete
 and notification mute. **Show archived** reveals archived rows; archiving is not
 deletion. Read the confirmation before resetting context or deleting history.
@@ -81,6 +87,10 @@ kept so he can listen to its sound when you ask.
 4. Send. A voice note is the message itself: if it can't be heard and you typed
    nothing, Odin says why instead of answering a message he never got.
 
+If you choose **Done** while Odin reconnects, keep the window open. You can
+play the recording in the tray. If the upload failed, choose **Retry voice note
+upload** when connected and then **Send**. Retrying the upload doesn't send the message.
+
 The microphone is used only while recording: **Done**, **Discard**, switching
 conversations and closing the window all release it. Each audio attachment of a
 message you send says how it was heard: **heard**, **heard to** a point (the rest can
@@ -93,6 +103,16 @@ With a provider that cannot listen, audio is an ordinary file and that tool is n
 offered. The copies Odin keeps to listen again are kept for up to 24 hours
 (shorter if attachment retention is shorter); the attachment itself stays with its
 conversation, as above.
+
+## Play a sound file
+
+Ask Odin for a sound effect, instrumental music or spoken words. OpenAI Sound
+can make or extend a clip up to 180 seconds in total. If it isn't available,
+check [Images and sound](settings.md#images-and-sound).
+
+Play the WAV right on its file card in chat. Other audio files Odin posts up
+to 50 MiB also have a player. If the file won't play here, choose **Open** to
+use your usual player or **Save as…** to keep a copy.
 
 ## Follow long work with live updates
 

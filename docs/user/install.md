@@ -36,10 +36,11 @@ stays off (audio attachments are kept as ordinary files) and the app's log names
 missing piece. AppImage users install those packages themselves to hear audio. The
 macOS and Windows apps bundle their own minimal FFmpeg build.
 
-Computer use on X11 types and presses shortcuts only where `libxkbcommon-x11` is
-installed; without it Odin can still look and click. Cinnamon, GNOME and most KDE
-desktops already have it. The `.deb` recommends it (`libxkbcommon-x11-0`); AppImage
-users on a lighter desktop install it themselves.
+On X11, typing and keyboard shortcuts need `libxkbcommon-x11.so.0`. Without it,
+Odin can still look and click. If it's missing, install the package that provides
+it on your system, even if you use the AppImage. On Debian and Ubuntu it's
+`libxkbcommon-x11-0` (recommended by the `.deb`); on other distributions it's
+often called `libxkbcommon-x11`.
 
 A working **Linux Secret Service keyring** is required to save credentials. There
 is no plaintext fallback. The app bundles its normal Python runtime, engine

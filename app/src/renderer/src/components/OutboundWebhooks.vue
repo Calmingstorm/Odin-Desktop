@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { odin } from '../bridge'
 import type { OutboundWebhookDelivery, OutboundWebhookSave, OutboundWebhookStatus, OutboundWebhookTarget, Result, RevisionChange } from '../../../shared/api'
 import { ask } from '../dialog'
 import { state } from '../store'
 import { act, management } from '../stores/management'
-import { followOwn, loadSettings, settings, settingsCommand } from '../stores/settings'
+import { followOwn, loadSettings, onSettingsMount, settings, settingsCommand } from '../stores/settings'
 import SettingsSection from './settings/SettingsSection.vue'
 import SettingsRow from './settings/SettingsRow.vue'
 import SettingsSwitch from './settings/SettingsSwitch.vue'
@@ -13,7 +13,7 @@ import SettingsSwitch from './settings/SettingsSwitch.vue'
 const KEY = 'outbound-webhooks'
 const EVENTS = ['tool_execution', 'alert', 'schedule', 'agent', 'loop', 'health', 'web_action', 'custom']
 const snapshot = ref<OutboundWebhookStatus | null>(null)
-const loading = ref(false)
+const loading = ref(true)
 const stale = ref(true)
 const error = ref('')
 const unavailable = ref(false)
@@ -76,7 +76,9 @@ async function readProjection(explicit = false): Promise<void> {
   loading.value = true; stale.value = true; snapshot.value = null
   try {
     if (typeof odin.outboundWebhooksList !== 'function') { unavailable.value = true; error.value = ''; return }
-    if (explicit || (!settings.meta && !settings.unavailable)) await loadSettings(explicit)
+    // A previous page may have closed before its save receipt could refresh the shared schema.
+    const changedWhileAway = !revision.value && state.settingsRevision && state.settingsRevision !== settings.meta?.revision
+    if (explicit || ((!settings.meta || changedWhileAway) && !settings.unavailable)) await loadSettings(explicit)
     else await followOwn(own)
     const result = await odin.outboundWebhooksList({})
     if (!alive || mine !== generation) return
@@ -145,19 +147,28 @@ async function test(row: OutboundWebhookTarget): Promise<void> {
   try { if (!await ask({ title: 'Send outbound test?', message: `Send an actual test event to “${row.name}”? This performs an external request.`, confirmLabel: 'Send test' })) return }
   finally { confirming.value = false }
   if (locked.value || mine !== generation) return
-  const settled = await act(KEY, () => settingsCommand(async (latest) => {
-    if (latest !== baseline) return staleResult<OutboundWebhookDelivery>()
-    const meta = await odin.settingsSchema()
-    if (!meta.ok || meta.result.revision !== baseline || mine !== generation) return staleResult<OutboundWebhookDelivery>()
-    return odin.outboundWebhooksTest({ id: row.id, expected_revision: baseline })
-  }), (delivery) => {
+  const settled = await act(KEY, async (): Promise<Result<OutboundWebhookDelivery>> => {
+    // Order the check with saves, but keep only this target list busy during delivery.
+    const checked = await settingsCommand<null>(async (latest) => {
+      if (latest !== baseline) return staleResult<null>()
+      const meta = await odin.settingsSchema()
+      return meta.ok && meta.result.revision === baseline ? { ok: true, result: null } : staleResult<null>()
+    })
+    if (!checked.ok) return checked
+    if (mine !== generation) return staleResult()
+    try {
+      return await odin.outboundWebhooksTest({ id: row.id, expected_revision: baseline })
+    } catch {
+      return { ok: false, error: { code: 'outcome_unknown', message: 'Test delivery could not be confirmed. Check the target before testing again.' } }
+    }
+  }, (delivery) => {
     if (!alive || mine !== generation) return 'Test settled after the displayed core changed. Refresh and inspect.'
     if (!delivery || typeof delivery.success !== 'boolean' || typeof delivery.status_code !== 'number' || typeof delivery.latency_ms !== 'number' || typeof delivery.attempt !== 'number') return 'Test receipt did not report a measured delivery. Refresh and inspect; it is not sent again.'
     return delivery.success ? `Test delivered: HTTP ${delivery.status_code}, ${delivery.latency_ms} ms, attempt ${delivery.attempt}.` : `Test failed: HTTP ${delivery.status_code}, attempt ${delivery.attempt}.`
   }, async () => { if (alive && mine === generation) await readProjection() })
   if (alive && mine === generation && !settled) stale.value = true
 }
-onMounted(() => readProjection())
+onSettingsMount(() => readProjection())
 </script>
 
 <template>

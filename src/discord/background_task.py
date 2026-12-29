@@ -86,7 +86,6 @@ BLOCKED_TOOLS = {
 }
 
 MAX_STEPS = 200
-PROGRESS_UPDATE_INTERVAL = 2.0  # seconds between progress projections
 
 
 @dataclass
@@ -176,13 +175,11 @@ async def run_background_task(
     point admits a sealed request and supplies a durable publication callback.
     """
 
-    # Prepare task-owned initial progress, without publishing a message.
-    progress_msg = await _send_progress(task, None)
+    progress_msg = None
 
     variables: dict[str, str] = {}
     prev_output = ""
     condition_source: str | ToolResult = ""
-    last_update = time.monotonic()
     diff_tracker = DiffTracker()
 
     for i, step in enumerate(task.steps):
@@ -200,6 +197,9 @@ async def run_background_task(
             break
 
         task.current_step = i
+        # Work reads this projection, not an editable chat post. Refresh before
+        # dispatch: a quick first step can be followed by a very long second one.
+        progress_msg = await _send_progress(task, progress_msg)
         tool_name = step["tool_name"]
         tool_input = step.get("tool_input", {})
         condition = step.get("condition")
@@ -267,11 +267,6 @@ async def run_background_task(
                         output=f"Condition not met: {condition}",
                     )
                 )
-                # Update progress periodically
-                now = time.monotonic()
-                if now - last_update >= PROGRESS_UPDATE_INTERVAL:
-                    progress_msg = await _send_progress(task, progress_msg)
-                    last_update = now
                 continue
 
         # Check blocked tools
@@ -446,12 +441,6 @@ async def run_background_task(
                 task.status = "failed"
                 break
 
-        # Update progress
-        now = time.monotonic()
-        if now - last_update >= PROGRESS_UPDATE_INTERVAL:
-            progress_msg = await _send_progress(task, progress_msg)
-            last_update = now
-
     # Every abort path records the unexecuted tail before terminal rendering.
     # Keep indices and descriptions so list_tasks and follow-ups see the same
     # skipped steps as the progress counter, without executing or auditing them.
@@ -592,8 +581,8 @@ async def _execute_tool_captured(
     if isinstance(policy, BuiltinToolPolicy) and policy.is_disabled(tool_name):
         return disabled_rejection(tool_name)
 
-    # The request that started the task may be limited to certain tools. MCP and the knowledge
-    # tools below have no other check of it.
+    # The request that started the task may be limited to certain tools.
+    # The knowledge tools below have no other check of it.
     if not tool_scope_allows(tool_name):
         return ToolResult(
             output="Permission denied: tool scope revoked or unavailable.",
@@ -793,7 +782,7 @@ async def _send_progress(
     existing_msg: str | None,
     status_override: str | None = None,
 ) -> str:
-    """Prepare task-owned progress text; this does not publish an event.
+    """Refresh the Work projection and pass it to the task's publication policy.
 
     ``status_override`` renders the terminal outcome while ``task.status`` is
     deliberately kept ``running`` (cancellable) through post-processing.
@@ -854,7 +843,7 @@ async def _send_progress(
 
 
 async def _send_summary(task: BackgroundTask, status_override: str | None = None) -> None:
-    """Prepare a task-owned summary; durable publication remains unavailable."""
+    """Prepare the summary and publish it through the admitted task's callback."""
     status = status_override or task.status
     ok = [r for r in task.results if r.status == "ok"]
     errors = [r for r in task.results if r.status == "error"]

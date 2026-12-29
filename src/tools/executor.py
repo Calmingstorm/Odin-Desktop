@@ -8,6 +8,8 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -22,6 +24,7 @@ from .branch_freshness import (
     FreshnessStats,
     check_branch_freshness,
     command_directory,
+    command_directory_on_windows,
     format_staleness_warning,
 )
 from .bulkhead import BulkheadFullError, BulkheadRegistry
@@ -84,6 +87,7 @@ from .ssh import (
     run_ssh_command,
 )
 from .ssh_pool import SSHConnectionPool
+from .windows_host import runs_windows
 from .workspace import DEFAULT_MEMORY_PATH, command_protected_roots, resolve_workspace
 
 log = get_logger("tools")
@@ -336,7 +340,8 @@ class ToolExecutor:
             resolve_host=lambda alias: self._resolve_host(alias),
             acquire_host=lambda alias: self._acquire_host(alias),
             resolve_default_host=lambda user_id: self._resolve_default_host(user_id),
-            govern_command=lambda command, host=None: self._govern_command(command, host),
+            govern_command=lambda command, host=None, **k: self._govern_command(
+                command, host, **k),
             exec_command=lambda *a, **k: self._exec_command(*a, **k),
             run_on_host=lambda *a, **k: self._run_on_host(*a, **k),
             annotate_with_freshness=lambda *a, **k: self._annotate_with_freshness(*a, **k),
@@ -771,6 +776,7 @@ class ToolExecutor:
             target.ssh_user,
             timeout=timeout,
             target=target,
+            machine_reply=True,
         )
 
     async def _exec_remote_target_once(self, target, command: str, timeout: int):
@@ -787,6 +793,7 @@ class ToolExecutor:
             target=target,
             max_ssh_attempts=1,
             ssh_multiplex=False,
+            machine_reply=True,
         )
 
     def check_permission(self, tool_name: str, user_id: str | None) -> str | None:
@@ -1295,13 +1302,15 @@ class ToolExecutor:
         if not resolved:
             return result
         address, ssh_user, _ = resolved
+        windows = runs_windows(resolved)
+        find_directory = command_directory_on_windows if windows else command_directory
 
         async def exec_where_tests_run(addr: str, git_command: str, user: str, **options):
             # The user-command context the test ran in: the local workspace, or
             # the remote login directory. Never Odin's own working directory.
             # Windows' freshness helper adds use_command_shell (PowerShell).
             return await self._exec_command(
-                addr, git_command, user, use_workspace=True, **options
+                addr, git_command, user, use_workspace=True, machine_reply=True, **options
             )
 
         try:
@@ -1309,7 +1318,8 @@ class ToolExecutor:
                 exec_where_tests_run,
                 address,
                 ssh_user,
-                directory=command_directory(command),
+                directory=find_directory(command),
+                **({"windows": True} if windows else {}),
             )
         except Exception as e:
             log.warning("Branch freshness check failed: %s", e)
@@ -1391,7 +1401,7 @@ class ToolExecutor:
                 output="Audio input is unavailable here.", ok=False, error="audio_disabled",
             )
         try:
-            source = validate_audio_args(inp)
+            source = validate_audio_args(inp, windows=self._runs_windows(inp.get("host")))
             item = await prepare_audio(self, inp, source)
         except HostForceRevokedError:
             return ToolResult(
@@ -1417,6 +1427,7 @@ class ToolExecutor:
         max_ssh_attempts: int | None = None,
         ssh_multiplex: bool = True,
         end_with_channel: bool = False,
+        machine_reply: bool = False,
     ) -> tuple[int, str]:
         """Execute a command locally or via SSH depending on host address.
 
@@ -1473,6 +1484,10 @@ class ToolExecutor:
                 command, timeout=timeout, on_output=on_output, cwd=cwd,
                 command_shell=self._command_shell_mode() if use_command_shell else "sh",
             )
+        if runs_windows(target):
+            return await self._exec_on_windows(
+                target, command, timeout, on_output, max_ssh_attempts, ssh_multiplex,
+            )
         ssh_retry = self.config.ssh_retry
         if target is not None:
             address = target.address
@@ -1500,6 +1515,8 @@ class ToolExecutor:
         )
         if end_with_channel:
             ssh_kwargs["end_with_channel"] = True
+        if machine_reply:
+            ssh_kwargs["machine_reply"] = True
         bh = self.bulkheads.get("ssh")
         if bh:
             try:
@@ -1511,6 +1528,38 @@ class ToolExecutor:
                 )
         return await run_ssh_command(**ssh_kwargs)
 
+    async def _exec_on_windows(
+        self,
+        target,
+        command: str,
+        timeout: int,
+        on_output: OutputCallback | None,
+        max_attempts: int | None,
+        multiplex: bool,
+    ) -> tuple[int, str]:
+        """``_exec_command`` for a Windows PC, where ``command`` is PowerShell text or work
+        prepared by ``windows_host``. It always ends with its connection."""
+        from .windows_host.transport import run_windows_command
+
+        retry = self.config.ssh_retry
+        bulkhead = self.bulkheads.get("ssh")
+        try:
+            async with bulkhead.acquire() if bulkhead else nullcontext():
+                return await run_windows_command(
+                    target,
+                    command,
+                    timeout=timeout,
+                    on_output=on_output,
+                    pool=self.ssh_pool if multiplex else None,
+                    attempts=retry.max_retries if max_attempts is None else max_attempts,
+                    base_delay=retry.base_delay,
+                    max_delay=retry.max_delay,
+                )
+        except BulkheadFullError:
+            return 1, CommandUnavailable(
+                "Error: SSH bulkhead full — too many concurrent SSH commands"
+            )
+
     async def _run_on_host(
         self,
         alias: str,
@@ -1520,6 +1569,7 @@ class ToolExecutor:
         use_command_shell: bool = False,
         raw_output: bool = False,
         end_with_channel: bool = False,
+        machine_reply: bool = False,
     ) -> str | tuple[str, int]:
         """Run a command on an aliased host.
 
@@ -1539,6 +1589,8 @@ class ToolExecutor:
             return f"Unknown or disallowed host: {alias}"
         record_host(lease)
         channel_kwargs: dict[str, Any] = {"end_with_channel": True} if end_with_channel else {}
+        if machine_reply:
+            channel_kwargs["machine_reply"] = True
         with lease:
             target = lease.target
             code, output = await lease.run(
@@ -1560,14 +1612,30 @@ class ToolExecutor:
             return output, code
         return raw_command_result(code, output), code
 
+    def _runs_windows(self, alias: object) -> bool:
+        active = _host_lease_ctx.get()
+        if active is not None and active.target.alias == alias:
+            return runs_windows(active.target)
+        registry = getattr(self, "host_registry", None)
+        if registry is None or not isinstance(alias, str):
+            return False
+        return runs_windows(registry.get(alias, targetable_only=True))
+
     @windows_variant("src.desktop.platform.windows_safety:govern_command")
     @darwin_variant("src.desktop.platform.macos_safety:govern_command")
-    def _govern_command(self, command: str, host: str | None = None) -> tuple[bool, str, str]:
+    def _govern_command(
+        self, command: str, host: str | None = None, *, kind: str = "command"
+    ) -> tuple[bool, str, str]:
         """Shared governor check. Returns (allowed, denial_message, governor_note)."""
         if not getattr(self, "command_governor", None):
             return True, "", ""
         manager = getattr(self, "_permission_manager", None)
-        check = self.command_governor.check(
+        check_command = self.command_governor.check
+        if self._runs_windows(host):
+            from .windows_host.windows_safety import check_for_windows
+
+            check_command = partial(check_for_windows, self.command_governor, kind)
+        check = check_command(
             command,
             # D17: only the authenticated request owner takes Odin's admin
             # path. Non-owner origins keep the equivalent unprivileged path.

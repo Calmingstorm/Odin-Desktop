@@ -7,6 +7,7 @@ time: on, its note is committed before the final reply under the resumed
 request; off, the resumed turn posts nothing and its requests carry no section.
 """
 import os
+from contextlib import AsyncExitStack
 
 import pytest
 
@@ -58,14 +59,18 @@ async def _resumed_turn(tmp_path, monkeypatch, *, on: bool):
         return LLMResponse(text="Recovered and answered.")
 
     provider.chat_with_tools = respond
-    read_fd, _write_fd = os.pipe()
-    writer = None
-    try:
+    async with AsyncExitStack() as cleanup:
+        read_fd, write_fd = os.pipe()
+        cleanup.callback(os.close, write_fd)
+        cleanup.callback(os.close, read_fd)
+        cleanup.push_async_callback(core.close)
         await core.start(read_fd)
         core.engine.deps.llm_gateway._recovery_policy_source = lambda: RecoveryPolicy(
             deadline_seconds=0.05, backoff_base=0.001, backoff_cap=0.002,
             retry_after_cap=0.005)
         reader, writer, _ = await connect(socket_path)
+        cleanup.push_async_callback(writer.wait_closed)
+        cleanup.callback(writer.close)
         cid = (await request(reader, writer, "conversations.create", {}))[
             "result"]["conversation"]["id"]
         sent = await request(reader, writer, "submission.send", {
@@ -80,10 +85,6 @@ async def _resumed_turn(tmp_path, monkeypatch, *, on: bool):
         await settled(core)
         snapshot = await request(reader, writer, "conversation.snapshot", {"conversation_id": cid})
         return snapshot["result"]["messages"]["items"], systems, rid
-    finally:
-        if writer is not None:
-            writer.close()
-            await writer.wait_closed()
 
 
 @pytest.mark.asyncio

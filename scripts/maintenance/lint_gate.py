@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 INHERITED = {
     ("src/async_utils.py", "UP047", "to_thread_settled"),
     ("src/computer/runtime/x11_guardian.py", "UP040", "InputStep"),
+    ("src/dns.py", "UP047", "run_dns"),
     ("src/llm/recovery.py", "UP047", "_attempt_cancellable"),
     ("src/llm/recovery.py", "UP047", "generate_with_recovery"),
     ("src/llm/recovery.py", "UP047", "_generate_with_recovery"),

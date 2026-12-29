@@ -268,7 +268,9 @@ class TestPureHelpers:
         single = email_lib.message_from_string(
             "Content-Type: text/plain; charset=x-obsolete-encoding\r\n\r\nplain ascii body")
         assert ec._extract_body(single, 5000) == "plain ascii body"
-        for subtype, expected in (("plain", "part body"), ("html", "[HTML content]\npart body")):
+        for subtype, expected in (
+            ("plain", "part body"), ("html", "[HTML mail shown as text.]\npart body")
+        ):
             multi = email_lib.message_from_string(
                 "Content-Type: multipart/alternative; boundary=b\r\n\r\n"
                 f"--b\r\nContent-Type: text/{subtype}; charset=unknown-8bit\r\n\r\n"

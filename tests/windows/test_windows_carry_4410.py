@@ -31,29 +31,37 @@ from tests.test_desktop_host_enrollment_lifecycle import (  # noqa: F401 (the Li
 )
 from tests.windows.test_windows_scripts import run, tool
 from tests.windows.test_windows_ssh import FakeProcess, spawning, ssh
-from tests.windows.test_windows_tools import PATCH, Full, meta, patcher, reader, transported
+from tests.windows.test_windows_tools import PATCH, Full, meta
 from tests.windows.test_windows_validate import closed_port, validate
 
 BANNER = "Authorized use only.\n"
 
 
+def remote(reply):
+    async def run_on_host(host, command, *, machine_reply):
+        assert host == "h" and machine_reply
+        return reply, 0
+
+    return SimpleNamespace(config=SimpleNamespace(), _run_on_host=run_on_host,
+                           _resolve_host=lambda alias: ("192.0.2.7", "u", "linux"),
+                           _govern_command=lambda command, host: (True, "", ""))
+
+
 async def test_a_raw_read_starts_after_what_ssh_printed(monkeypatch):
+    monkeypatch.setattr("src.tools.output_delivery.get_delivery_budget", lambda config: 11_500)
     content = base64.b64encode(b"first\nsecond\n").decode() + "\n" + meta(1, 200, 1, 2, "-", 13)
     inp = {"path": "/srv/x.txt", "host": "h", "raw": True}
-    transported(monkeypatch, content)
-    plain = await tools.handle_read_file(reader(), inp)
+    plain = await tools.handle_read_file(remote(content), inp)
     assert plain[1] == 0 and "first\nsecond\n" in plain[0]
-    transported(monkeypatch, BANNER + content)
-    assert await tools.handle_read_file(reader(), inp) == plain
-    transported(monkeypatch, BANNER + "ERROR\t12\n")
-    assert await tools.handle_read_file(reader(), inp) == (
+    assert await tools.handle_read_file(remote(BANNER + content), inp) == plain
+    assert await tools.handle_read_file(remote(BANNER + "ERROR\t12\n"), inp) == (
         "Error: source line 12 exceeds the read_file output budget; no lines returned.", 1)
 
 
-async def test_a_patch_result_is_read_after_what_ssh_printed(monkeypatch):
-    fake = patcher(monkeypatch, (BANNER + '{"ok":true,"changed":["x.txt"]}', 0))
+async def test_a_patch_result_is_read_after_what_ssh_printed():
+    fake = remote(BANNER + '{"ok":true,"changed":["x.txt"]}')
     assert await tools.handle_apply_patch(fake, {
-        "host": "h", "root": "C:\\p", "patch_text": PATCH}) == (
+        "host": "h", "root": "/srv/app", "patch_text": PATCH}) == (
         "Applied patch successfully:\n- x.txt", 0)
 
 

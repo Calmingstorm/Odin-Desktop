@@ -71,6 +71,8 @@ describe('Import from Odin dialog', () => {
     ] })
     expect(text()).toContain('Needs your attention')
     expect(text()).toContain('2 entries added.')
+    expect(text()).toContain('~/.ssh/authorized_keys')
+    expect(text()).toContain('On Windows, use the PowerShell command from Hosts')
     v.root.button('Copy key').fire('click')
     await flush()
     expect(api.copyText).toHaveBeenCalledWith('ssh-ed25519 DESKTOPKEY desktop')

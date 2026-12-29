@@ -2,7 +2,9 @@
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from croniter import croniter
+from croniter import CroniterBadDateError
+
+from ..scheduler.scheduler import Scheduler, _cron_run_after
 
 
 def recover_due(schedule: dict, now: datetime, *, grace_seconds: int = 60,
@@ -30,27 +32,36 @@ def recover_due(schedule: dict, now: datetime, *, grace_seconds: int = 60,
     cron = schedule.get("cron")
     if cron:
         zone = ZoneInfo(schedule.get("timezone") or "UTC")
-        iterator = croniter(cron, due.astimezone(zone))
-        while count < count_limit:
-            if iterator.get_next(datetime).astimezone(UTC) > now:
-                break
-            count += 1
-        else:
-            truncated = iterator.get_next(datetime).astimezone(UTC) <= now
+        cursor = due.astimezone(zone)
+        try:
+            while count < count_limit:
+                cursor = _cron_run_after(cron, cursor)
+                if cursor.astimezone(UTC) > now:
+                    break
+                count += 1
+            else:
+                truncated = _cron_run_after(cron, cursor).astimezone(UTC) <= now
+        except CroniterBadDateError:
+            pass  # The final date is a real missed slot, not a broken definition.
+    coalesce = schedule.get("action") in Scheduler.REPLAY_SAFE_ONE_TIME_ACTIONS
     schedule["missed_run"] = {
         "due_at": due.isoformat(), "observed_at": now.isoformat(),
         "lateness_seconds": int((now - due).total_seconds()),
         "missed_count": count, "omitted_count": max(0, count - 1),
         "count_truncated": truncated,
-        "policy": "coalesced" if schedule.get("action") == "reminder" else "manual",
+        "policy": "coalesced" if coalesce else "manual",
         "workflow_catchup_limit": 0,
     }
-    if schedule.get("action") == "reminder":
+    if coalesce:
         return False
     schedule["recovery_required"] = "Missed action; run explicitly. No effects were replayed."
     if cron:
-        following = croniter(cron, now.astimezone(zone)).get_next(datetime)
-        schedule["next_run"] = following.astimezone(UTC).isoformat()
+        try:
+            following = _cron_run_after(cron, now.astimezone(zone))
+        except CroniterBadDateError:
+            schedule.pop("next_run", None)
+        else:
+            schedule["next_run"] = following.astimezone(UTC).isoformat()
     else:
         schedule.pop("next_run", None)
     return True

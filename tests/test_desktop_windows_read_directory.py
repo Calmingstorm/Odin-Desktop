@@ -29,9 +29,11 @@ def _command(monkeypatch, path, raw_mode: bool) -> str:
     monkeypatch.setattr(delivery, "get_delivery_budget", lambda config: 11_500)
     tool = FilesDocsTools.__new__(FilesDocsTools)
     tool._deps = SimpleNamespace(config=lambda: SimpleNamespace())
+    tool._resolve_host = lambda alias: ("127.0.0.1", "", "linux")
     sent = []
 
-    async def run_on_host(_host, command):
+    async def run_on_host(_host, command, *, machine_reply):
+        assert machine_reply
         sent.append(command)
         return "", 0
 
@@ -42,7 +44,7 @@ def _command(monkeypatch, path, raw_mode: bool) -> str:
 
 
 def _read(path, raw_mode):
-    return windows_read.read_local(str(path), start=1, start_label="n1", count=200,
+    return windows_read.read_local(str(path), start=1, count=200,
                                    budget=10_000, raw_mode=raw_mode)
 
 
@@ -116,7 +118,7 @@ def test_the_model_sees_a_failed_command_naming_the_directory(monkeypatch, folde
     executor = SimpleNamespace(_acquire_host=lambda alias: _Lease("127.0.0.1"))
 
     result = asyncio.run(windows_read.read_on_host(
-        executor, "localhost", "unused", path=str(folder), start=1, start_label="n1", count=200,
+        executor, "localhost", path=str(folder), start=1, count=200,
         budget=10_000, raw_mode=raw_mode))
 
     assert result == (

@@ -23,6 +23,18 @@ ROOT = Path(__file__).resolve().parents[1]
 PRE_REVIEW = "0faaf4c"
 
 
+def test_closed_loop_fixture_pin_is_not_a_general_source_exception():
+    path = "tests/conftest.py"
+    original = "a41c89a1621930745babc30d81c4f2802b5da1742d3f89895e57379b9e1fecc9"
+    data = (ROOT / path).read_bytes()
+    current = checker._digest(data)
+    assert current != original
+    assert checker._matches_inherited_test(path, original, current)
+    assert not checker._matches_inherited_test(path, original, checker._digest(data + b"\n"))
+    assert not checker._matches_inherited_test(path, "0" * 64, current)
+    assert not checker._matches_inherited_test("tests/other.py", original, current)
+
+
 @pytest.fixture(scope="session")
 def historical():
     return {path: subprocess.check_output(

@@ -30,6 +30,7 @@ from ...llm.cache_session import with_new_session
 from ...llm.recovery import generate_with_recovery, preflight_incompatible_effort
 from ...llm.tool_history import normalize_tool_calls
 from ...odin_log import get_logger
+from ...tools.autonomous_loop import LoopIterationResult
 from ...tools.defs.agents import SPAWN_NEUTRAL_REASONING_OPTIONS
 from ...tools.execution_outcome import ToolFailure, is_tool_failure
 from ...tools.goal_preview import RECEIPT_GOAL_PREVIEW_CHARS as RECEIPT_GOAL_PREVIEW_CHARS
@@ -863,7 +864,9 @@ class AgentTaskTools:
         )
         self._channel_state.background_tasks[task.task_id] = task
         try:
-            self._work_service.register("task", task.task_id, background, parent_message=message)
+            work_record = self._work_service.register(
+                "task", task.task_id, background, parent_message=message
+            )
         except BaseException:
             del self._channel_state.background_tasks[task.task_id]
             self._background_admission.settle_background(background, "failed")
@@ -875,6 +878,12 @@ class AgentTaskTools:
             # could not be edited in place as on Discord and repeated every step's output.
             # A cancelled task posts no summary, so its last progress line still goes.
             if kind == "progress" and task.status != "cancelled":
+                # Refresh this generation now, not just when Work is opened again.
+                # A display failure must not abort the user's remaining steps.
+                try:
+                    self._work_service.resolve("task", work_record["id"])
+                except Exception:
+                    log.exception("Could not refresh background task progress")
                 return
             await self._publish_background(background, text, kind)
 
@@ -969,7 +978,7 @@ class AgentTaskTools:
 
         return (
             f"Background task started (ID: `{task.task_id}`): **{description}** "
-            f"({len(steps)} steps). Progress will be posted to this conversation."
+            f"({len(steps)} steps). Follow progress in Work. Results will appear here."
         )
 
     def _handle_list_tasks(
@@ -1011,7 +1020,7 @@ class AgentTaskTools:
             if len(text) > 3800:
                 text = (
                     text[:3800]
-                    + "\n... (truncated, full results were posted in the progress message)"
+                    + "\n... (truncated; not all step output is shown)"
                 )
             return text
 
@@ -1097,7 +1106,7 @@ class AgentTaskTools:
                 admitted["message"], "loop_iteration", uuid4().hex, prompt
             )
             async with self._background_admission.background_execution(iteration):
-                return await self._tool_loop.run_autonomous(
+                result = await self._tool_loop.run_autonomous(
                     prompt,
                     iteration,
                     prev_context,
@@ -1105,6 +1114,9 @@ class AgentTaskTools:
                     cancel_event=cancel_event,
                     **silent,
                 )
+                if isinstance(result, LoopIterationResult):
+                    result.raise_for_error()
+                return result
 
         result = self._loop_manager.start_admitted_loop(
             goal=goal,
@@ -1199,6 +1211,7 @@ class AgentTaskTools:
         reasoning_capable: bool = True,
         system_provider: Callable[[], str] | None = None,
         progress_observer=None,
+        step_deadline: float | None = None,
     ):
         """One agent LLM generation through the shared recovery policy.
 
@@ -1260,8 +1273,13 @@ class AgentTaskTools:
                 request_kwargs["apply_reasoning"] = reasoning_capable
             return await client.chat_with_tools(**request_kwargs)
 
+        throttle_options: dict[str, Any] = {}
+        if provider == "codex":
+            throttle_options = {"wait_on_throttle": True, "step_deadline": step_deadline}
+            throttle_options["throttle_observer"] = progress_observer
         resp = await generate_with_recovery(
             _attempt, policy=policy, breaker=breaker, generation_client=client,
+            **throttle_options,
         )
         # Bypass-path success clears a latched llm_* guard key — provenance
         # only, never the post-await active provider.
@@ -1527,6 +1545,7 @@ class AgentTaskTools:
                     user_id,
                 ),
                 progress_observer=generation_state.get("progress_observer"),
+                step_deadline=generation_state.get("step_deadline"),
             )
             return {
                 "text": resp.text,

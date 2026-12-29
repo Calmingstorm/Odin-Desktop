@@ -368,7 +368,7 @@ async def test_lifecycle_publication_tools_and_reconnect(harness):
     assert service.METHODS == {
         "mcp.list", "mcp.status", "mcp.tools", "mcp.save", "mcp.set_enabled",
         "mcp.delete", "mcp.reconnect", "mcp.refresh_tools", "mcp.set_global_enabled",
-        "mcp.set_limits",
+        "mcp.set_limits", "mcp.cancel_start",
     }
     result = await save(service, tool_allowlist=["echo"])
     assert result["saved"] and result["connected_count"] == 1

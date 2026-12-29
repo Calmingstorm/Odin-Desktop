@@ -263,6 +263,24 @@ describe('review round 1: the private cache follows the core', () => {
     expect(revealed).toEqual([])
   })
 
+  it('does not send preview bytes to the window after the reference was forgotten mid-read', async () => {
+    const { requester, hold, held } = holdingCore({ clip: 'arriving' })
+    const { store } = storeFor(requester)
+    hold.chunks = true
+    const fetching = store.fetchBytes('clip')
+    await waitFor(() => held.length === 1)
+    await store.forget('clip')
+    held[0]!()
+    expect(await fetching).toMatchObject({ ok: false, error: { code: 'not_found' } })
+  })
+
+  it('bounds actual preview bytes even when a core underreports their size', async () => {
+    const { store } = storeFor({ request: async (_method, params) => ({
+      ok: true, result: { size: 2, data_b64: 'YWI=', eof: params?.offset === 2 }
+    }) })
+    expect(await store.fetchBytes('clip', 3)).toMatchObject({ ok: false, error: { code: 'too_large' } })
+  })
+
   it('never puts a file forgotten during its download into the cache', async () => {
     const { requester, hold, held } = holdingCore({ f4: 'arriving' })
     const { store, cache } = storeFor(requester)

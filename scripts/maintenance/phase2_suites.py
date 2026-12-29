@@ -475,6 +475,36 @@ ODIN_4410_CASE_REASONS = {
     },
 }
 
+# Keep the older HTTP negotiation retirement separate from the stdio deadline changes.
+ODIN_4461_REVIEWER = "Odin Desktop 1.14.0 carry of Odin 4.46.1"
+ODIN_4461_CASE_SOURCE_SHA256 = {
+    "tests/test_mcp_client_eras.py":
+        "62c51bc82631c0554f09138ceccf7461c069e7231da58377ca55751a8cdc73a8",
+    "tests/test_output_executor_fences.py":
+        "04d20c34d86cce820027cfcd64490adf39d53d2e4084eef9a2c922ada1699c86",
+}
+ODIN_4461_CASE_REASONS = {
+    "tests/test_mcp_client_eras.py": {
+        "TestStdioEraDetection.test_silent_server_times_out_through_both_phases": (
+            "Odin #913 gives stdio one startup deadline. The silent server now runs against "
+            "a shortened deadline in tests/test_desktop_odin_4461_mcp_client_eras.py"),
+        "TestStdioProbeCasualtyRespawn.test_exit_status_is_sampled_only_after_shutdown": (
+            "Odin #913 passes the startup deadline to initialization. The exit status check "
+            "uses that signature in tests/test_desktop_odin_4461_mcp_client_eras.py"),
+        "TestStdioProbeCasualtyRespawn.test_phase_one_reply_tasks_finish_before_shutdown": (
+            "Odin #913 passes the startup deadline to initialization. The reply cleanup check "
+            "uses that signature in tests/test_desktop_odin_4461_mcp_client_eras.py"),
+        "TestStdioProbeCasualtyRespawn.test_respawn_does_not_wrap_process_control_exceptions": (
+            "Odin #913 passes the startup deadline to initialization. The process control "
+            "checks use that signature in tests/test_desktop_odin_4461_mcp_client_eras.py"),
+    },
+    "tests/test_output_executor_fences.py": {
+        "test_remote_transport_uses_exact_target_without_reresolving_alias": (
+            "Odin #919 requests a machine reply on the exact SSH target. Both requirements "
+            "run in tests/test_desktop_odin_4461_output_executor_fences.py"),
+    },
+}
+
 REVIEWED_DIRECT_EXCLUSIONS = {
     "direct-shared-stores-providers-tools": (
         "(TestSessionsConfigTokenBudget and test_zero_budget) or "
@@ -509,9 +539,6 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         "(test_native_result_survives_tool_cycle_only_within_its_run and loop))) or "
         "(test_config_yaml11_quoting and "
         "test_mcp_env_strings_survive_a_save_and_a_startup_load) or "
-        "(test_loop_stop_long_report and "
-        "(test_a_cut_at_the_marker_never_posts_a_fragment_of_it or "
-        "test_loop_stops_after_one_iteration_whatever_the_report_length)) or "
         "(test_model_agnostic_failures and "
         "(test_a_bad_index_on_any_item_never_settles_silence or "
         "test_a_completion_with_a_malformed_item_releases_no_call or "
@@ -573,6 +600,13 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         " or (test_source_output_capture and test_browser_sources_preserve_middle and table)"
         " or (test_web_tools and TestWebSearch and (test_network_and_generic_errors or "
         "test_non_200))"
+        # Odin 4.46.1: HTML mail is rendered as text; an edge 429 is not account quota.
+        " or (test_email_client_paths and (test_extract_body_multipart_html_only or "
+        "test_html_only_body_with_text_attachment_returns_html))"
+        " or (test_edge_error_recovery and (test_html_429_keeps_quota_semantics_clean_text "
+        "or (test_no_raised_message_contains_markup and 429-)))"
+        " or (test_pr341_b6_audit_history and "
+        "test_unreadable_tail_degrades_without_inventing_append_intent)"
     ),
     # Odin 4.27.0-4.27.4 (PRs #749-#754), Desktop 1.10.0: the superseded frozen computer
     # cases (their 4.30.0 versions run in tests/test_desktop_odin_4300_*.py), the three
@@ -690,6 +724,19 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         "test_recovery_terminal_error_sanitized or test_exception_fails_fast_no_second_call "
         "or test_empty_string_exception_stores_readable_error or "
         "test_timeout_stores_readable_error))"
+        # Odin 4.46.1: the Codex throttle cases now distinguish quota from overload.
+        " or (test_codex_quota and test_headers_recorded_before_status_handling_on_429)"
+        " or (test_codex_reliability and (test_terminal_429_records_single_breaker_failure "
+        "or test_retried_429_then_success_counts_once_and_resets))"
+        # #951: the settled audit worker and its sized reads replace the old sync seams.
+        " or (test_audit_persist_concurrency and (test_lock_is_load_bearing or "
+        "test_rotation_first_entry_still_verifies))"
+        " or (test_audit_reverse_reader and (test_stops_reading_at_the_limit or "
+        "test_rotation_between_generation_reads_neither_duplicates_nor_omits or "
+        "test_collect_logs_snapshot_read_error_and_closes_handle))"
+        " or (test_campaign_audit_durability and (test_failed_open_never_advances_signer or "
+        "test_uncertain_append_is_preserved_and_quarantined or "
+        "test_cancelled_append_retains_lock_until_worker_settles))"
     ),
 }
 
@@ -708,6 +755,16 @@ MERGED_SELECTOR_ADAPTERS = {
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _matches_inherited_test(path: str, original: str, actual: str) -> bool:
+    # 1.14.0: the shared fixture discards only audit observers whose event loop
+    # has already closed. Pin both versions; do not admit any other fixture edit.
+    return actual == original or (
+        path == "tests/conftest.py"
+        and original == "a41c89a1621930745babc30d81c4f2802b5da1742d3f89895e57379b9e1fecc9"
+        and actual == "ad35a1b5179e7f5c386b325152aaf1ce5efa760496d5ddeb2d2639833e2b57c1"
+    )
 
 
 def _json(data: str | bytes):
@@ -899,6 +956,20 @@ def _round3_case_retirements(root: Path, path: str, inherited_hash: str, value) 
 
 def _case_retirements(root: Path, path: str, inherited_hash: str, value) -> bool:
     """Exact review dispositions, canonical source case identities, no globs/params."""
+    if path in ODIN_4461_CASE_SOURCE_SHA256 and isinstance(value, list):
+        carried = [row for row in value
+                   if isinstance(row, dict) and row.get("reviewer") == ODIN_4461_REVIEWER]
+        earlier = [row for row in value if not any(row is mine for mine in carried)]
+        names = [row.get("case") for row in value if isinstance(row, dict)]
+        return (len(names) == len(value) == len(set(names))
+                and _carry_case_retirements(root, path, inherited_hash, carried,
+                                            ODIN_4461_REVIEWER, ODIN_4461_CASE_SOURCE_SHA256,
+                                            ODIN_4461_CASE_REASONS)
+                and _case_retirements_before_4461(root, path, inherited_hash, earlier))
+    return _case_retirements_before_4461(root, path, inherited_hash, value)
+
+
+def _case_retirements_before_4461(root: Path, path: str, inherited_hash: str, value) -> bool:
     if path in ODIN_4410_CASE_SOURCE_SHA256 and isinstance(value, list):
         # The Odin 4.36.1-4.41.0 carry (Desktop 1.13.0) is a separate authority for its cases,
         # as the earlier carries are below: each row is held to its own, none retired twice.
@@ -1234,9 +1305,9 @@ def _full_adapter(root: Path, selector: str, path: str, inherited_hash: str,
             "tests/test_tool_parity.py":
                 "e734b9f088569c37109de900f8bbecf48d6d76885d29c23def4fadd8bf4b3849",
             "tests/desktop_adapters/tool_parity.py":
-                "1607791161c97e0ac0a28897fc984596decad3d2ad9570b668047fb0a80bf1df",
+                "9d66004c4f508d2ee42854caac194eb6fd38e456b10c72ad27fd245ac4804ac6",
             "tests/test_desktop_tool_parity_adaptation.py":
-                "45e412d526b4f8d8a64a2ae0691a472bf62fe5ed7768915b54ffdd0c90dc0370",
+                "d89560790631ac9fd8f98f6f89f618872e3bc5301bda0136adddd343f8d61f2d",
         }
         return (_digest(_regular(root, path).read_bytes()) == inherited_hash
                 and all(_digest(_regular(root, name).read_bytes()) == digest
@@ -1512,7 +1583,8 @@ def _check(root: Path, documents: dict | None = None) -> tuple[list[str], dict]:
             errors.append(f"test-plan: immutable inherited_sha256 mismatch {path}")
         if kind != "excluded" or (root / path).exists() or (root / path).is_symlink():
             try:
-                if _digest(_regular(root, path).read_bytes()) != sha:
+                actual_sha = _digest(_regular(root, path).read_bytes())
+                if not _matches_inherited_test(path, sha, actual_sha):
                     errors.append(f"original bytes changed: {path}")
             except (OSError, ValueError) as exc:
                 errors.append(str(exc))

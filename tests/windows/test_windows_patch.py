@@ -31,17 +31,19 @@ class Lease:
 
 def tool(address="127.0.0.1", allowed=True):
     sent = []
+    system = "windows" if address == "127.0.0.1" else "linux"
 
-    async def remote(address, command, ssh_user, target=None):
+    async def remote(host, command, *, machine_reply):
+        assert machine_reply
         sent.append(command)
-        return 0, '{"ok":true,"changed":["remote"]}'
+        return '{"ok":true,"changed":["remote"]}', 0
 
     fake = SimpleNamespace(
         config=SimpleNamespace(command_timeout_seconds=60),
-        _resolve_host=lambda alias: (address, "u", "windows"),
+        _resolve_host=lambda alias: (address, "u", system),
         _acquire_host=lambda alias: Lease(address),
         _govern_command=lambda command, host: (allowed, "Error: refused by the governor", ""),
-        _exec_command=remote)
+        _run_on_host=remote)
     return fake, sent
 
 
@@ -100,6 +102,21 @@ async def test_a_commit_that_fails_midway_rolls_back(tmp_path):
     assert (tmp_path / "keep.txt").read_bytes() == b"alpha\n"
     assert (tmp_path / "locked.txt").read_bytes() == b"in use\n"
     assert [p.name for p in tmp_path.iterdir()] == ["keep.txt", "locked.txt"]
+
+
+async def test_a_late_collision_undoes_a_move_and_the_new_nested_folders(tmp_path):
+    # On ordinary NTFS the second add can only see its case twin after publication.
+    source = tmp_path / "source.txt"
+    source.write_bytes(b"original\r\n")
+    (text, code), _ = await apply(tmp_path, patch(
+        "*** Update File: source.txt", "*** Move to: fresh/deep/moved.txt",
+        "@@", "-original", "+changed",
+        "*** Add File: fresh/deep/first.txt", "+one",
+        "*** Add File: fresh/deep/FIRST.txt", "+two"))
+    assert code == 1 and "commit failed; rollback completed" in text, text
+    assert "target changed before commit: fresh/deep/FIRST.txt" in text
+    assert list(tmp_path.iterdir()) == [source]
+    assert source.read_bytes() == b"original\r\n"
 
 
 @pytest.mark.parametrize("source", ["notes.md", "NOTES.md"])
@@ -315,6 +332,34 @@ async def rendered(envelope, monkeypatch):
     fake, _ = tool()
     return await handle_apply_patch(fake, {"host": "localhost", "root": "C:\\x",
                                            "patch_text": patch("*** Add File: a", "+a")})
+
+
+async def test_disk_full_publishing_inside_a_new_folder_rolls_back_the_patch(
+        tmp_path, transaction, monkeypatch):
+    from src.desktop.platform import windows_patch
+
+    original = tmp_path / "keep.txt"
+    original.write_bytes(b"before\r\n")
+    plan = patch("*** Update File: keep.txt", "@@", "-before", "+after",
+                 "*** Add File: fresh/new.txt", "+new")
+
+    # Only the second publication is inside a patch-created parent. A real
+    # refusal must not be retried as if Windows didn't know the rename class.
+    published = []
+
+    def disk_full(*args):
+        published.append(original.read_bytes())
+        return ctypes.c_int32(0xC000007F).value  # STATUS_DISK_FULL
+
+    monkeypatch.setattr(win32, "NtSetInformationFile", disk_full)
+    result = windows_patch.envelope(transaction.apply_patch, transaction.shim, str(tmp_path),
+                                    json.dumps(transaction.apply_patch.parse_patch(plan)))
+    text, code = await rendered(result, monkeypatch)
+    assert published == [b"after\r\n"]
+    assert code == 1 and "commit failed; rollback completed" in text, text
+    assert "WinError 112" in text and "new.txt" in text
+    assert list(tmp_path.iterdir()) == [original]
+    assert original.read_bytes() == b"before\r\n"
 
 
 @pytest.mark.parametrize("deny, reason", [("privacy", "could not be made private"),

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CoreEvent } from '../src/shared/api'
 import { Broker } from '../src/main/broker'
 import { FrameDecoder, encodeFrame } from '../src/main/framing'
@@ -249,6 +249,24 @@ describe('broker subscription', () => {
     cleanups.push(() => broker.close())
     return { broker, subscribes }
   }
+
+  it('allows the 30-second Windows probe to finish without extending other requests', async () => {
+    const { broker } = await fakeCore(() => ({}))
+    broker.connect()
+    await waitFor(() => broker.linkState === 'ready')
+    vi.useFakeTimers()
+    try {
+      const probe = broker.request('hosts.test', { token: uuid() })
+      const ordinary = broker.request('hosts.list')
+      vi.advanceTimersByTime(30_000)
+      expect(broker.unreceiptedCount).toBe(1)
+      expect(await ordinary).toMatchObject({ ok: false, error: { code: 'no_receipt' } })
+      vi.advanceTimersByTime(15_000)
+      expect(await probe).toMatchObject({ ok: false, error: { code: 'no_receipt' } })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it('subscribes exactly once per connection, including after a reconnect', async () => {
     const { broker, subscribes } = await fakeCore(() => ({ event_high: '0', reset_required: false }))

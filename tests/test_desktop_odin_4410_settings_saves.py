@@ -420,11 +420,11 @@ async def test_an_outbound_webhook_saves_changes_and_deletes(service, monkeypatc
     assert "fixture-signing-value" not in text(service)
     assert [t.name for t in service.config.outbound_webhooks.targets] == ["office"]
     assert "${ODIN_828_ABSENT:-office}" in text(service)
-    before = text(service)
-    # What the file would read back differently is refused, without showing it.
-    with pytest.raises(MethodError) as error:
-        await hooks.handle("webhooks.outbound.save", {"id": row["id"], "name": "${ODIN_828_NAME}"})
-    assert "two" not in str(error.value) and text(service) == before
+    # Even a line break in the variable is text, not YAML indentation.
+    saved = await hooks.handle("webhooks.outbound.save", {
+        "id": row["id"], "name": "${ODIN_828_NAME}"})
+    assert saved["name"] == "${ODIN_828_NAME}" and "two" not in text(service)
+    assert restarted(service).outbound_webhooks.targets[0].name == "two\n        words"
     await hooks.handle("webhooks.outbound.save", {
         "id": row["id"], "name": "${ODIN_828_ABSENT:-off}"})
     assert service.config.outbound_webhooks.targets[0].name == "off"
@@ -988,7 +988,7 @@ async def test_a_reference_can_be_typed_into_a_webhook_on_one_line(
 async def test_an_apostrophe_behind_a_webhooks_name_does_not_stop_the_next_start(
     service, monkeypatch, now, later, other_save
 ):
-    """A reference is replaced in the file's text before that is read: quotes would end there."""
+    """An apostrophe in the binding is part of the name, not a closing YAML quote."""
     monkeypatch.setenv("ODIN_828_NAME", now)
     hooks = IntegrationsService(service)
     row = await hooks.handle("webhooks.outbound.save", {
@@ -1372,14 +1372,19 @@ def test_a_new_reference_reads_back_as_text(service, value):
 
 
 @pytest.mark.parametrize("value", [None, r"prefix\nword", "two\n  lines"])
-def test_an_unset_or_lossy_reference_is_never_written(service, monkeypatch, value):
+def test_required_reference_is_checked_without_parsing_its_contents(service, monkeypatch, value):
     if value is not None:
         monkeypatch.setenv("ODIN_828_ABSENT", value)
     original = 'personality:\n  custom_name: "before"\n'
     service.paths.config_file.write_text(original)
-    with pytest.raises(persistence.ConfigPersistError):
+    if value is None:
+        with pytest.raises(persistence.ConfigPersistError):
+            write(service, (("personality", "custom_name"), "${ODIN_828_ABSENT}"))
+        assert text(service) == original
+    else:
         write(service, (("personality", "custom_name"), "${ODIN_828_ABSENT}"))
-    assert text(service) == original
+        assert text(service) == original.replace("before", "${ODIN_828_ABSENT}")
+        assert restarted(service).personality.custom_name == value
 
 
 def test_a_file_that_would_not_start_is_never_written(service, monkeypatch):

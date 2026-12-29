@@ -20,8 +20,7 @@ from src.permissions.manager import PermissionManager
 from src.tools.execution_outcome import ToolFailure, is_tool_failure
 from src.tools.skill_manager import SkillManager
 from tests.test_desktop_skills import code, owner
-
-pytest_plugins = ["tests.test_desktop_skills"]
+from tests.test_desktop_skills import graph as graph
 
 
 def packaged(name="demo", **kwargs):
@@ -179,13 +178,15 @@ async def test_a_slow_save_does_not_hold_up_reading_the_skills(graph, install, n
         assert [row["name"] for row in listed] == ["demo"]
         shown = await asyncio.wait_for(skills.handle("skills.get", {"name": "demo"}), 2)
         assert shown["code"] == code()
-        # A second change waits for the first, so neither can undo the other.
-        deleting = asyncio.create_task(skills.handle("skills.delete", {"name": name}))
-        await asyncio.sleep(0.05)
-        assert not deleting.done()
+        # As with chat, there is nothing to delete yet on create; an edit
+        # reserves the existing name. Never queue a delete behind a slow save.
+        await refused(asyncio.wait_for(skills.handle("skills.delete", {"name": name}), 2),
+                      "busy" if name == "demo" else "not_found")
         install.release.set()
         assert "successfully" in (await saving)["result"]
-        assert (await deleting)["result"] == f"Skill '{name}' deleted."
+        assert manager.has_skill(name)
+        deleted = await skills.handle("skills.delete", {"name": name})
+        assert deleted["result"] == f"Skill '{name}' deleted."
     assert name not in manager._skills and not (manager.skills_dir / f"{name}.py").exists()
 
 
@@ -254,17 +255,16 @@ async def test_a_setting_is_checked_against_the_code_that_will_use_it(graph, ins
         await install.running()
         changing = asyncio.create_task(skills.handle(
             "skills.config.set", {"name": "demo", "config": {"limit": "ten"}}))
-        if save == "app":
-            await asyncio.wait({changing}, timeout=0.05)
-            assert not changing.done()
-        elif save == "chat":
+        if save in ("app", "chat"):
             await refused(asyncio.wait_for(changing, 2), "busy", "still being saved")
         else:
             await refused(asyncio.wait_for(changing, 2), "not_found")
         install.release.set()
         await saving
         if save == "app":
-            await refused(changing, "bad_request", "invalid skill configuration")
+            await refused(skills.handle("skills.config.set", {
+                "name": "demo", "config": {"limit": "ten"}}),
+                "bad_request", "invalid skill configuration")
         assert not manager._config_path("demo").exists()
 
         async def runs():

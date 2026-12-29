@@ -1489,6 +1489,11 @@ function applyToView(view: ConversationView, event: CoreEvent): void {
       view.queued = view.queued.filter((q) => q.request_id !== requestId)
       view.running = { request_id: requestId, generation, started_at: event.at }
       return
+    case 'request.throttle':
+      if (view.running && view.running.request_id === p.request_id && view.running.generation === p.generation) {
+        view.running.retry_at = typeof p.retry_at === 'number' ? p.retry_at : null
+      }
+      return
     case 'tool.started': {
       if (!view.tools[requestId]) view.tools[requestId] = []
       const list = view.tools[requestId]!

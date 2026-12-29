@@ -31,6 +31,29 @@ beforeEach(() => {
   request.mockResolvedValue({ ok: true, result: { received: true } })
 })
 describe('completion named bridge contracts', () => {
+  it('binds mail login to one command ID and a saved target, with an optional write-only draft', async () => {
+    const testLogin = (mock.api as OdinApi).emailLoginTest
+    const saved = { protocol: 'imap', expected_revision: 'r1' } as const
+    const draft = { protocol: 'smtp', expected_revision: 'r2', password: '  fixture only  ' } as const
+    request.mockResolvedValueOnce({ ok: true, result: { accepted: false } })
+    expect(await testLogin(saved)).toMatchObject({ ok: true, result: { accepted: false } })
+    request.mockResolvedValueOnce({ ok: false, error: { code: 'no_receipt', message: 'Unknown' } })
+    expect(await testLogin(draft)).toMatchObject({ ok: false, error: { code: 'no_receipt' } })
+    expect(request.mock.calls).toEqual([
+      ['integrations.email.test', saved, expect.any(String)],
+      ['integrations.email.test', draft, expect.any(String)]
+    ])
+    expect(request.mock.calls[0]![2]).not.toBe(request.mock.calls[1]![2])
+    const handler = mock.handlers.get(MANAGEMENT.emailLoginTest.channel)!
+    for (const invalid of [{ protocol: 'smtp' }, { ...draft, expected_revision: '' }, { ...draft, protocol: 'pop3' },
+      { ...draft, host: 'other.invalid' }, { ...draft, password: 10 }, { ...draft, password: 'x'.repeat(16_385) }]) {
+      const rejection = await handler(event, invalid)
+      expect(rejection).toMatchObject({ ok: false, error: { code: 'bad_request' } })
+      expect(JSON.stringify(rejection)).not.toContain(draft.password)
+    }
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
   for (const [name, params] of Object.entries(samples)) {
     const method = name as ManagementMethod
     it(`${name} reaches only its named core method with validated params`, async () => {

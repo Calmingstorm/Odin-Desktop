@@ -49,6 +49,16 @@ async def run(command: str, **kwargs):
     return await wx.run_local_command(command, timeout=kwargs.pop("timeout", 60), **kwargs)
 
 
+def start_sleeper(marker, *, detached=False) -> str:
+    # Start-Process joins ArgumentList with spaces. The inner double quotes must reach
+    # Python's command line, or -c gets only 'import' and the tree dies by itself (#192).
+    window = "-WindowStyle Hidden" if detached else "-NoNewWindow"
+    return (f"$p = Start-Process -PassThru {window} {wx.ps_quote(PYTHON)} "
+            "-ArgumentList '-I','-S','-c','\"import time; time.sleep(60)\"'; "
+            "if ($p.WaitForExit(500)) { throw 'sleeper exited early' }; "
+            f"Set-Content -LiteralPath {wx.ps_quote(str(marker))} -Value $p.Id")
+
+
 @pytest.mark.parametrize("command, code, text", [
     ("Write-Output hello", 0, "hello"),
     ("exit 7", 7, ""),
@@ -84,9 +94,7 @@ async def test_text_piped_to_a_native_command_is_utf8_without_a_bom():
 
 async def test_a_timeout_ends_the_whole_tree(tmp_path):
     marker = tmp_path / "child.pid"
-    command = (f"$p = Start-Process -PassThru -NoNewWindow '{PYTHON}' "
-               f"-ArgumentList '-I','-S','-c','import time; time.sleep(60)'; "
-               f"Set-Content -Path '{marker}' -Value $p.Id; Start-Sleep 60")
+    command = start_sleeper(marker) + "; Start-Sleep 60"
     started = time.monotonic()
     code, output = await run(command, timeout=8)
     assert code == 1 and output.termination_reason == "timeout"
@@ -121,9 +129,7 @@ async def test_cwd_is_honored_and_stdin_is_empty(tmp_path):
 
 async def test_a_detached_child_survives_a_normal_finish(tmp_path):
     marker = tmp_path / "child.pid"
-    code, _ = await run(f"$p = Start-Process -PassThru '{PYTHON}' "
-                        f"-ArgumentList '-I','-S','-c','import time; time.sleep(60)'; "
-                        f"Set-Content -Path '{marker}' -Value $p.Id")
+    code, _ = await run(start_sleeper(marker, detached=True))
     assert code == 0
     child = int(marker.read_text().strip())
     try:
@@ -143,18 +149,18 @@ async def test_bash_and_sh_are_refused_on_windows():
 
 async def test_cancellation_ends_the_job(tmp_path):
     marker = tmp_path / "child.pid"
-    task = asyncio.create_task(run(
-        f"$p = Start-Process -PassThru -NoNewWindow '{PYTHON}' "
-        f"-ArgumentList '-I','-S','-c','import time; time.sleep(60)'; "
-        f"Set-Content -Path '{marker}' -Value $p.Id; Start-Sleep 60"))
-    for _ in range(200):
-        if written(marker):
-            break
-        await asyncio.sleep(0.1)
-    child = int(written(marker))
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    task = asyncio.create_task(run(start_sleeper(marker) + "; Start-Sleep 60"))
+    try:
+        for _ in range(200):
+            if written(marker) or task.done():
+                break
+            await asyncio.sleep(0.1)
+        child = int(written(marker))
+        assert alive(child), "the child exited before cancellation"
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
     assert not alive(child)
 
 
@@ -338,10 +344,10 @@ def test_run_scripts_texts_say_where_each_default_applies():
     (run_script,) = [tool for tool in TOOLS if tool["name"] == "run_script"]
     (adjusted,) = wx.apply_shell_contracts([run_script])
     assert "Interpreters: bash (default)" not in adjusted["description"]
-    assert "on this Windows computer powershell (default)" in adjusted["description"]
-    assert "on remote hosts bash (default)" in adjusted["description"]
+    assert "on Windows hosts powershell (default)" in adjusted["description"]
+    assert "on Linux and macOS hosts bash (default)" in adjusted["description"]
     assert adjusted["input_schema"]["properties"]["interpreter"]["description"] == (
-        "Interpreter (default: powershell on this Windows computer, bash on remote hosts)")
+        "Interpreter (default: powershell on Windows hosts, bash on Linux and macOS hosts)")
     assert run_script["input_schema"]["properties"]["interpreter"]["description"] == (
         "Interpreter (default: bash)")  # Linux's own definition is untouched
     assert wx.apply_shell_contracts([adjusted]) == [adjusted]

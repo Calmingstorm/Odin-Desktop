@@ -288,6 +288,7 @@ class ComputerBindingService:
         self._closed = False
         self._startup_error = None
         self._x11_ready = False
+        self._keyboard_blocker = None
         self._probe_backend = None
         self._native_reason = "computer_not_started"
         self._bindings = contextvars.ContextVar("desktop_computer_management", default=None)
@@ -319,10 +320,13 @@ class ComputerBindingService:
         reason = (self._startup_error or ("computer_closed" if self._closed else
                   "computer_disabled" if not enabled or running and not active else
                   "computer_not_started" if not running else self._native_reason))
-        return {"management_available": running,
-                "foreground_available": available, "native_qualified": False,
-                "input_supported": available, "dispatch": "x11" if available else "none",
-                "reason": "available_on_x11" if available else reason}
+        status = {"management_available": running,
+                  "foreground_available": available, "native_qualified": False,
+                  "input_supported": available, "dispatch": "x11" if available else "none",
+                  "reason": "available_on_x11" if available else reason}
+        if available and self._keyboard_blocker:
+            status["keyboard_blocker"] = self._keyboard_blocker
+        return status
 
     async def _prepare_x11(self, enabled):
         """Probe only metadata/capabilities, never pixels, focus, or input.
@@ -332,6 +336,7 @@ class ComputerBindingService:
         before publication. Session settings are runtime-only, not persisted.
         """
         self._x11_ready = False
+        self._keyboard_blocker = None
         if self._probe_backend is not None:
             self._native_reason = "x11_probe_cleanup_unverified"
             return
@@ -388,6 +393,12 @@ class ComputerBindingService:
             integration.settings = runtime
             if self._backend_factory is None:
                 self.controller.backend_factory = integration._backend
+            # The attached worker checks its own libraries. Keep only this fixed
+            # advisory, never a loader diagnostic or a veto on pointer use.
+            limits = result.get("input_limits")
+            if (isinstance(limits, dict)
+                    and limits.get("keyboard_blocker") == "libxkbcommon_x11_missing"):
+                self._keyboard_blocker = "libxkbcommon_x11_missing"
             self._x11_ready = True
             self._native_reason = "available_on_x11"
         except Exception:

@@ -21,6 +21,7 @@ from src.tools.autonomous_loop import LoopIterationResult
 from src.tools.command_shell import CommandOutput, CommandUnavailable
 from src.tools.execution_outcome import ToolFailure, ToolSuccess
 from src.tools.output_delivery import DeliveredOutput, RankedOutput
+from src.tools.windows_host.calls import WindowsCall, WindowsRead
 
 INSTANCES = [
     RankedOutput("two hits", matches=("first body", "second body"), recovery_required=False),
@@ -33,6 +34,8 @@ INSTANCES = [
     LoopIterationResult("failed", is_error=True, failure_class="LLMError"),
     ChatText("hi", model="m", input_tokens=3, output_tokens=2, reasoning_tokens=1,
              account_key="acct"),
+    WindowsCall("Get-Date", (("run_once", None),), {"text": "Get-Date"}, watch=True),
+    WindowsRead("the read's text", 100),
 ]
 
 
