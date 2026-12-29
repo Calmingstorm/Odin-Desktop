@@ -6,6 +6,63 @@
 //
 // The zone is a parameter so tests can fix one; the app uses the computer's own.
 
+// As in Odin's schedule-time.js, suggest current tzdata names even on Chromium
+// versions that still use old ones. Never rewrite somebody's saved zone.
+const RENAMED_ZONES: Record<string, string> = {
+  'Africa/Asmera': 'Africa/Asmara',
+  'America/Buenos_Aires': 'America/Argentina/Buenos_Aires',
+  'America/Catamarca': 'America/Argentina/Catamarca',
+  'America/Cordoba': 'America/Argentina/Cordoba',
+  'America/Godthab': 'America/Nuuk',
+  'America/Indianapolis': 'America/Indiana/Indianapolis',
+  'America/Jujuy': 'America/Argentina/Jujuy',
+  'America/Louisville': 'America/Kentucky/Louisville',
+  'America/Mendoza': 'America/Argentina/Mendoza',
+  'Asia/Calcutta': 'Asia/Kolkata',
+  'Asia/Katmandu': 'Asia/Kathmandu',
+  'Asia/Rangoon': 'Asia/Yangon',
+  'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+  'Atlantic/Faeroe': 'Atlantic/Faroe',
+  'Europe/Kiev': 'Europe/Kyiv',
+  'Pacific/Enderbury': 'Pacific/Kanton',
+  'Pacific/Ponape': 'Pacific/Pohnpei',
+  'Pacific/Truk': 'Pacific/Chuuk'
+}
+const currentZoneName = (name: string): string => RENAMED_ZONES[name] ?? name
+
+export function browserTimeZone(): string {
+  const name = Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  return /^[A-Z]/.test(name) && name !== 'Etc/Unknown' ? currentZoneName(name) : ''
+}
+
+export function timeZoneNames(): string[] {
+  const known = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone').map(currentZoneName).sort() : []
+  return [...new Set(['UTC', ...known])]
+}
+
+/** Core has already applied its zone rules to the preview. Keep the offset,
+ * including both copies of a repeated hour, even when Chromium lacks the zone. */
+export function previewTime(iso: string): string {
+  return iso.replace('T', ' ').replace(/([+-]\d\d:\d\d|Z)$/, (_, offset) => offset === 'Z' ? ' UTC' : ` UTC${offset}`)
+}
+
+/** Stored runs are instants, not previews. Use the schedule's clock for cron
+ * and the computer's clock for other kinds, as in their respective editors. */
+export function scheduleTime(iso: string, row: { cron?: string | null; timezone?: string | null }): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  if (!row.cron) return date.toLocaleString()
+  if (!/(?:Z|[+-]\d\d:\d\d)$/.test(iso)) return iso
+  const show = (timeZone: string): string => date.toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone, timeZoneName: 'longOffset'
+  })
+  try {
+    return show(row.timezone || 'UTC')
+  } catch {
+    return `${show('UTC')} UTC`
+  }
+}
+
 /** Minutes behind UTC at an instant, as Date.getTimezoneOffset() counts them. */
 export interface Zone {
   offsetMinutes(ms: number): number

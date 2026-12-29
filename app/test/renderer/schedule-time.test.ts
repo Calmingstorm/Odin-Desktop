@@ -1,6 +1,28 @@
 // Local wall clock to instant, with the daylight-saving cases explicit, in fixed zones rather than the machine's.
-import { describe, expect, it } from 'vitest'
-import { analyzeLocalDateTime, localWallClock, offsetLabel, type Zone } from '../../src/renderer/src/schedule-time'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { analyzeLocalDateTime, browserTimeZone, localWallClock, offsetLabel, scheduleTime, timeZoneNames, type Zone } from '../../src/renderer/src/schedule-time'
+
+describe('cron clocks', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('offers UTC and unique current names, and does not suggest an unidentified system zone', () => {
+    vi.spyOn(Intl, 'supportedValuesOf').mockReturnValue(['Asia/Calcutta', 'Asia/Kolkata', 'UTC'])
+    expect(timeZoneNames()).toEqual(['UTC', 'Asia/Kolkata'])
+    const resolved = Intl.DateTimeFormat().resolvedOptions()
+    const clock = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+    for (const timeZone of ['', '+05:30', 'Etc/Unknown']) {
+      clock.mockReturnValue({ ...resolved, timeZone })
+      expect(browserTimeZone()).toBe('')
+    }
+  })
+
+  it('labels UTC fallback if the computer lacks a saved zone, without guessing an ambiguous or damaged timestamp', () => {
+    const row = { cron: '0 8 * * *', timezone: 'Missing/Zone' }
+    const instant = '2027-03-03T08:30:45+00:00'
+    expect(scheduleTime(instant, row)).toBe(`${scheduleTime(instant, { cron: row.cron })} UTC`)
+    for (const stored of ['invalid', '2027-03-03T08:30:45']) expect(scheduleTime(stored, row)).toBe(stored)
+  })
+})
 
 // New York in 2026: EDT (UTC-4) from 8 March 07:00 UTC to 1 November 06:00 UTC, EST (UTC-5) otherwise.
 const START = Date.UTC(2026, 2, 8, 7)

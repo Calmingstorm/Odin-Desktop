@@ -696,7 +696,7 @@ export interface PublicKeyInfo {
   restart_pending: boolean
 }
 
-export type ScheduleAction = 'reminder' | 'check' | 'workflow' | 'webhook'
+export type ScheduleAction = 'reminder' | 'check' | 'workflow' | 'webhook' | 'digest'
 
 /** One schedule, in the shape of Odin's GET /api/schedules. */
 export interface ScheduleRow {

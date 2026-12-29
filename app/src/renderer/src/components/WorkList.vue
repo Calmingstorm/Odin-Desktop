@@ -44,6 +44,16 @@ function retryAt(item: WorkItem): unknown {
 const remaining = useRetryClock(() => groups.value.flatMap((group) => group.items.map(retryAt)))
 const retrySeconds = (item: WorkItem): number => remaining(retryAt(item))
 
+function taskProgress(item: WorkItem): string {
+  if (item.kind !== 'task' && item.kind !== 'workflow') return ''
+  const { progress, results, steps, current_step: current } = details(item)
+  if (isActive(item) && typeof steps === 'number' && steps > 0 && results === steps) return 'Finishing…'
+  if (typeof progress === 'string' && progress.trim()) return progress.trim()
+  if (typeof steps !== 'number' || steps < 1) return ''
+  if (isActive(item) && typeof current === 'number') return `Step ${current + 1} of ${steps}`
+  return typeof results === 'number' ? `${results} of ${steps} steps reported` : ''
+}
+
 /** Display only actual user-facing output, never recursively print the manager record. */
 function output(item: WorkItem): Array<{ label: string; text: string }> {
   const detail = details(item)
@@ -247,6 +257,8 @@ async function open(conversationId: string, event: MouseEvent): Promise<void> {
           Open conversation {{ titleOf(item.conversation_id) }}
         </button>
       </div>
+      <p v-if="item.kind === 'loop' && !isActive(item) && typeof details(item).end_notice === 'string'" class="work-output">{{ details(item).end_notice }}</p>
+      <p v-if="taskProgress(item)" class="work-output"><strong>Progress:</strong> {{ taskProgress(item) }}</p>
       <p v-for="value in output(item)" :key="value.label" class="work-output"><strong>{{ value.label }}:</strong> {{ value.text }}</p>
       <p v-if="unknownOutcome(item)" class="work-note">The outcome is not confirmed.</p>
       <p v-if="intakeNote(item)" class="work-note">{{ intakeNote(item) }}</p>

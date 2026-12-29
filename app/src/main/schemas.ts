@@ -485,7 +485,7 @@ export const MANAGEMENT_SCHEMAS: Record<ManagementMethod, z.ZodType> = {
   schedulesList: empty,
   // A new schedule names its action; a change names the schedule, and its action stays what it was.
   schedulesSave: z.union([
-    z.object({ ...scheduleFields, action: z.enum(['reminder', 'check', 'workflow', 'webhook']).optional() }).strict(),
+    z.object({ ...scheduleFields, action: z.enum(['reminder', 'check', 'workflow', 'webhook', 'digest']).optional() }).strict(),
     z.object({ ...scheduleFields, id: scheduleId, paused: z.boolean().optional() }).strict()
   ]),
   schedulesDelete: z.object({ id: scheduleId }).strict(),

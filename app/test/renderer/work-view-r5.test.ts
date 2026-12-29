@@ -32,6 +32,9 @@ beforeEach(async () => {
   await flush()
   view.root.button('New schedule').fire('click')
   await flush()
+  // Exercise the same blank-zone create and receipt paths on every computer.
+  control('input', (h) => h.props.list === 'zones').type('')
+  await flush()
 })
 
 afterEach(() => { view?.unmount(); vi.useRealTimers() })

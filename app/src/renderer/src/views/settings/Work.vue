@@ -6,8 +6,8 @@ import WebhookIngress from '../../components/WebhookIngress.vue'
 import OutboundWebhooks from '../../components/OutboundWebhooks.vue'
 import { ask } from '../../dialog'
 import { ACTIONS, blankForm, buildSave, formFor, REPORT_FORMATS, WEBHOOK_METHODS, type ScheduleForm } from '../../schedule-form'
-import { analyzeLocalDateTime } from '../../schedule-time'
-import { scheduleRecovery, scheduleRunLabel } from '../../schedule-observations'
+import { analyzeLocalDateTime, browserTimeZone, previewTime, scheduleTime, timeZoneNames } from '../../schedule-time'
+import { scheduleEnded, scheduleNext, scheduleRecovery, scheduleRunLabel } from '../../schedule-observations'
 import { state } from '../../store'
 import { management } from '../../stores/management'
 import { settings } from '../../stores/settings'
@@ -24,7 +24,7 @@ onMounted(loadSchedules)
 const RUNNING: WorkKind[] = ['agent', 'task', 'loop', 'process', 'workflow']
 /** The tools Odin's scheduler runs as checks; the core says so if that changes. */
 const CHECK_TOOLS = ['run_command', 'run_command_multi', 'run_script']
-const ZONES: string[] = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('timeZone') ?? []
+const ZONES = timeZoneNames()
 
 const editing = ref<{ form: ScheduleForm; original: ScheduleRow | null } | null>(null)
 const scheduleDialog = ref<HTMLDialogElement | null>(null)
@@ -62,15 +62,8 @@ const more = computed(() => settingsFields('work', 'more-options').flatMap((entr
 }))
 const formKey = computed(() => (editing.value?.original ? `schedule:${editing.value.original.id}` : 'schedule:new'))
 
-/** Odin's own time zone (Settings → General), which a new schedule starts in. */
-const odinZone = computed(() => {
-  const zone = settings.meta?.fields.find((field) => field.path === 'timezone')?.desired
-  return typeof zone === 'string' ? zone : ''
-})
-
 function startNew(): void {
-  // A cron without a zone runs on UTC; a new one starts in Odin's zone, as Odin's own schedules do.
-  editing.value = { form: { ...blankForm(), channel_id: state.activeId ?? '', cron_timezone: odinZone.value }, original: null }
+  editing.value = { form: { ...blankForm(), channel_id: state.activeId ?? '', cron_timezone: browserTimeZone() }, original: null }
   formError.value = ''
 }
 
@@ -106,12 +99,15 @@ async function save(): Promise<void> {
   })
 }
 
-let cronTimer: ReturnType<typeof setTimeout> | undefined
 watch(
   () => [editing.value?.form.timing, editing.value?.form.cron, editing.value?.form.cron_timezone] as const,
-  ([timing, cron, zone]) => {
-    clearTimeout(cronTimer)
-    if (timing === 'cron') cronTimer = setTimeout(() => void checkCron(cron ?? '', zone ?? ''), 400)
+  ([timing, cron, zone], _, onCleanup) => {
+    if (timing !== 'cron' || !cron?.trim()) return
+    const timer = setTimeout(() => void checkCron(cron, zone), 400)
+    onCleanup(() => {
+      clearTimeout(timer)
+      void checkCron('') // invalidate even a reply still in flight when the editor closes
+    })
   }
 )
 /** The preview belongs to the form only while both its cron and its zone are the form's. */
@@ -130,10 +126,6 @@ function conversationTitle(id: string): string | null {
 function when(row: ScheduleRow): string {
   if (row.cron) return `${row.cron}, ${row.timezone ? `${row.timezone} time` : 'UTC'}`
   return row.run_at ? `once, ${new Date(row.run_at).toLocaleString()}` : 'on a trigger'
-}
-
-function at(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleString() : ''
 }
 
 function reportsTo(row: ScheduleRow): string {
@@ -175,11 +167,11 @@ async function remove(row: ScheduleRow): Promise<void> {
           <span v-if="row.inert_reason" class="state-chip failed">Inert</span>
           <span v-else-if="row.recovery_required" class="state-chip failed">Recovery required</span>
           <span v-else-if="row.paused" class="state-chip disabled">Paused</span>
+          <span v-else-if="scheduleEnded(row)" class="state-chip disabled">Ended</span>
           <span v-else class="state-chip connected">Active</span>
           <span v-if="(row.consecutive_failures ?? 0) > 0" class="state-chip failed">Failing ×{{ row.consecutive_failures }}</span>
-          <span v-if="row.retry_at" class="state-chip">Retrying</span>
           <span class="manage-actions">
-            <button v-if="!row.inert_reason" class="ghost" :aria-label="`${row.paused ? 'Resume' : 'Pause'} schedule ${row.description}`" :disabled="management.busy[`schedule:${row.id}`]" @click="setPaused(row, !row.paused)">
+            <button v-if="!row.inert_reason && !scheduleEnded(row)" class="ghost" :aria-label="`${row.paused ? 'Resume' : 'Pause'} schedule ${row.description}`" :disabled="management.busy[`schedule:${row.id}`]" @click="setPaused(row, !row.paused)">
               {{ row.paused ? 'Resume' : 'Pause' }}
             </button>
             <button class="ghost" :aria-label="`Run now schedule ${row.description}`" :disabled="Boolean(row.inert_reason) || management.busy[`schedule:${row.id}`]" @click="runNow(row)">Run now</button>
@@ -190,8 +182,8 @@ async function remove(row: ScheduleRow): Promise<void> {
           </span>
         </div>
         <p class="manage-desc">
-          {{ when(row) }}<template v-if="row.next_run">. Next: {{ at(row.next_run) }}</template
-          ><template v-if="row.last_run">. Last ran {{ at(row.last_run) }}{{ row.last_error ? ', and failed' : '' }}</template>. {{ reportsTo(row) }}.
+          {{ when(row) }}. {{ scheduleNext(row) }}
+          <template v-if="row.last_run">Last ran {{ scheduleTime(row.last_run, row) }}{{ row.last_error ? ', and failed' : '' }}. </template>{{ reportsTo(row) }}.
         </p>
         <div v-if="row.inert_reason" class="warn">
           {{ row.inert_reason }}
@@ -204,7 +196,7 @@ async function remove(row: ScheduleRow): Promise<void> {
         <table v-if="historyOpen[row.id]" :id="`schedule-runs-${row.id}`" :aria-label="`Runs for schedule ${row.description}`" class="runs">
           <tbody>
             <tr v-for="(run, index) in schedules.history[row.id] ?? []" :key="index">
-              <td>{{ at(run.timestamp) }}</td>
+              <td>{{ scheduleTime(run.timestamp, row) }}</td>
               <td :class="run.status === 'success' ? 'ok' : run.status === 'failure' ? 'bad' : ''">{{ scheduleRunLabel(run) }}</td>
               <td>{{ (run.duration_ms / 1000).toFixed(1) }} s</td>
               <td class="wrap">{{ run.error ?? '' }}</td>
@@ -258,12 +250,14 @@ async function remove(row: ScheduleRow): Promise<void> {
       </template>
       <template v-if="f.timing === 'cron'">
         <label class="field-input">Cron <input v-model="f.cron" :aria-invalid="errorField === 'cron' || previewErrorField === 'cron' ? 'true' : undefined" :aria-describedby="errorField === 'cron' ? 'schedule-form-error' : previewErrorField === 'cron' ? 'schedule-cron-error' : undefined" placeholder="0 9 * * 1-5" spellcheck="false" /></label>
-        <label class="field-input">Time zone <input v-model="f.cron_timezone" list="zones" placeholder="UTC" :aria-invalid="previewErrorField === 'cron_timezone' ? 'true' : undefined" :aria-describedby="previewErrorField === 'cron_timezone' ? 'schedule-cron-error' : undefined" /></label>
+        <label class="field-input">Time zone <input v-model="f.cron_timezone" list="zones" placeholder="UTC" autocomplete="off" spellcheck="false" :aria-invalid="previewErrorField === 'cron_timezone' ? 'true' : undefined" :aria-describedby="previewErrorField === 'cron_timezone' ? 'schedule-cron-error' : 'schedule-zone-hint'" /></label>
         <datalist id="zones"><option v-for="z in ZONES" :key="z" :value="z" /></datalist>
+        <p id="schedule-zone-hint" class="manage-desc">New schedules start with this computer's time zone. {{ f.cron_timezone.trim() ? 'Clear the time zone to use UTC.' : 'With no time zone, the schedule runs on UTC.' }}</p>
         <p v-if="cronPreview?.error" id="schedule-cron-error" class="warn" role="status">{{ cronPreview.error }}</p>
-        <p v-else-if="cronPreview?.next_runs.length" class="manage-desc">
-          Next: {{ cronPreview.next_runs.slice(0, 3).map((r) => at(r)).join(', ') }}
-        </p>
+        <div v-else-if="cronPreview?.next_runs.length" class="manage-desc" role="status">
+          Next: {{ cronPreview.timezone || 'UTC' }}<template v-if="cronPreview.next_runs.length < 5"> ({{ cronPreview.next_runs.length }} {{ cronPreview.next_runs.length === 1 ? 'run' : 'runs' }} remaining)</template>
+          <div v-for="run in cronPreview.next_runs" :key="run">{{ previewTime(run) }}</div>
+        </div>
       </template>
       <template v-else-if="f.timing === 'once'">
         <label class="field-input">At, on this computer's clock <input v-model="f.run_at" :aria-invalid="errorField === 'run_at' || localTime?.state === 'nonexistent' ? 'true' : undefined" :aria-describedby="errorField === 'run_at' ? 'schedule-form-error' : localTime?.state === 'nonexistent' ? 'schedule-time-error' : undefined" type="datetime-local" step="1" /></label>
