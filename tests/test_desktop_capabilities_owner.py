@@ -204,11 +204,11 @@ ODIN_V4_23_0_SHA256 = {
 ODIN_V4_20_0_TRY_TOOL_SHA256 = (
     "f76331f23d484cdf215a29bfe7bc898069ba8d3252f5535bf4da4bcfed38d528")
 
-# Desktop 1.14.0: Windows SSH, remote job identity and Sound risk levels.
-# Whole files, SHA-256 of `git show v4.46.1:src/tools/<name>` in Odin.
-ODIN_V4_46_1_SHA256 = {
-    "ssh.py": "a67161108d75cceea4fd36085aec440a745d267fa0ed341cdb679993e83f8e46",
-    "process_manager.py": "64345aa917c73094adedfe2d41eb0ab7211fd1faee13cc6e84049a7be8daadf6",
+# Desktop 1.14.1: remote input and Linux child preference, whole Odin files.
+ODIN_V4_46_3_SHA256 = {
+    "ssh.py": "af605d5d30d0735bb3816b334ba025a114cdcd0b9f81da808884056d5ebd63ab",
+    "process_manager.py": "fc4f4924b0bbac590892090dc580020e6ff20b175d1ae86e8b01cf903e1a6180",
+    "local_supervisor_worker.py": "cb18ac7e947e853ba5f175f9b5a869fc31ce37710ca25532daa14f23244fe199",
     "execution_outcome.py": "f89ba13d40609be0522b9a43ebc2b5b8d774a2ebc24110176fd92c20f3980c38",
     "risk_classifier.py": "57db0fe5f81d78b3529291c0fadb02abb6181ef9b96ba5bd7845ab66d217b0c0",
 }
@@ -221,7 +221,7 @@ ODIN_V4_33_0_TRY_TOOL_SHA256 = (
 def test_common_classifier_functions_remain_byte_identical():
     root = Path(__file__).resolve().parents[1]
     current = (root / "src/tools/risk_classifier.py").read_bytes()
-    assert hashlib.sha256(current).hexdigest() == ODIN_V4_46_1_SHA256["risk_classifier.py"]
+    assert hashlib.sha256(current).hexdigest() == ODIN_V4_46_3_SHA256["risk_classifier.py"]
 
 
 def test_the_remote_coordinator_is_odin_v4_21_0_byte_for_byte():
@@ -243,9 +243,9 @@ def test_common_safety_primitives_byte_identical():
             current = (root / "src/tools" / name).read_bytes()
             assert hashlib.sha256(current).hexdigest() == ODIN_V4_19_2_LOCAL_SUPERVISOR_SHA256
             continue
-        if name in ODIN_V4_46_1_SHA256:
+        if name in ODIN_V4_46_3_SHA256:
             current = (root / "src/tools" / name).read_bytes()
-            assert hashlib.sha256(current).hexdigest() == ODIN_V4_46_1_SHA256[name], name
+            assert hashlib.sha256(current).hexdigest() == ODIN_V4_46_3_SHA256[name], name
             continue
         if name in ODIN_V4_21_0_SHA256:
             current = (root / "src/tools" / name).read_bytes()
