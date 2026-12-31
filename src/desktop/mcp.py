@@ -100,6 +100,10 @@ class MCPDispatchBinding:
         target = self.target
         return target is not None and target.has_tool(published_name)
 
+    def tool_source(self, published_name):
+        target = self.target
+        return target.tool_source(published_name) if target is not None else None
+
     async def execute(self, published_name, arguments):
         target = self.target
         if target is None:

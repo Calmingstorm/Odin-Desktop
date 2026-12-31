@@ -45,6 +45,7 @@ from ..background_task import (
     create_task_id,
     run_background_task,
 )
+from ..mcp_dispatch import ToolSources, bind_sources
 
 if TYPE_CHECKING:
     from ...agents.manager import AgentManager
@@ -858,6 +859,9 @@ class AgentTaskTools:
             requester=message.owner_id,
             requester_id=message.owner_id,
             current_tools=self._tool_catalog.merged_definitions if nested_validated else None,
+            sources=ToolSources.capture(
+                self, (step["tool_name"] for step in steps), "this task was created"
+            ),
         )
         background = self._background_admission.register_background(
             message, "task", uuid4().hex, description
@@ -1480,6 +1484,8 @@ class AgentTaskTools:
             self._get_config(),
         )
 
+        agent_sources: ToolSources | None = None
+
         def _live_agent_tools() -> list[dict]:
             # Freshness at request assembly (MCP P3): dynamic tools (MCP) can
             # publish/unpublish mid-flight, so every newly assembled request
@@ -1504,7 +1510,7 @@ class AgentTaskTools:
             *,
             generation_state: dict,
         ) -> dict:
-            nonlocal agent_audio_provider
+            nonlocal agent_audio_provider, agent_sources
             # ONE capture per logical generation: client, model, effort, and
             # budget snapshot are resolved together on the FIRST attempt and
             # reused verbatim by every rescue retry (R2 frozen-generation
@@ -1527,6 +1533,7 @@ class AgentTaskTools:
             client = plan["client"]
             agent_audio_provider = plan["provider"]
             live_tools = _live_agent_tools()
+            agent_sources = ToolSources.capture(self, (t["name"] for t in live_tools))
             if agent_audio_provider != "codex":
                 live_tools = [tool for tool in live_tools if tool["name"] != "analyze_audio"]
             resp = await self._agent_generate(
@@ -1606,12 +1613,10 @@ class AgentTaskTools:
                 pass
             provider_token = consumer_provider.set(agent_audio_provider)
             try:
-                result = await self._tool_loop.dispatch_loop_tool(
-                    tool_name,
-                    tool_input,
-                    background,
-                    user_id,
-                )
+                with bind_sources(agent_sources):
+                    result = await self._tool_loop.dispatch_loop_tool(
+                        tool_name, tool_input, background, user_id,
+                    )
             finally:
                 consumer_provider.reset(provider_token)
             if isinstance(result, ToolResult):
