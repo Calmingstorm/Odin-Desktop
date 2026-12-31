@@ -31,6 +31,57 @@ def bus_address(monkeypatch):
         daemon.stderr.close()
 
 
+@pytest.mark.parametrize("unit", [
+    rb"app-odin\x2ddesktop-1.scope",
+    rb"app-odin\x2ddesktop@autostart.service",
+    rb"app-odin\x2ddesktop@1234.service",
+])
+async def test_core_oom_scope_on_private_bus(bus_address, monkeypatch, unit):
+    from src.desktop.oom_scope import protect_core
+
+    bus = await MessageBus(bus_address=bus_address).connect()
+    calls = []
+
+    def manager(message):
+        if message.member == "StartTransientUnit":
+            calls.append(message)
+            return Message.new_method_return(message, "o", ["/job/1"])
+
+    bus.add_message_handler(manager)
+    try:
+        await bus.request_name("org.freedesktop.systemd1")
+        group = b"0::/user.slice/user-1.slice/user@1.service/app.slice/" + unit
+        monkeypatch.setattr(Path, "read_bytes", lambda self: group)
+        await protect_core()
+        call, = calls
+        assert call.interface == "org.freedesktop.systemd1.Manager"
+        assert call.path == "/org/freedesktop/systemd1"
+        assert call.signature == "ssa(sv)a(sa(sv))"
+        name, mode, properties, aux = call.body
+        assert (name, mode, aux) == (f"app-odin-core-{os.getpid()}.scope", "fail", [])
+        assert {key: value.value for key, value in properties} == {
+            "Slice": "app.slice", "OOMPolicy": "continue", "PIDs": [os.getpid()],
+        }
+        group = b"0::/user.slice/app.slice/app-terminal-1.scope"
+        await protect_core()
+        group = b"0::/system.slice/example.service"
+        await protect_core()
+        assert len(calls) == 1
+    finally:
+        bus.disconnect()
+
+
+async def test_core_oom_scope_unavailable_is_not_fatal(monkeypatch):
+    from src.desktop.oom_scope import protect_core
+
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    await protect_core()
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/test-bus")
+    group = b"0::/user.slice/app.slice/app-odin-desktop-1.scope"
+    monkeypatch.setattr(Path, "read_bytes", lambda self: group)
+    await protect_core()
+
+
 async def until(predicate):
     async with asyncio.timeout(3):
         while not predicate():

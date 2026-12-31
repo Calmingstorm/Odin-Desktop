@@ -319,7 +319,7 @@ MACOS_OVERRIDE_SOURCES = {
     "src/tools/risk_classifier.py:CommandGovernor.check":
         "24740ff045379a0076cf71b7f2d7b39e130ca1b62958f2616d254f8aac5dc4d7",
     "src/tools/local_supervisor_worker.py":
-        "89cc24e74d3ef527e88a4d18b7f8898b11b03c8097630545e41b9e834ecd8865",
+        "cb18ac7e947e853ba5f175f9b5a869fc31ce37710ca25532daa14f23244fe199",
     "src/tools/handlers/files_docs.py:FilesDocsTools._handle_apply_patch":
         "471c84d90d4dfd6855fb57bc2f5be41d35575a958201779e6d43d08bda0d5e98",
 }
