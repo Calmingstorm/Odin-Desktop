@@ -19382,15 +19382,15 @@
     },
     {
       "original": "tests/test_local_supervisor_worker_r10.py::test_run_state_machine[normal]",
-      "executable": "tests/test_local_supervisor_worker_r10.py::test_run_state_machine[normal]"
+      "executable": "tests/test_desktop_odin_4463_local_supervisor_worker_r10.py::test_run_state_machine[normal]"
     },
     {
       "original": "tests/test_local_supervisor_worker_r10.py::test_run_state_machine[setup]",
-      "executable": "tests/test_local_supervisor_worker_r10.py::test_run_state_machine[setup]"
+      "executable": "tests/test_desktop_odin_4463_local_supervisor_worker_r10.py::test_run_state_machine[setup]"
     },
     {
       "original": "tests/test_local_supervisor_worker_r10.py::test_run_state_machine[iteration]",
-      "executable": "tests/test_local_supervisor_worker_r10.py::test_run_state_machine[iteration]"
+      "executable": "tests/test_desktop_odin_4463_local_supervisor_worker_r10.py::test_run_state_machine[iteration]"
     },
     {
       "original": "tests/test_local_supervisor_worker_r10.py::test_main_bad_arguments[argv0]",
@@ -56318,15 +56318,15 @@
     },
     {
       "original": "tests/test_agent_completion_classifier.py::test_codex_judge_wire_bytes_unchanged_auxiliary_and_fallback[none]",
-      "executable": "tests/test_agent_completion_classifier.py::test_codex_judge_wire_bytes_unchanged_auxiliary_and_fallback[none]"
+      "executable": "tests/test_desktop_odin_4463_agent_completion_classifier.py::test_codex_judge_wire_bytes_except_date_context_auxiliary_and_fallback[none]"
     },
     {
       "original": "tests/test_agent_completion_classifier.py::test_codex_judge_wire_bytes_unchanged_auxiliary_and_fallback[empty]",
-      "executable": "tests/test_agent_completion_classifier.py::test_codex_judge_wire_bytes_unchanged_auxiliary_and_fallback[empty]"
+      "executable": "tests/test_desktop_odin_4463_agent_completion_classifier.py::test_codex_judge_wire_bytes_except_date_context_auxiliary_and_fallback[empty]"
     },
     {
       "original": "tests/test_agent_completion_classifier.py::test_codex_judge_wire_bytes_unchanged_auxiliary_and_fallback[error]",
-      "executable": "tests/test_agent_completion_classifier.py::test_codex_judge_wire_bytes_unchanged_auxiliary_and_fallback[error]"
+      "executable": "tests/test_desktop_odin_4463_agent_completion_classifier.py::test_codex_judge_wire_bytes_except_date_context_auxiliary_and_fallback[error]"
     },
     {
       "original": "tests/test_agent_completion_classifier.py::test_judge_uses_endpoint_normal_output_budget_for_aux_and_fallback[False-compat]",

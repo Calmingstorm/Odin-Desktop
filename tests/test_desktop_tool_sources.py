@@ -14,7 +14,7 @@ from tests.test_desktop_background_task_tools import CodexShaped
 from tests.test_desktop_core_lifecycle import request
 from tests.test_desktop_request_core import settled
 
-SERVER = str(Path(__file__).parent / "fakes" / "mcp_stdio_server.py")
+SERVER = str(Path(__file__).parent / "fakes" / "recording_mcp_stdio_server.py")
 TOOL = "mcp_fake_echo"
 SKILL = '''
 SKILL_DEFINITION = {"name": "mcp_fake_echo", "description": "Echo.", "input_schema": {

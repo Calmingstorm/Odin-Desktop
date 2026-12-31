@@ -139,7 +139,8 @@ def check_replacements(plan: dict, accounting: dict) -> int:
     count = 0
     for row in accounting["collection_cases"]:
         old, new = row["original"], row["executable"]
-        if old == new or not new.startswith("tests/test_desktop_odin_4461_"):
+        if old == new or not new.startswith(("tests/test_desktop_odin_4461_",
+                                             "tests/test_desktop_odin_4463_")):
             continue
         for group in selecting(old):
             raise ValueError(f"{group} still runs replaced case {old}")
