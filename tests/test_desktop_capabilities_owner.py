@@ -208,7 +208,8 @@ ODIN_V4_20_0_TRY_TOOL_SHA256 = (
 ODIN_V4_46_3_SHA256 = {
     "ssh.py": "af605d5d30d0735bb3816b334ba025a114cdcd0b9f81da808884056d5ebd63ab",
     "process_manager.py": "fc4f4924b0bbac590892090dc580020e6ff20b175d1ae86e8b01cf903e1a6180",
-    "local_supervisor_worker.py": "cb18ac7e947e853ba5f175f9b5a869fc31ce37710ca25532daa14f23244fe199",
+    "local_supervisor_worker.py":
+        "cb18ac7e947e853ba5f175f9b5a869fc31ce37710ca25532daa14f23244fe199",
     "execution_outcome.py": "f89ba13d40609be0522b9a43ebc2b5b8d774a2ebc24110176fd92c20f3980c38",
     "risk_classifier.py": "57db0fe5f81d78b3529291c0fadb02abb6181ef9b96ba5bd7845ab66d217b0c0",
 }

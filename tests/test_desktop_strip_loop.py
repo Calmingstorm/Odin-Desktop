@@ -644,7 +644,8 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
     # Undo exactly the 4.46.3 source bindings before replaying earlier carries.
     bindings = {
         "_call_loop_llm": (
-            '            st.sources = ToolSources.capture(self, (t["name"] for t in st.tools or ()))\n',
+            '            st.sources = ToolSources.capture(self, '
+            '(t["name"] for t in st.tools or ()))\n',
             ""),
         "run_autonomous": (
             "            with bind_sources(st.sources):\n"
@@ -657,7 +658,8 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
         "_dispatch_loop_tool_captured": (
             "        sources = loop_sources.get()\n"
             "        if sources and tool_name in sources.routes:\n"
-            "            refusal = sources.refusal(tool_name, self._skill_manager, self._mcp_manager)\n"
+            "            refusal = sources.refusal(tool_name, self._skill_manager, "
+            "self._mcp_manager)\n"
             "            if refusal is not None:\n"
             "                return refusal\n", ""),
     }
