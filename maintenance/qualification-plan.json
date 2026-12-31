@@ -1820,6 +1820,7 @@
         "tests/test_desktop_odin_4463_local_supervisor_worker_r10.py",
         "tests/test_desktop_odin_4463_mcp_transport_stdio.py",
         "tests/test_desktop_oom.py",
+        "tests/test_desktop_phase2_plan.py",
         "tests/test_desktop_session_end.py",
         "tests/test_desktop_short_job_budgets.py",
         "tests/test_desktop_tool_sources.py"
