@@ -11,7 +11,7 @@ from typing import Any
 
 from ruamel.yaml.nodes import MappingNode, SequenceNode
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
-from ruamel.yaml.tokens import AliasToken, BlockEntryToken, FlowEntryToken, TagToken
+from ruamel.yaml.tokens import BlockEntryToken, FlowEntryToken, TagToken
 
 from .schema import _ENV_PLACEHOLDER
 from .webhook_text import _content_end, _entry, _implicit_null, _render, _source_nodes, _yaml
@@ -25,7 +25,7 @@ class CollectionText:
         self.root = _source_nodes(masked, tokens)
         self.dashes = [t.start_mark for t in tokens if isinstance(t, BlockEntryToken)]
         self.commas = [t.start_mark.index for t in tokens if isinstance(t, FlowEntryToken)]
-        self.has_references = any(isinstance(t, (AliasToken, TagToken)) for t in tokens)
+        self.has_tags = any(isinstance(t, TagToken) for t in tokens)
         self.edits: list[tuple[int, int, str]] = []
         self.additions: dict[Any, dict] = {}
         self.removals: dict[Any, set] = {}
@@ -265,8 +265,8 @@ class CollectionText:
                 self.edits.append((start, end, replacement))
 
     def result(self) -> str:
-        if self.has_references:
-            raise ValueError("use the round-trip writer for aliases and tags")
+        if self.has_tags:
+            raise ValueError("use the round-trip writer for tags")
         text = self.text
         for parent, keys in self.removals.items():
             self._remove_entries(parent, keys)
