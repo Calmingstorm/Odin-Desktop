@@ -1,6 +1,6 @@
 // Real client-compiled SFC + real draft store. Browser geometry is proved separately.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { flush, Host, mount, type Mounted } from './component-host'
 
 let mounted: Mounted
@@ -118,15 +118,72 @@ describe('compiled growing Composer', () => {
     await type('/status'); await (mounted.setup.submit as () => Promise<void>)(); await flush()
     expect(dispatch).toHaveBeenCalledOnce(); expect(field().value).toBe(''); expect(field().style.height).toBe('38px')
   })
-  it('retains Steer/Queue and Stop labels/routing while growing', async () => {
+  it('uses the configured shortcuts for click and Enter without changing the next send', async () => {
+    Object.assign(window, { localStorage: { setItem: vi.fn() } })
+    const { saveEnterMode } = await import('../../src/renderer/src/composer-shortcuts')
+    expect(mounted.root.named('Send').props.title).toContain('While working: Enter to steer · Ctrl+Enter to queue')
     state.views.c1 = { running: { request_id: 'r1', generation: 1 } }; await flush()
-    await type('guidance\nmore'); expect(mounted.root.named('Steer')).toBeDefined()
-    await (mounted.setup.submit as () => Promise<void>)(); await flush(); expect(send).toHaveBeenLastCalledWith('guidance\nmore', 'steer', [])
-    mounted.setup.mode = 'queue'; await type('follow-up'); expect(mounted.root.named('Queue')).toBeDefined()
-    await (mounted.setup.submit as () => Promise<void>)(); await flush(); expect(send).toHaveBeenLastCalledWith('follow-up', 'queue', [])
+    expect(mounted.root.findAll((n) => n.props.type === 'radio')).toHaveLength(0)
+    for (const [label, plain, alternate] of [['Steer', 'steer', 'queue'], ['Queue', 'queue', 'steer']] as const) {
+      if (plain === 'queue') expect(saveEnterMode(plain)).toBe(true)
+      for (const ctrlKey of [true, false]) {
+        await type('guidance\nmore')
+        expect(mounted.root.named('Stop the current task').props.type).toBe('button')
+        const button = mounted.root.named(label)
+        expect(button.props.type).toBe('submit')
+        expect(button.textContent()).toBe('')
+        expect(button.props.title).toContain(`Enter to ${plain} · Ctrl+Enter to ${alternate}`)
+        expect(button.props.title).toContain(`Ctrl+click to ${alternate}`)
+        expect(mounted.root.textContent()).toContain(`Enter to ${plain} · Ctrl+Enter to ${alternate}`)
+        field().fire('keydown', { key: 'Enter', ctrlKey, preventDefault: vi.fn() }); await flush()
+        expect(send).toHaveBeenLastCalledWith('guidance\nmore', ctrlKey ? alternate : plain, [])
+        await type('next')
+        const preventDefault = vi.fn()
+        mounted.root.named(label).fire('click', { ctrlKey, preventDefault }); await flush()
+        expect(preventDefault).toHaveBeenCalledOnce()
+        expect(send).toHaveBeenLastCalledWith('next', ctrlKey ? alternate : plain, [])
+      }
+    }
+    expect(send).toHaveBeenCalledTimes(8)
+    expect(stop).not.toHaveBeenCalled()
+  })
+  it('only stops on deliberate activation, not on blank submit, Ctrl+click or a second send click', async () => {
+    state.views.c1 = { running: { request_id: 'r1', generation: 1 } }; await type('guidance')
+    const focus = vi.fn()
+    Object.assign(field(), { focus })
+    Object.assign(document, { activeElement: mounted.setup.sendButton })
+    // Simulate the browser dropping focus on removal of the Send button.
+    watch(() => store.box.text, () => { Object.assign(document, { activeElement: document.body }) }, { flush: 'post', once: true })
+    mounted.root.named('Steer').fire('click', { timeStamp: 100, detail: 1, preventDefault: vi.fn() }); await flush()
+    expect(focus).toHaveBeenCalledOnce()
     const button = mounted.root.named('Stop the current task')
-    await button.fire('click', { currentTarget: button }); await flush(); expect(stop).toHaveBeenCalledOnce()
+    expect(button.textContent()).toBe('')
+    expect(button.props.type).toBe('button')
+    expect(mounted.root.findAll((node) => node.props.class === 'primary composer-send')).toHaveLength(0)
+    await type('   ')
+    for (const ctrlKey of [false, true]) field().fire('keydown', { key: 'Enter', ctrlKey, preventDefault: vi.fn() })
+    mounted.root.find('form')!.fire('submit', { preventDefault: vi.fn() })
+    button.fire('click', { timeStamp: 200, detail: 1 })
+    button.fire('click', { timeStamp: 800, detail: 2 })
+    button.fire('click', { timeStamp: 1300, detail: 1, ctrlKey: true }); await flush()
+    expect(stop).not.toHaveBeenCalled(); expect(send).toHaveBeenCalledOnce()
+    await button.fire('click', { timeStamp: 1500, detail: 1 }); expect(stop).toHaveBeenCalledOnce()
     field().fire('keydown', { key: '.', ctrlKey: true, preventDefault: vi.fn() }); expect(stop).toHaveBeenCalledTimes(2)
+  })
+  it('keeps the send action for attachment-only drafts, and runs commands before routing text', async () => {
+    state.views.c1 = { running: { request_id: 'r1', generation: 1 } }
+    store.composer.attachments.c1 = [{ id: 'a1', name: 'ready.txt', mime: 'text/plain', size: 1, status: 'uploading', sent: 0, addToKnowledge: true }]
+    await flush()
+    expect(mounted.root.named('Queue').props.disabled).toBe(true)
+    Object.assign(store.composer.attachments.c1[0]!, { status: 'ready', ref: 'ref', sent: 1 }); await flush()
+    await type('/status')
+    field().fire('keydown', { key: 'Enter', ctrlKey: true, preventDefault: vi.fn() }); await flush()
+    expect(dispatch).toHaveBeenCalledOnce(); expect(send).not.toHaveBeenCalled()
+    expect(mounted.root.named('Queue').props.disabled).toBe(false)
+    mounted.root.named('Queue').fire('click', { preventDefault: vi.fn() }); await flush()
+    expect(send).toHaveBeenCalledWith('', 'queue', [{ ref: 'ref', add_to_knowledge: true }])
+    expect(store.attachmentsFor('c1')).toEqual([])
+    expect(mounted.root.named('Stop the current task')).toBeDefined()
   })
   it('keeps attachment actions, report focus return, blank-send guard and failed commands intact', async () => {
     await (mounted.setup.submit as () => Promise<void>)(); expect(send).not.toHaveBeenCalled()

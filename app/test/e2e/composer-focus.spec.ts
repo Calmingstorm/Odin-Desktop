@@ -28,6 +28,7 @@ test('composer focus belongs to the outer frame, including steer and queue', asy
     await page.getByRole('button', { name: 'New conversation', exact: true }).click()
     const field = page.getByRole('textbox', { name: 'Message', exact: true })
     const attach = page.getByRole('button', { name: 'Attach files', exact: true })
+    const record = page.getByRole('button', { name: 'Record a voice note', exact: true })
     const capture = async (label: string) => {
       await page.evaluate(async () => { await document.fonts.ready; await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))) })
       expect(await page.evaluate(() => [innerWidth, innerHeight])).toEqual([1180, 780])
@@ -37,7 +38,7 @@ test('composer focus belongs to the outer frame, including steer and queue', asy
     }
     for (const theme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-      await attach.focus()
+      await record.focus()
       // Tab is real keyboard navigation into the field; no injected CSS or DOM.
       await page.keyboard.press('Tab')
       await expect(field).toBeFocused()
@@ -61,15 +62,21 @@ test('composer focus belongs to the outer frame, including steer and queue', asy
     await field.press('Enter')
     await expect(page.getByRole('button', { name: 'Stop the current task', exact: true })).toBeVisible()
     for (const mode of ['steer', 'queue'] as const) {
-      await page.locator(`input[name="composer-mode"][value="${mode}"]`).check()
       await field.fill(mode === 'steer' ? 'Keep checking the hardware.' : 'Check the second host next.')
       const focused = await appearance(page)
       expect(focused.outline).toBe('none')
       expect(focused.shadow).toBe('none')
       expect(focused.focused).toBe(true)
-      await expect(page.locator('.composer-send')).toHaveText(mode === 'steer' ? 'Steer' : 'Queue')
+      await expect(page.locator('.composer-stop')).toHaveCount(0)
+      await expect(page.locator('.composer-send')).toHaveText('')
+      await expect(page.locator('.composer-send')).toHaveAccessibleName('Steer')
+      await expect(page.locator('.composer-send')).toHaveAttribute('title', /Enter to steer .* Ctrl\+Enter to queue/)
       measurements.push({ mode, focused })
       await capture(mode === 'steer' ? 'steering' : 'queue')
+      await field.press(mode === 'steer' ? 'Enter' : 'Control+Enter')
+      await expect(field).toHaveValue('')
+      await expect(field).toBeFocused()
+      await expect(page.locator(mode === 'steer' ? '.steer-state' : '.queued')).toBeVisible()
     }
     await page.getByRole('button', { name: 'Stop the current task', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Stop the current task', exact: true })).toBeHidden()

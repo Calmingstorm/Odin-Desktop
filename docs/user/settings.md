@@ -5,12 +5,12 @@ in the settings navigation, then **Back to chat** to leave. A chat setup invitat
 or provider-attention notice can open **Models and providers**; the invitation
 can also open **General** for startup and notifications.
 
-The nine primary destinations are **General**, **Models and providers**,
+The ten primary destinations are **General**, **Themes**, **Models and providers**,
 **Personality**, **Tools**, **Skills**, **MCP servers**, **Hosts and access**,
 **Work**, and **Data and privacy**. These are curated task screens, not a raw
 configuration tree. **More options** holds secondary controls within a screen.
 **Advanced settings** is a secondary route under **General → Support and advanced**,
-not a tenth primary destination.
+not a primary destination.
 
 In **Data and privacy**, choose **Memory and knowledge**, **Conversations**, or
 **Usage, logs and audit**. The old separate State and Records destinations are
@@ -66,7 +66,7 @@ when changing versions.
 
 Under **Appearance** and **Startup and notifications**:
 
-- **Theme** offers **System**, **Dark** and **Light**. The rail's theme button
+- **Theme** offers **System**, **Dark** and **Light**. The chat header's theme button
   switches to an explicit light or dark choice; choose System here to follow the
   desktop again. Theme is an app preference, not a core restart setting.
 - **Start Odin when you log in** is initially off and optional.
@@ -84,6 +84,10 @@ zone, rather than requiring a raw configuration value. Learning and search live
 in **Data and privacy**; detailed policies are in More options or Advanced settings.
 History, memory and documents may become provider request context. They are not
 a model-training job performed by Desktop, nor a local-only privacy guarantee.
+
+Under **Conversations**, **Live updates** controls whether Odin generates progress
+notes across chats. **Show updates while working** controls whether this device
+previews them without opening the activity list. It does not enable generation.
 
 ### About and support
 
@@ -106,6 +110,18 @@ and repair placement. On native Wayland it requests size only, plus the saved
 maximized state; the compositor owns placement. Exact position restoration is
 not promised. This describes the source implementation, not qualification on
 every desktop, compositor, scale or monitor setup.
+
+## Themes
+
+Choose a palette for the current light or dark mode. **System** follows the
+desktop. Each mode remembers its own choice. Select **Odin** to restore the
+original appearance for that mode without deleting any custom themes.
+
+Choose **Design a theme** to copy the selected palette. The preview updates as
+you change colors, text, syntax highlighting, spacing, corners and reading width.
+Name it, resolve any contrast warnings, then choose **Save & apply**. **Reset edits**
+returns to the starting values; **Cancel** discards your draft. Saved custom themes
+can be edited, copied and deleted. These preferences stay on this device.
 
 ## Models and providers
 

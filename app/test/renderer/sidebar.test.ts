@@ -1,7 +1,8 @@
-// The rail on Vue's plain-object renderer: real component and store code, a stubbed preload bridge.
+// The combined sidebar and header on Vue's plain-object renderer.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flush, mount, type Host } from './component-host'
-import IconRail from '../../src/renderer/src/components/IconRail.vue'
+import Sidebar from '../../src/renderer/src/components/Sidebar.vue'
+import ChatStatus from '../../src/renderer/src/components/ChatStatus.vue'
 import appIcon from '../../resources/icon.svg'
 import { state } from '../../src/renderer/src/store'
 import { work } from '../../src/renderer/src/stores/work'
@@ -12,9 +13,9 @@ function named(root: Host, label: string): Host {
   return found[0]!
 }
 
-describe('the rail', () => {
-  it('uses the bundled app SVG as the decorative rail logo in both themes', async () => {
-    const { root, unmount } = mount(IconRail)
+describe('the sidebar', () => {
+  it('uses the bundled app SVG as the decorative logo in both themes', async () => {
+    const { root, unmount } = mount(Sidebar)
     for (const dark of [true, false]) {
       state.dark = dark
       await flush()
@@ -23,8 +24,8 @@ describe('the rail', () => {
       expect(mark.props['aria-hidden']).toBe('true')
       expect(logo.props.src).toBe(appIcon)
       expect(logo.props.alt).toBe('')
-      expect(logo.props.width).toBe('40')
-      expect(logo.props.height).toBe('40')
+      expect(logo.props.width).toBe(32)
+      expect(logo.props.height).toBe(32)
       expect(mark.find('svg')).toBeUndefined()
     }
     unmount()
@@ -43,26 +44,23 @@ describe('the rail', () => {
     setAppearance.mockClear()
   })
 
-  it('names every control and marks the current view', async () => {
-    const { root, unmount } = mount(IconRail)
+  it('names every control and can collapse the sidebar', async () => {
+    const collapse = vi.fn()
+    const { root, unmount } = mount(Sidebar, { onCollapse: collapse })
     await flush()
-    const nav = root.find('nav')!
+    const nav = root.find('aside')!
     expect(nav.props['aria-label']).toBe('Odin')
-    expect(named(root, 'Chats').props['aria-current']).toBe('page')
-    expect(named(root, 'Settings').props['aria-current']).toBeUndefined()
+    named(root, 'Close sidebar').fire('click')
+    expect(collapse).toHaveBeenCalledOnce()
     expect(named(root, 'Settings').props.title).toBe('Settings (Ctrl+,)')
     expect(named(root, 'Work').props['aria-expanded']).toBe(false)
     // Icons are decorative; each button's name is its label.
     expect(root.findAll((host) => host.tag === 'svg').every((svg) => svg.props['aria-hidden'] === 'true')).toBe(true)
-    state.view = 'settings'
-    await flush()
-    expect(named(root, 'Chats').props['aria-current']).toBeUndefined()
-    expect(named(root, 'Settings').props['aria-current']).toBe('page')
     unmount()
   })
 
   it('switches to the other theme and saves the choice through the bridge', async () => {
-    const { root, unmount } = mount(IconRail)
+    const { root, unmount } = mount(ChatStatus)
     await flush()
     named(root, 'Switch to light theme').fire('click')
     await flush()
@@ -83,10 +81,10 @@ describe('the rail', () => {
       { id: 'a', kind: 'agent', state: 'running' }, { id: 'p', kind: 'process', state: 'stopping' },
       { id: 'd', kind: 'task', state: 'completed' }
     ] as never
-    const { root, unmount } = mount(IconRail)
+    const { root, unmount } = mount(Sidebar)
     await flush()
     const button = named(root, 'Work, 2 active')
-    expect(button.textContent()).toBe('2')
+    expect(button.textContent()).toContain('2')
     button.fire('click')
     await flush()
     expect(work.open).toBe(true)

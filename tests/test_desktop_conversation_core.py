@@ -4,8 +4,24 @@ import uuid
 
 import pytest
 
-from src.desktop.core import CoreService
+from src.desktop.core import CoreService, validate_params
 from tests.test_desktop_core_lifecycle import connect, profile, receive, request
+
+
+def test_temporary_command_validation_is_one_way_and_never_coerces():
+    target = {"id": "chat", "expected_rev": 1}
+    for method, params, field, allowed in [
+        ("conversations.create", {}, "temporary", (True, False)),
+        ("conversations.update", target, "temporary", (False,)),
+        ("conversations.delete", target, "temporary_only", (True,)),
+    ]:
+        assert validate_params(method, params) is None
+        for value in (True, False, 0, 1, None, "false", "true"):
+            result = validate_params(method, {**params, field: value})
+            if any(value is item for item in allowed):
+                assert result is None
+            else:
+                assert result["error"]["code"] == "bad_request"
 
 
 @pytest.mark.asyncio

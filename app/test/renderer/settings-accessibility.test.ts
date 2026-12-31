@@ -141,10 +141,14 @@ describe('P3.4 general and provider controls', () => {
     expect(root.find('nav')!.props['aria-label']).toBe('Settings sections')
     expect(root.button('General').props['aria-current']).toBe('page')
     expect(root.findAll((node) => node.tag === 'button' && String(node.props.class).includes('settings-nav-item')).map((node) => node.textContent().trim())).toEqual([
-      'General', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy'
+      'General', 'Themes', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy'
     ])
     expect(root.findAll((node) => node.props.role === 'tab')).toHaveLength(0)
     expect(root.findAll((node) => node.props['aria-label'] === 'General settings content')).toHaveLength(1)
+    root.button('Themes').fire('click')
+    await flush()
+    expect(root.button('Themes').props['aria-current']).toBe('page')
+    expect(root.findAll((node) => node.props['aria-label'] === 'Themes settings content')).toHaveLength(1)
     root.button('Data and privacy').fire('click')
     await flush()
     expect(root.findAll((node) => node.tag === 'nav' && node.props['aria-label'] === 'Data and privacy subsections')).toHaveLength(1)

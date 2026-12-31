@@ -3,12 +3,18 @@
 import { computed } from 'vue'
 
 type IconName = 'rune' | 'chats' | 'work' | 'settings' | 'sun' | 'moon' | 'person' | 'info' | 'plus' | 'search' | 'attach'
-  | 'send' | 'stop' | 'mic'
+  | 'send' | 'stop' | 'mic' | 'compose' | 'folder' | 'trash' | 'sidebar' | 'chevron' | 'check' | 'gear'
 
 const props = withDefaults(defineProps<{ name: IconName; size?: number; stroke?: number }>(), { size: 20, stroke: 2 })
 
 // Each icon is a list of path data; `c:x,y,r` is a circle.
 const ICONS: Record<IconName, string[]> = {
+  sidebar: ['M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z', 'M9 4v16'],
+  folder: ['M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'],
+  compose: ['M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7', 'M10 11 19 2l3 3-9 9-4 1Z'],
+  trash: ['M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6'],
+  chevron: ['m9 6 6 6-6 6'], check: ['M5 12l5 5 9-10'],
+  gear: ['c:12,12,3','M10 2h4l.6 2.6 2 .9 2.4-1.1 2 3.4-1.9 1.8v4.8l1.9 1.8-2 3.4-2.4-1.1-2 .9L14 22h-4l-.6-2.6-2-.9L5 19.6l-2-3.4 1.9-1.8V9.6L3 7.8l2-3.4 2.4 1.1 2-.9Z'],
   // Odin's mark: the Ansuz rune.
   rune: ['M8 3v18', 'M8 4.5l8 5', 'M8 10.5l8 5'],
   chats: ['M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H9.5L4 20Z'],

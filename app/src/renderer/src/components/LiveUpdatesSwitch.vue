@@ -1,24 +1,22 @@
 <script setup lang="ts">
-// The chat header's live-updates switch (Odin 4.35.0 carry): one setting for every
-// conversation, the same `live_updates` field Settings → General shows.
+// Settings → General owns the only live-updates switch. One setting for every conversation.
 import { computed, ref } from 'vue'
 import { useLiveUpdatesField } from '../live-updates'
 import { editableHere } from '../settings-form'
 import { saveField, settings } from '../stores/settings'
 import SettingsSwitch from './settings/SettingsSwitch.vue'
+import SettingsRow from './settings/SettingsRow.vue'
+import { settingsControlId } from '../settings-accessibility'
+import { GENERAL_LIVE_UPDATES } from '../settings-presentation'
 
 const field = useLiveUpdatesField()
+const id = settingsControlId('curated', 'live_updates')
 const status = computed(() => settings.fields.live_updates)
 const saving = ref(false)
 /** Remounts the switch after a refused save, so it shows the saved value again. */
 const generation = ref(0)
 const checked = computed(() => field.value?.desired === true)
 const failed = computed(() => status.value?.status === 'error')
-const title = computed(() =>
-  failed.value
-    ? `Live updates: ${status.value?.message ?? 'the change was not saved'}`
-    : 'Live updates: post short progress notes in the conversation while Odin works'
-)
 /** What a screen reader hears. After a save whose outcome is unknown, "not changed" would be a guess. */
 const announced = computed(() => !failed.value ? ''
   : `${status.value?.unknown ? 'Live updates: the change may not have been saved.' : 'Live updates not changed:'} ${status.value?.message ?? ''}`)
@@ -39,9 +37,11 @@ async function change(value: boolean): Promise<void> {
 </script>
 
 <template>
-  <label v-if="field" class="status-item live-updates" :class="{ failed }" :title="title">
+  <SettingsRow v-if="field" :label="GENERAL_LIVE_UPDATES.label" :control-id="id"
+    description="Let Odin post short progress notes while working. These don’t send notifications or count as unread.">
     <SettingsSwitch
-      id="live-updates-switch"
+      :id="id"
+      :described-by="`${id}-description`"
       :key="generation"
       label="Live updates"
       :checked="checked"
@@ -49,7 +49,6 @@ async function change(value: boolean): Promise<void> {
       :invalid="failed"
       @change="change"
     />
-    <span aria-hidden="true">Live updates</span>
-    <span class="sr-only" role="status">{{ announced }}</span>
-  </label>
+    <template #note><p v-if="failed" class="warn" role="status">{{ announced }}</p></template>
+  </SettingsRow>
 </template>

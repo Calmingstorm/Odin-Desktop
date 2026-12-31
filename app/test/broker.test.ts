@@ -112,11 +112,13 @@ describe('broker against the fixture core', () => {
     const command = uuid()
     const steer = await broker.request('control.steer', { control_command_id: command, conversation_id: cid, request_id: sent.result.request_id, generation: 1, text: 'use the other host' }, command)
     expect(steer).toMatchObject({ ok: true, result: { disposition: 'queued' } })
-    await waitFor(() => events.some((e) => e.type === 'control.receipt' && e.payload.control_command_id === command))
+    await waitFor(() => events.some((e) => e.type === 'control.receipt' && e.payload.control_command_id === command && e.payload.disposition === 'consumed'))
     const stop = uuid()
     await broker.request('control.stop', { control_command_id: stop, conversation_id: cid, request_id: sent.result.request_id, generation: 1 }, stop)
-    const receipt = events.find((e) => e.type === 'control.receipt' && e.payload.control_command_id === command)
-    expect(receipt?.payload).toMatchObject({ kind: 'steer', disposition: 'consumed' })
+    const receipts = events.filter((e) => e.type === 'control.receipt' && e.payload.control_command_id === command)
+    expect(receipts.map((e) => e.payload.disposition)).toEqual(['queued', 'consumed'])
+    expect(receipts[0]!.payload).toMatchObject({ kind: 'steer', text: 'use the other host' })
+    expect(receipts[1]!.payload).not.toHaveProperty('text')
   })
 
   it('catches up after a dropped connection without duplicating events', async () => {

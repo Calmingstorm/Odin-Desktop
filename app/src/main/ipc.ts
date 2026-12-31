@@ -56,6 +56,7 @@ import {
   uploadAttachmentSchema,
   usageSchema,
   createConversationSchema,
+  deleteConversationSchema,
   listMessagesSchema,
   markReadSchema,
   messagesAroundSchema,
@@ -238,7 +239,7 @@ export function registerIpc(deps: IpcDeps): void {
     fromSettled(await deps.broker.request(method, params, id))
   handle(IPC.createConversation, createConversationSchema, (v) => command('conversations.create', v))
   handle(IPC.updateConversation, updateConversationSchema, (v) => command('conversations.update', v))
-  handle(IPC.deleteConversation, conversationRevisionSchema, (v) => command('conversations.delete', v))
+  handle(IPC.deleteConversation, deleteConversationSchema, (v) => command('conversations.delete', v))
   handle(IPC.resetContext, conversationRevisionSchema, (v) => command('conversations.reset_context', v))
   handle(IPC.markRead, markReadSchema, async (v) => fromSettled(await deps.broker.request('conversations.mark_read', v)))
   handle(IPC.search, searchSchema, async (v) => fromSettled(await deps.broker.request('search.query', v)))

@@ -62,10 +62,10 @@ describe('settings on a core without configuration capabilities', () => {
     expect(root.textContent()).toContain('Settings are unavailable.')
     expect(root.textContent()).not.toContain('internal protocol text')
 
-    // Native switches in order: start at login, then desktop notifications.
-    const inputs = root.findAll((host) => host.tag === 'input' && host.props.type === 'checkbox')
-    inputs[0]!.fire('change', { target: { checked: true } })
-    inputs[1]!.fire('change', { target: { checked: false } })
+    // Other device-local preferences (e.g. activity preview) can precede both switches.
+    const input = (id: string) => root.findAll((host) => host.tag === 'input' && host.props.type === 'checkbox' && host.props.id === id)[0]!
+    input('start-at-login').fire('change', { target: { checked: true } })
+    input('notifications-enabled').fire('change', { target: { checked: false } })
     await flush()
     const { state } = await import('../../src/renderer/src/store')
     expect(localAutostart).toHaveBeenCalledWith(true)

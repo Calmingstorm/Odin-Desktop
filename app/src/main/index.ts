@@ -834,7 +834,6 @@ async function interfaceShots(win: BrowserWindow, out: string, broker: Broker): 
   await shoot('jump')
   await run(`document.querySelector('.jump-banner .ghost')?.click()`) // only when the hit was outside the loaded page
   await pause(300)
-  await run(`document.querySelector('.search-form .ghost').click()`)
   await run(`document.querySelector('.conv-more').click()`)
   await pause(300)
   await shoot('menu')
@@ -876,10 +875,10 @@ async function interfaceShots(win: BrowserWindow, out: string, broker: Broker): 
   await shoot('work')
   await run(`document.querySelector('.work-toggle').click()`)
   await run(`(async () => {
-    const toggles = document.querySelectorAll('.msg.assistant .tools-toggle')
+    const toggles = document.querySelectorAll('.activity-turn .tools-toggle')
     toggles[toggles.length - 1].click()
     await new Promise((r) => setTimeout(r, 100))
-    const rows = document.querySelectorAll('.msg.assistant .tool-row')
+    const rows = document.querySelectorAll('.activity-turn .tool-row')
     rows[rows.length - 1].click()
     for (let i = 0; i < 100 && !document.querySelector('.tool-output button'); i++) await new Promise((r) => setTimeout(r, 20))
     document.querySelector('.tool-output button').click()
@@ -893,7 +892,7 @@ async function interfaceShots(win: BrowserWindow, out: string, broker: Broker): 
   await pause(300)
   await shoot('resume')
   // The settings menu: General, then Models and providers with the Codex accounts.
-  await run(`document.querySelector('.rail .settings-toggle').click()`)
+  await run(`document.querySelector('.sidebar .settings-toggle').click()`)
   await pause(800)
   await shoot('settings')
   await run(`[...document.querySelectorAll('.settings-nav-item')].find((b) => b.textContent.includes('Models')).click()`)

@@ -65,6 +65,9 @@ export interface Measured {
 export interface UsageResult {
   period: string
   tokens: Measured
+  /** Same profile and period as tokens; older cores only report the total. */
+  input_tokens?: Measured
+  output_tokens?: Measured
   /** Tokens in Odin's context now, against the budget the core derives for the model. */
   context: { used: Measured; budget: Measured }
   quota: Array<{ account: string; window: string; used_percent: Measured; resets_at: string | null }>
@@ -143,6 +146,8 @@ export interface WorkItem {
 export interface ToolDetail {
   tool: string
   target?: string
+  /** Inputs only, while this invocation is in flight. Never a saved result. */
+  pending?: boolean
   arguments: unknown
   previews: Array<{ label: string; text: string; truncated: boolean }>
   output: { cursor?: string; expires_at?: string }
@@ -229,6 +234,8 @@ export interface Conversation {
   updated_at: string
   unread: number
   archived: boolean
+  /** Durable opt-in at creation; absent means a normal conversation. */
+  temporary?: boolean
 }
 
 export interface SearchHit {
@@ -245,7 +252,21 @@ export interface SearchResult {
   watermark: string
 }
 
-export interface AroundResult {
+export interface ActivitySteer extends RequestRef {
+  control_command_id: string
+  event_seq: number
+  created_at: string
+  text: string
+  disposition: string
+}
+
+/** Additional ordering data, never inserted into the model's message history. */
+export interface ActivityPage {
+  activity?: { positions: Record<string, number>; steers: ActivitySteer[] }
+  tools?: Record<string, ToolEntry[]>
+}
+
+export interface AroundResult extends ActivityPage {
   items: Message[]
   has_before: boolean
   has_after: boolean
@@ -305,6 +326,7 @@ export interface TerminalOutcome extends RequestRef {
 
 export interface ToolEntry {
   invocation_id: string
+  event_seq?: number
   tool: string
   target?: string
   summary: string
@@ -323,7 +345,7 @@ export interface ControlRecord {
 }
 
 /** A conversation's authoritative state, complete through `watermark` (protocol.md, Snapshots). */
-export interface ConversationSnapshot {
+export interface ConversationSnapshot extends ActivityPage {
   watermark: string
   conversation: Conversation
   messages: { items: Message[]; has_more: boolean }
@@ -1478,6 +1500,7 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
     title?: string
     parent_id?: string
     from_message_id?: string
+    temporary?: boolean
   }): Promise<Result<{ conversation: Conversation }>>
   updateConversation(params: {
     command_id: string
@@ -1485,13 +1508,20 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
     expected_rev: number
     title?: string
     archived?: boolean
+    temporary?: false
   }): Promise<Result<{ conversation: Conversation }>>
-  deleteConversation(params: { command_id: string; id: string; expected_rev: number }): Promise<Result<{ disposition: string }>>
+  deleteConversation(params: {
+    command_id: string
+    id: string
+    expected_rev: number
+    /** Automatic cleanup: require an explicitly temporary chat with no work to recover. */
+    temporary_only?: true
+  }): Promise<Result<{ disposition: string }>>
   resetContext(params: { command_id: string; id: string; expected_rev: number }): Promise<Result<{ conversation: Conversation }>>
   markRead(params: { id: string; through_message_id: string }): Promise<Result<{ conversation: Conversation }>>
   search(params: { query: string; conversation_id?: string; limit?: number; cursor?: string }): Promise<Result<SearchResult>>
   messagesAround(params: { conversation_id: string; message_id: string; before?: number; after?: number }): Promise<Result<AroundResult>>
-  listMessages(params: { conversation_id: string; before?: string; limit?: number }): Promise<Result<{ items: Message[]; has_more: boolean; watermark: string }>>
+  listMessages(params: { conversation_id: string; before?: string; limit?: number }): Promise<Result<ActivityPage & { items: Message[]; has_more: boolean; watermark: string }>>
   snapshotConversation(params: { conversation_id: string; limit?: number }): Promise<Result<ConversationSnapshot>>
   submit(params: SubmitParams): Promise<Result<{ disposition: string; request_id?: string; message_id?: string }>>
   stop(params: ControlTarget): Promise<Result<{ disposition: string }>>

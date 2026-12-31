@@ -441,7 +441,7 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   let conversationId = ''
   if (!process.env.ODIN_SMOKE_PROVIDER_BASE_URL) {
   await until(async () => (await text('.status')).includes('Connected') &&
-    await run<boolean>(`['Status', 'Usage'].every(label => Array.from(document.querySelectorAll('.status button')).some(e => e.textContent.trim() === label && !e.disabled))`), 'connected status bar and report actions')
+    await run<boolean>(`['Status', 'Full /usage report'].every(label => Array.from(document.querySelectorAll('.chat-status .report-actions button')).some(e => e.textContent.trim() === label && !e.disabled))`), 'connected status bar and report actions')
   const compactStatus = await text('.status')
   assert(!compactStatus.includes(status.version), 'engine version belongs in General About, not the compact status bar')
   for (const provider of status.providers) {
@@ -497,7 +497,8 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   // Both status-bar actions and slash commands remain useful without a provider.
   // Click the real retained buttons, not merely their labels.
   for (const report of ['Status', 'Usage']) {
-    await run(`(() => { const button = Array.from(document.querySelectorAll('.status button')).find(b => b.textContent.trim() === ${JSON.stringify(report)}); if (!button || button.disabled) throw new Error('Missing enabled status report action'); button.click(); })()`)
+    await click(report === 'Status' ? '.chat-status .link' : '.chat-context')
+    await run(`(() => { const button = Array.from(document.querySelectorAll('.chat-status .report-actions button')).find(b => b.textContent.trim() === ${JSON.stringify(report === 'Status' ? report : 'Full /usage report')}); if (!button || button.disabled) throw new Error('Missing enabled status report action'); button.click(); })()`)
     // The panel shows the core's report with its Markdown rendered.
     const expected = report === 'Status' ? status.version : reportPlainText((reads['usage.get'] as { summary: string }).summary)
     await until(async () => (await text('.composer .panel-text')).includes(expected), `status bar ${report} report`)
@@ -527,10 +528,10 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     }
   }
   }
-  const send = async (value: string): Promise<void> => {
+  const send = async (value: string, ctrlKey = false): Promise<void> => {
     await setInput('.composer textarea', value)
     await until(() => run('document.querySelector(".composer button[type=submit]")?.disabled === false'), 'sendable composer')
-    await run('document.querySelector(".composer form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))')
+    await run(`document.querySelector('.composer textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: ${ctrlKey}, bubbles: true, cancelable: true }))`)
     await until(() => run('document.querySelector(".composer textarea").value === ""'), 'submit admission/receipt')
   }
   const idle = (): Promise<void> => until(async () => {
@@ -563,7 +564,7 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     if (await run('Boolean(document.querySelector(".first-run button"))')) {
       await run('Array.from(document.querySelectorAll(".first-run button")).find(b => b.textContent.trim() === "Retry")?.click()')
     }
-    await until(async () => (await text('.rail-link')).includes('Connected'), 'real ready connection indicator')
+    await until(async () => (await text('.link-text')).includes('Connected'), 'real ready connection indicator')
     // The renderer legitimately creates its first conversation on an empty
     // served core. Never confuse that successful command with fixture seeding.
     if (await run<number>('document.querySelectorAll(".conv-row").length') === 0) await click('button[title="New conversation"]')
@@ -731,10 +732,8 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     const steerTarget = await bridge<{ ok: boolean; result: { running: { request_id: string; generation: number } | null } }>('snapshotConversation', { conversation_id: cid })
     assert(steerTarget.ok && steerTarget.result.running)
     const queueStart = events.length
-    await click('.composer input[value="queue"]')
-    await send('[reply] queued smoke follow-up')
+    await send('[reply] queued smoke follow-up', true)
     await until(async () => events.slice(queueStart).some((e) => e.type === 'request.queued' && e.payload.conversation_id === cid), 'real queued follow-up')
-    await click('.composer input[value="steer"]')
     await send('smoke steering instruction')
     await until(async () => /waiting for Odin|Odin has read|not used/.test(await text('.message-scroll')), 'Steer receipt')
     await record('Steer receipt before release', '.message-scroll')
@@ -748,14 +747,14 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     evidence.steeredRequest = steerTarget.result.running
     evidence.queuedFollowup = (await snapshot()).messages.find((m) => m.text === '[reply] queued smoke follow-up')
 
-    await click('button[title="Search all conversations (Ctrl+Shift+F)"]')
+    await click('.conv-search')
     await setInput('.search-form input', 'smoke-search-needle')
     await run('document.querySelector(".search-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))')
     await until(() => run('document.querySelectorAll(".search-hits .hit").length > 0'), 'real search')
     await record('Real search', '.search-panel')
     await click('.search-hits .hit')
     await until(() => run('Boolean(document.querySelector(".msg.highlight"))'), 'jump to real message')
-    await click('button[aria-label="Close search"]')
+    await until(async () => (await count('.search-panel')) === 0, 'search dismisses after navigation')
     if (await run('Boolean(document.querySelector(".jump-banner button"))')) await click('.jump-banner button')
     await click('.conv-row .conv-more')
     await click('.menu button:nth-child(5)')
@@ -811,7 +810,7 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   // Preserve main's fresh-profile management, unavailable provider and search gates
   // before the provider-backed workflow adds real logs, messages and usage.
   async function qualifyFreshManagement(): Promise<void> {
-  await click('button[title="Search all conversations (Ctrl+Shift+F)"]')
+  await click('.conv-search')
   await run(`(() => {
     const input = document.querySelector('.search-form input');
     input.value = 'smoke query'; input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -825,6 +824,7 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   assert.deepEqual((searched.result as { hits: unknown[] }).hits, [])
   assert.equal((searched.result as { next_cursor: string | null }).next_cursor, null)
   screens.push({ screen: 'Search', text: await text('.search-panel') })
+  await click('button[aria-label="Close search"]')
   await click('.work-toggle')
   let receipt: unknown
   if (seededWorkProof) {
@@ -993,10 +993,10 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   assert.deepEqual({ state: health.browser.state, ready: health.browser.ready, retry_available: health.browser.retry_available }, { state: 'unavailable', ready: false, retry_available: true })
   for (let i = 0; i < destinations.length; i++) {
     const destination = destinations[i]!
-    if (i < sections.length) await click(`.settings-nav-item:nth-of-type(${i + 2})`)
+    if (i < sections.length) await click(`.settings-nav-item:nth-of-type(${i + 1})`)
     else if (destination === 'Usage, logs and audit') await click('.settings-subnav button:nth-of-type(3)')
     else {
-      await click('.settings-nav-item:nth-of-type(2)')
+      await click('.settings-nav-item:nth-of-type(1)')
       await run(`(() => { const buttons = Array.from(document.querySelectorAll('.settings-body button')).filter(b => b.textContent.trim() === 'Advanced settings'); if (buttons.length !== 1 || buttons[0].disabled) throw new Error('Expected one enabled Advanced settings button'); buttons[0].click(); })()`)
       await until(async () => (await count('[id="settings-curated-logging.level"]')) === 1, 'real secondary Advanced log detail')
     }
@@ -1259,18 +1259,18 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   screens.push({ screen: 'Chat / unavailable provider', text: await text('.main') })
 
   // Search is backed by the committed transcript, including navigation to a hit.
-  assert(await run('Boolean(document.querySelector(".search-panel"))'), 'search panel remains open across settings')
+  await click('.conv-search')
   await run(`(() => {
     const input = document.querySelector('.search-form input');
     input.value = ${JSON.stringify(submissionText)}; input.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('.search-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   })()`)
-  await until(async () => (await text('.search-panel .search-note')).includes('1 results.') && (await count('.search-hits li')) === 1, 'real committed transcript search hit')
+  await until(async () => (await text('.search-panel .search-note')).includes('1 message result.') && (await count('.search-hits li')) === 1, 'real committed transcript search hit')
   assert.equal(await count('#conversation-search-error'), 0)
   assert((await text('.search-hits .hit-snippet')).includes(submissionText))
+  screens.push({ screen: 'Search / committed transcript', text: await text('.search-panel') })
   await click('.search-hits .hit')
   await until(async () => (await content('.message-scroll .msg.highlight .body')) === submissionText, 'real search hit navigation')
-  screens.push({ screen: 'Search / committed transcript', text: await text('.search-panel') })
   writeFileSync(out.replace(/\.png$/i, '') + '-chat.png', (await win.webContents.capturePage()).toPNG())
   assert.equal(broker.linkState, 'ready')
   if (seededWorkProof) assert.deepEqual(counts(), beforePaging, 'all report reads and UI navigation must not rerun a check')

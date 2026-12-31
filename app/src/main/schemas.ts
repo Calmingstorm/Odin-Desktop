@@ -78,7 +78,8 @@ export const createConversationSchema = z
     command_id: commandId,
     title: z.string().trim().min(1).max(200).optional(),
     parent_id: coreId.optional(),
-    from_message_id: coreId.optional()
+    from_message_id: coreId.optional(),
+    temporary: z.boolean().optional()
   })
   .strict()
 
@@ -90,11 +91,13 @@ export const updateConversationSchema = z
     id: coreId,
     expected_rev: revision,
     title: z.string().trim().min(1).max(200).optional(),
-    archived: z.boolean().optional()
+    archived: z.boolean().optional(),
+    temporary: z.literal(false).optional()
   })
   .strict()
 
 export const conversationRevisionSchema = z.object({ command_id: commandId, id: coreId, expected_rev: revision }).strict()
+export const deleteConversationSchema = conversationRevisionSchema.extend({ temporary_only: z.literal(true).optional() })
 
 export const markReadSchema = z.object({ id: coreId, through_message_id: coreId }).strict()
 

@@ -841,7 +841,7 @@ describe('commands and attachments', () => {
     expect(bridge.calls.submit[0]).toMatchObject({ conversation_id: 'c1', text: '', attachments: refs })
     emit(event(2, 'request.started', { request_id: 'r-run', generation: 1 }))
     expect(await store.send('look at this', 'steer', refs)).toBe(false)
-    expect(store.state.notice).toMatch(/Choose Queue/)
+    expect(store.state.notice).toMatch(/Queue them as a follow-up/)
     expect(bridge.calls.steer).toHaveLength(0)
   })
 })
@@ -1146,7 +1146,11 @@ describe('review round 1: deletions stay deleted', () => {
     bridge.control.holdLists = true
     await store.renameConversation('c1', 'Renamed')
     await until(() => bridge.control.lists.length === 1)
-    await store.newConversation() // created while the list was on its way
+    await store.newConversation()
+    const preparing = store.prepareFirstMessage(store.state.homeDraft!.key, () => true)
+    await until(() => bridge.control.snapshots.length === 2)
+    bridge.control.snapshots[1]!.resolve(snapshot({ conversation: { ...CONVERSATION, id: 'c-new' }, watermark: '21' }))
+    expect(await preparing).toBe('c-new') // created while the list was on its way
     bridge.control.lists[0]!.resolve({ ok: true, result: { items: [listItem('c1')], watermark: '20' } })
     await new Promise((r) => setTimeout(r, 10))
     expect(store.state.conversations.map((c) => c.id).sort()).toEqual(['c-new', 'c1'])
@@ -1453,12 +1457,14 @@ describe('review round 4: a late open at the latest messages yields to newer nav
   it("doesn't ask for a scroll when its conversation was deleted while the snapshot loaded", async () => {
     await start(snapshot({ watermark: '1', messages: { items: [message('m1')], has_more: false } }))
     bridge.control.list.push({ ...CONVERSATION, id: 'c2', title: 'Other', activity: { running: null, queued: [] } })
-    bridge.control.holdCreate = true // the replacement conversation stays on its way
+    bridge.control.holdCreate = true
     const opening = store.openLatest('c2')
     await until(() => bridge.control.snapshots.length === 2)
     emit(event(5, 'conversation.deleted', { conversation_id: 'c1' }))
     emit(event(6, 'conversation.deleted', { conversation_id: 'c2' }))
     expect(store.state.activeId).toBeNull()
+    expect(bridge.calls.create).toHaveLength(0)
+    expect(store.state.homeDraft?.temporary).toBe(false)
     const before = store.state.latestScroll
     bridge.control.snapshots[1]!.resolve(snapshot({ watermark: '1', conversation: { ...CONVERSATION, id: 'c2' } }))
     await opening

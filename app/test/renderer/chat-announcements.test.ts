@@ -11,7 +11,7 @@ describe('chat structural announcements', () => {
     expect(chatAnnouncement(idle, { ...idle, terminal: 'r:1:completed', outcome: 'completed' })).toBe('Task completed.')
     expect(chatAnnouncement(idle, { ...idle, queued: 2 })).toBe('2 follow-ups queued.')
     expect(chatAnnouncement(idle, { ...idle, steerQueued: ['s'] })).toBe('Steer queued for Odin to read.')
-    expect(chatAnnouncement({ ...idle, steerQueued: ['s'] }, { ...idle, consumed: ['s'] })).toBe('Odin has read the steer.')
+    expect(chatAnnouncement({ ...idle, steerQueued: ['s'] }, { ...idle, consumed: ['s'] })).toBe('Steer added to Odin’s context.')
     expect(chatAnnouncement(idle, { ...idle, unknown: ['u'] })).toContain('unknown outcome')
   })
   it('is quiet for unchanged state, tool events, and old completed history on navigation', () => {

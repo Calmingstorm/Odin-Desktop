@@ -86,6 +86,30 @@ beforeEach(async () => {
 })
 
 describe('composer attachments', () => {
+  it('keeps unsent Home text and files local until a real chat owns them', async ({ onTestFinished }) => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const key = 'local:home:normal'
+    await composer.showDraft(key, () => true)
+    composer.edit('review the screenshot')
+    await composer.addFiles(key, [file('a.png', 10, 'image/png')])
+    await vi.advanceTimersByTimeAsync(500)
+    expect(bridge.uploads).toHaveLength(0)
+    expect(composer.readyAttachments(key)).toBeNull()
+    expect(bridge.calls.setDraft).toHaveLength(0)
+    expect(composer.adoptHomeDraft(key, 'c2')).toBe(true)
+    await composer.showDraft('c2', () => true)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(bridge.calls.setDraft).toEqual([['c2', 'review the screenshot']])
+    expect(composer.box.text).toBe('review the screenshot')
+    expect(composer.attachmentsFor(key)).toHaveLength(0)
+    const sending = composer.uploadStaged('c2')
+    expect(bridge.uploads).toHaveLength(1)
+    bridge.uploads[0]!.resolve(uploaded('a.png'))
+    await sending
+    expect(composer.readyAttachments('c2')).toEqual([{ ref: 'ref-a.png', add_to_knowledge: false }])
+    composer.removeSent('c2', ['id-a.png'])
+  })
   it('uploads as soon as files are added, shows progress, and holds sending until every upload is done', async () => {
     await composer.addFiles('c1', [file('a.txt', 10), file('b.txt', 20)])
     expect(bridge.uploads.map((u) => u.id)).toEqual(['id-a.txt', 'id-b.txt'])

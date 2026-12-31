@@ -2,8 +2,9 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import type { Conversation } from '../../../shared/api'
 import { ask } from '../dialog'
-import { deleteConversation, isMuted, renameConversation, resetContext, setArchived, setMuted, startThread } from '../store'
+import { deleteConversation, isMuted, keepConversation, renameConversation, resetContext, setArchived, setMuted, startThread } from '../store'
 import { menuKey } from '../conversation-menu-keys'
+import { library, moveChat, togglePin } from '../library'
 
 const props = defineProps<{ conversation: Conversation; top: number; left: number; id?: string }>()
 const MENU_WIDTH = 200
@@ -95,8 +96,14 @@ async function remove(): Promise<void> {
       <button role="menuitem" tabindex="-1" @click="rename">Rename…</button>
       <button role="menuitem" tabindex="-1" @click="thread">New thread from here</button>
       <button role="menuitem" tabindex="-1" @click="mute">{{ isMuted(conversation.id) ? 'Unmute notifications' : 'Mute notifications' }}</button>
-      <button role="menuitem" tabindex="-1" @click="archive">{{ conversation.archived ? 'Unarchive' : 'Archive' }}</button>
+      <button v-if="conversation.temporary" role="menuitem" tabindex="-1" @click="emit('close'); keepConversation(conversation.id)">Keep chat</button>
+      <button v-else role="menuitem" tabindex="-1" @click="archive">{{ conversation.archived ? 'Unarchive' : 'Archive' }}</button>
       <button role="menuitem" tabindex="-1" @click="reset">Reset context…</button>
+      <template v-if="!conversation.temporary && !conversation.archived">
+        <button role="menuitem" tabindex="-1" @click="emit('close'); togglePin(conversation.id)">{{ library.pins.includes(conversation.id) ? 'Unpin' : 'Pin chat' }}</button>
+        <button v-if="library.membership[conversation.id]" role="menuitem" tabindex="-1" @click="emit('close'); moveChat(conversation.id)">Move to Recent</button>
+        <button v-for="folder in library.folders" :key="folder.id" role="menuitem" tabindex="-1" @click="emit('close'); moveChat(conversation.id, folder.id)">Move to {{ folder.name }}</button>
+      </template>
       <button role="menuitem" tabindex="-1" class="danger-item" @click="remove">Delete…</button>
     </div>
   </Teleport>

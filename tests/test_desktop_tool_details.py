@@ -39,6 +39,55 @@ def record(details, output, **kwargs):
                    delivered_output=output, **kwargs)
 
 
+def test_live_arguments_only_after_admission_and_only_for_the_owner(stores):
+    from src.desktop.delivery import RequestContext
+    from src.llm.types import ToolCall
+
+    journal, _, _, details, _, allowed, _ = stores
+    ctx = RequestContext("conversation", "request", 1, "owner")
+    call = ToolCall("invocation", "run_command", {"command": "git status", "password": "hidden"})
+    other = ToolCall("other", "run_command", {"command": "df -h"})
+
+    def read(owner="owner", conversation="conversation"):
+        return details.detail("request", "invocation", owner=owner, conversation_id=conversation)
+
+    with details.track(ctx, call), details.track(ctx, other):
+        with pytest.raises(ResultReadError):
+            read()
+        assert details.started(ctx, "invocation", "run_command") == "Check repository status"
+        assert details.started(ctx, "other", "run_command") == "Check disk space"
+        for owner, cid in [("stranger", "conversation"), ("owner", "other")]:
+            with pytest.raises(ResultReadError):
+                read(owner, cid)
+        pending = read()
+        assert pending["pending"] and pending["arguments"]["command"] == "git status"
+        assert "hidden" not in str(pending)
+        assert not pending["previews"] and not pending["output"]
+        assert not journal.connection.execute("SELECT 1 FROM desktop_tool_details").fetchall()
+        allowed.clear()
+        with pytest.raises(ResultReadError):
+            read()
+    allowed.add("run_command")
+    with pytest.raises(ResultReadError):
+        read()
+    record(details, "complete")
+    assert "pending" not in read()
+
+
+def test_action_labels_do_not_quote_commands_or_private_inputs():
+    from src.desktop.tool_activity import activity_label
+
+    assert activity_label("run_command", {"command": "df -h /private"}) == "Check disk space"
+    batch = {"command": "cd project; git status -sb; git diff"}
+    assert activity_label("run_command", batch) == "Check repository status"
+    assert activity_label("run_script", {"script": "private"}) == "run_script"
+    assert activity_label("read_file", {"path": r"C:\private\test.py", "start_line": 17}) == (
+        "Read test.py from line 17")
+    patch = {"patch_text": "*** Update File: private"}
+    assert activity_label("apply_patch", patch) == "Patch 1 file"
+    assert activity_label("mcp_custom", {"args": "private"}) == "mcp_custom"
+
+
 def test_details_scrub_arguments_labeled_previews_and_never_page_tail(stores):
     journal, evidence, _, details, _, _, _ = stores
     source = "password=hidden\n" + "middle " * 3000 + "final-tail"

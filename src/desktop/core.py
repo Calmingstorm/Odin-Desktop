@@ -193,8 +193,10 @@ def validate_params(method: str, params: object) -> dict | None:
     }
     optional = {
         "events.subscribe": {"after": (str, type(None))},
-        "conversations.create": {"title": str, "parent_id": (str, type(None))},
-        "conversations.update": {"title": str, "archived": bool},
+        "conversations.create": {"title": str, "parent_id": (str, type(None)),
+                                 "from_message_id": (str, type(None)), "temporary": bool},
+        "conversations.update": {"title": str, "archived": bool, "temporary": bool},
+        "conversations.delete": {"temporary_only": bool},
         "messages.list": {"before": (str, type(None))},
         "conversation.snapshot": {"limit": int},
     }
@@ -206,6 +208,10 @@ def validate_params(method: str, params: object) -> dict | None:
             types = expected if isinstance(expected, tuple) else (expected,)
             if type(params[key]) not in types:
                 return failure("bad_request", f"Invalid parameter: {key}")
+    if method == "conversations.update" and params.get("temporary", False) is not False:
+        return failure("bad_request", "Invalid parameter: temporary")
+    if method == "conversations.delete" and params.get("temporary_only", True) is not True:
+        return failure("bad_request", "Invalid parameter: temporary_only")
     if method in {"messages.list", "conversation.snapshot"} and "limit" in params:
         if not 1 <= params["limit"] <= 100:
             return failure("bad_request", "limit must be between 1 and 100")
@@ -822,7 +828,13 @@ class CoreService:
             elif method in RESULT_METHODS:
                 owner = self.authority.owner_id
                 if method == "artifacts.read":
-                    result = self.artifacts.read(**params, owner=owner)
+                    ref = params.get('ref')
+                    if isinstance(ref, str) and ref.startswith('a_'):
+                        if not self.permissions.is_owner(owner):
+                            return failure('unauthorized', 'Profile owner required')
+                        result = self.attachments.read_sent_image(**params, owner=owner)
+                    else:
+                        result = self.artifacts.read(**params, owner=owner)
                 elif method == "tool.detail":
                     result = self.tool_details.detail(**params, owner=owner)
                 else:

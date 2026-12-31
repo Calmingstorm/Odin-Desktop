@@ -1,0 +1,140 @@
+import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
+import { mount, flush, type Mounted } from './component-host'
+
+const ok = (result: unknown) => ({ ok: true, result })
+const chat = (id: string, temporary = false) => ({ id, temporary, title: 'New chat', unread: 0, rev: 1, archived: false, parent_id: null, updated_at: '2026-10-04T00:00:00Z' })
+function fixture() {
+  return {
+    getAppState: async () => ({ link: 'ready', coreInstanceId: 'core', noTray: false, unreceipted: 0 }),
+    getSettings: async () => ok({ autostart: false }),
+    onAppState: vi.fn(), onOpenConversation: vi.fn(), onEvent: vi.fn(), onReset: vi.fn(), onReceipt: vi.fn(),
+    listConversations: vi.fn(async () => ok({ items: [], watermark: '1' })),
+    getDraft: vi.fn(async () => ok({ text: '' })), setDraft: vi.fn(async () => ok({})),
+    createConversation: vi.fn(async ({ temporary }: { temporary?: boolean }) => ok({ conversation: chat('created', temporary) })),
+    snapshotConversation: vi.fn(async ({ conversation_id }: { conversation_id: string }) => ok({
+      conversation: chat(conversation_id), watermark: '2', messages: { has_more: false, items: [] },
+      queued: [], running: null, recent: [], unresolved: [], tools: {}, controls: [] })),
+    submit: vi.fn(async () => ok({ disposition: 'accepted' })), stop: vi.fn(async () => ok({ disposition: 'requested' }))
+  }
+}
+let api: ReturnType<typeof fixture>
+let store: typeof import('../../src/renderer/src/store')
+let component: Mounted | undefined
+beforeEach(async () => {
+  vi.resetModules()
+  vi.useFakeTimers()
+  api = fixture()
+  vi.stubGlobal('window', { odin: api, addEventListener: vi.fn() })
+  vi.stubGlobal('document', { activeElement: null, addEventListener: vi.fn(), hasFocus: () => false, visibilityState: 'hidden' })
+  store = await import('../../src/renderer/src/store')
+  await store.init()
+  component = mount((await import('../../src/renderer/src/components/Composer.vue')).default)
+  await flush()
+})
+afterEach(() => { component?.unmount(); component = undefined; vi.useRealTimers(); vi.unstubAllGlobals() })
+const send = () => component!.root.find('form')!.fire('submit', { preventDefault: vi.fn() })
+
+describe('Home has no persistent chat until first send', () => {
+  it('shares the active assistant across the sidebar and Home, separately from the owner', async () => {
+    const { activePersonality } = await import('../../src/renderer/src/assistant-name')
+    const { displayProfile, pictureFailed } = await import('../../src/renderer/src/stores/display-profile')
+    const { default: Sidebar } = await import('../../src/renderer/src/components/Sidebar.vue')
+    const { default: WelcomeMark } = await import('../../src/renderer/src/components/WelcomeMark.vue')
+    const sidebar = mount(Sidebar), home = mount(WelcomeMark)
+    try {
+      const fallback = home.root.find('img')!.props.src
+      activePersonality.value = { preset: 'custom', custom_name: 'Freya, the wise', presets: {} } as NonNullable<typeof activePersonality.value>
+      displayProfile.name = 'Owner'
+      displayProfile.personalities.set('custom', 'data:image/png;base64,AAAA')
+      await flush()
+      expect(sidebar.root.find('aside')?.props['aria-label']).toBe('Freya')
+      expect(sidebar.root.textContent()).toContain('Owner')
+      expect(home.root.find('img')!.props.src).toBe('data:image/png;base64,AAAA')
+      expect(sidebar.root.find('img')!.props.src).toBe(home.root.find('img')!.props.src)
+      pictureFailed('data:image/png;base64,AAAA'); await flush()
+      expect(home.root.find('img')!.props.src).toBe(fallback)
+      expect(sidebar.root.find('img')!.props.src).toBe(fallback)
+    } finally { sidebar.unmount(); home.unmount() }
+  })
+  it('creates nothing on startup, navigation or typing, then sends once to a confirmed snapshot', async () => {
+    expect(store.homeReady()).toBe(true)
+    component!.root.find('textarea')!.type('check the server')
+    await store.newConversation(); await store.newConversation(); await flush()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(store.state.activeId).toBeNull()
+    expect(api.getDraft).not.toHaveBeenCalled()
+    expect(api.setDraft).not.toHaveBeenCalled()
+    expect(api.createConversation).not.toHaveBeenCalled()
+    expect(api.snapshotConversation).not.toHaveBeenCalled()
+    const first = send(); send(); await first; await flush()
+    expect(api.createConversation).toHaveBeenCalledOnce()
+    expect(api.submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'check the server', conversation_id: 'created' }))
+    expect(store.state.activeId).toBe('created')
+  })
+  it('replaces the Home placeholder from the core title event and ignores a stale snapshot', async () => {
+    component!.root.find('textarea')!.type('Can you fix the ChatGPT model picker?')
+    await send(); await flush()
+    expect(api.createConversation).toHaveBeenCalledWith(expect.objectContaining({ title: 'New chat' }))
+    const list = mount((await import('../../src/renderer/src/components/ConversationList.vue')).default)
+    try {
+      const conversation = { ...chat('created'), title: 'Fix the ChatGPT model picker', rev: 2 }
+      store.applyEvent({ type: 'conversation.updated', seq: 4, cursor: '4', at: conversation.updated_at,
+        entity: { kind: 'conversation', id: conversation.id, rev: 2 }, payload: { conversation } })
+      await flush()
+      expect(list.root.named(conversation.title).props['aria-current']).toBe('page')
+      await store.loadConversation('created'); await flush()
+      expect(list.root.named(conversation.title).props['aria-current']).toBe('page')
+    } finally { list.unmount() }
+  })
+  it('keeps the first message local if the core refuses conversation creation at send time', async () => {
+    const create = vi.fn(async () => ({ ok: false, error: { code: 'capability_unavailable', message: 'Unavailable', disposition: 'not_dispatched' } }))
+    Object.assign(api, { createConversation: create })
+    const editor = component!.root.find('textarea')!
+    editor.type('keep this draft')
+    await send(); await flush()
+    expect(create).toHaveBeenCalledOnce()
+    expect(store.state.notice).toBe('Conversations are unavailable in this core.')
+    expect(store.state.activeId).toBeNull()
+    expect(api.submit).not.toHaveBeenCalled()
+    expect(editor.value).toBe('keep this draft')
+  })
+  it('keeps temporary and regular drafts separate and never downgrades a private send', async () => {
+    const editor = component!.root.find('textarea')!
+    editor.type('normal')
+    await store.newConversation(true); await flush()
+    expect(editor.value).toBe('')
+    editor.type('temporary')
+    api.createConversation.mockResolvedValueOnce(ok({ conversation: chat('created', false) }))
+    await send(); await flush()
+    expect(api.createConversation).toHaveBeenCalledWith(expect.objectContaining({ temporary: true }))
+    expect(api.submit).not.toHaveBeenCalled()
+    expect(editor.value).toBe('temporary')
+    await store.newConversation(); await flush()
+    expect(editor.value).toBe('normal')
+  })
+  it('never sends or navigates from a delayed creation after leaving Home', async () => {
+    let finish!: (answer: ReturnType<typeof ok>) => void
+    api.createConversation.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    component!.root.find('textarea')!.type('unsent')
+    const first = send(); await flush()
+    await store.select('elsewhere')
+    finish(ok({ conversation: chat('created') })); await first; await flush()
+    expect(store.state.activeId).toBe('elsewhere')
+    expect(api.submit).not.toHaveBeenCalled()
+    await store.newConversation(); await flush()
+    expect(component!.root.find('textarea')!.value).toBe('unsent')
+  })
+  it('shows both buttons with a draft, and Stop leaves that draft alone', async () => {
+    await store.select('active'); await flush()
+    store.state.views.active!.running = { request_id: 'r', generation: 1, started_at: chat('active').updated_at }
+    await flush()
+    const root = component!.root
+    expect(root.findAll(n => n.props.type === 'submit')).toHaveLength(0)
+    root.find('textarea')!.type('keep this'); await flush()
+    expect(root.findAll(n => n.props.type === 'submit')).toHaveLength(1)
+    root.named('Stop the current task').fire('click', { detail: 0 }); await flush()
+    expect(api.stop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ request_id: 'r', conversation_id: 'active', generation: 1 }))
+    expect(api.submit).not.toHaveBeenCalled()
+    expect(root.find('textarea')!.value).toBe('keep this')
+  })
+})

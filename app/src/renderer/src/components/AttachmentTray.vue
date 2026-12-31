@@ -42,7 +42,7 @@ function size(bytes: number): string {
         </span>
         <progress v-if="a.status === 'uploading'" :aria-label="`Uploading ${a.name}`" :value="a.sent" :max="a.size" />
         <audio v-if="a.voiceNote && a.previewUrl" class="voice-preview" controls preload="metadata" :src="a.previewUrl" :aria-label="`Play the voice note, ${clock(a.seconds)}`" />
-        <label v-if="a.status === 'ready' && !a.voiceNote && !a.held" class="knowledge" title="Odin keeps it for later searches, not just this message">
+        <label v-if="(a.status === 'ready' || a.status === 'staged') && !a.voiceNote && !a.held" class="knowledge" title="Odin keeps it for later searches, not just this message">
           <input type="checkbox" :aria-label="`Add ${a.name} to knowledge`" :checked="a.addToKnowledge" @change="emit('knowledge', a.id, ($event.target as HTMLInputElement).checked)" />
           Add to knowledge
         </label>

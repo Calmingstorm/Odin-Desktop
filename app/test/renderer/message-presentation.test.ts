@@ -24,6 +24,51 @@ const message = (patch: Partial<ChatMessage> = {}): ChatMessage => ({
 })
 
 describe('message authorship and app avatar', () => {
+  it('places uploaded photos before the caption, keeps voice indices and falls back on decode errors', async () => {
+    const photo = { ref: 'a_' + '1'.repeat(32), name: 'photo.png', mime: 'image/png', size: 12 }
+    const audio = { ref: 'voice', name: 'speech.webm', mime: 'audio/webm', size: 17, voice_note: true }
+    mounted = mount(Message, { message: message({ role: 'user', attachments: [photo, audio] }), conversationId: 'chat',
+      audio: [{ index: 1, filename: audio.name, status: 'sent' }] })
+    await flush()
+    const article = mounted.root.find('article')!
+    const order = article.children.map(n => n.props.class)
+    expect(order.indexOf('sent-images')).toBeLessThan(order.indexOf('body md'))
+    expect(article.textContent()).toContain('heard')
+    const photoButton = article.named('Expand photo.png')
+    photoButton.fire('click'); await flush()
+    expect(article.find('dialog')?.find('img')?.props.src).toBe('blob:fixture')
+    article.named('Close image').fire('click'); await flush()
+    expect(article.find('dialog')).toBeUndefined()
+    photoButton.find('img')!.fire('error'); await flush()
+    expect(article.textContent()).toContain('photo.png')
+  })
+  it('opens the existing assistant image, retaining its caption', async () => {
+    mounted = mount(Message, { message: message({ role: 'assistant', artifacts: [artifact('image')] }), conversationId: 'chat' })
+    await flush()
+    mounted.root.named('Expand Generated output').fire('click'); await flush()
+    expect(mounted.root.find('dialog')?.props['aria-label']).toBe('Generated output')
+    expect(mounted.root.find('figcaption')?.textContent()).toBe('Generated output')
+  })
+  it('magnifies an image smaller than the window and restores fit', async () => {
+    mounted = mount(Message, { message: message({ role: 'assistant', artifacts: [artifact('image')] }), conversationId: 'chat' })
+    await flush()
+    mounted.root.named('Expand Generated output').fire('click'); await flush()
+    const dialog = mounted.root.find('dialog')!
+    const img = dialog.find('img')!
+    Object.assign(img, { naturalWidth: 160, naturalHeight: 90, getBoundingClientRect: () => ({ width: 160, height: 90, left: 320, top: 180 }) })
+    Object.assign(img.parent!, { clientWidth: 800, clientHeight: 450, scrollLeft: 0, getBoundingClientRect: () => ({ left: 0, top: 0 }) })
+    img.fire('click', { clientX: 400, clientY: 225 }); await flush()
+    expect(dialog.find('output')!.textContent()).toBe('2×')
+    expect(img.props.style).toMatchObject({ width: expect.stringMatching(/^calc\(min\(160px, 100cqw, .+cqh\) \* 2\)$/) })
+    dialog.named('Zoom in').fire('click'); await flush()
+    expect(dialog.find('output')!.textContent()).toBe('3×')
+    dialog.named('Zoom out').fire('click'); await flush()
+    expect(dialog.find('output')!.textContent()).toBe('2×')
+    dialog.button('Fit').fire('click'); await flush()
+    expect(dialog.find('output')!.textContent()).toBe('1×')
+    expect(dialog.named('Zoom out').props.disabled).toBe(true)
+  })
+
   it.each(['image', 'file'] as const)('presents a tool-delivered %s as Odin without changing transcript role', async (kind) => {
     const original = message({ author: 'odin', request_id: 'tool-request', artifacts: [artifact(kind)] })
     mounted = mount(Message, { message: original, conversationId: 'chat' })

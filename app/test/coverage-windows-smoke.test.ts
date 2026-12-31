@@ -62,7 +62,7 @@ function page(options: { phase: 'first' | 'relaunch'; toolRuns?: boolean; draft?
   }
   const run = vi.fn(async (script: string) => {
     if (script === 'Boolean(window.odin)') return true
-    if (script.includes('.rail-link')) return 'Connected'
+    if (script.includes('.link-text')) return 'Connected'
     if (script === 'document.querySelectorAll(".conv-row").length') return state.rows
     if (script.includes('querySelector("button[title=\\"New conversation\\"]").click()')) { state.rows = 1; return undefined }
     if (script.includes('querySelector("button[title=\\"New conversation\\"]")')) return true
