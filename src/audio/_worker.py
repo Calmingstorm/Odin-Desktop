@@ -136,6 +136,8 @@ def _run(
     stop: Event,
     probe_deadline: float | None = None,
 ) -> None:
+    from ..tools.local_supervisor_worker import prefer_oom_victim
+
     if stop.is_set():
         raise _StoppedError
     checking = probe_deadline is not None
@@ -154,6 +156,7 @@ def _run(
                 _argv(program, args, output_limit), stdin=readonly, stdout=output,
                 stderr=diagnostics, env={}, cwd="/", close_fds=True,
             )
+            prefer_oom_victim(process.pid)
     except OSError as exc:
         piece = "bubblewrap (bwrap)" if exc.filename == _BIN + "bwrap" else "worker startup"
         if exc.filename and exc.filename.startswith("/proc/self/fd/"):

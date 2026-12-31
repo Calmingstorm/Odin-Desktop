@@ -19,6 +19,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..llm.short_job import VisibleTokens
 from ..odin_log import get_logger
 from ..scheduler.scheduler import (
     FailureNotReplayedError,
@@ -33,6 +34,7 @@ from ..tools.output_delivery import TOOL_OUTPUT_MAX_CHARS, DeliveredOutput
 from ..tools.runtime_delivery import complete_output_text
 from ..tools.windows_host import runs_windows
 from .background_task import _check_condition, _is_error_output
+from .mcp_dispatch import ToolSources, bind_sources, loop_sources
 from .mcp_dispatch import uncertain_outcome as mcp_uncertain_outcome
 from .response_guards import scrub_response_secrets
 
@@ -207,7 +209,7 @@ class ScheduledEventHandlers:
                 summary = await self._llm_gateway.active_client.chat(
                     messages=digest_messages,
                     system=digest_system,
-                    max_tokens=500,
+                    max_tokens=VisibleTokens(500),
                 )
             else:
                 log.warning("No Codex client for digest summary, using raw")
@@ -422,6 +424,7 @@ class ScheduledEventHandlers:
         Returns True if all steps succeeded, False if any step failed.
         """
         steps = schedule.get("steps", [])
+        sources = loop_sources.get() or self._schedule_sources(schedule)
         desc = schedule.get("description", "Workflow")
         results: list[str] = []
         condition_source: str | ToolResult = ""
@@ -506,13 +509,10 @@ class ScheduledEventHandlers:
                     run.other_step_started = True
                     if run.refused:
                         await run.mark_retry(run)
-                result = await self._execute_scheduled_tool(
-                    tool_name,
-                    tool_input,
-                    channel,
-                    req_id,
-                    req_name,
-                )
+                with bind_sources(sources):
+                    result = await self._execute_scheduled_tool(
+                        tool_name, tool_input, channel, req_id, req_name,
+                    )
 
                 # Auto-collect agent results for spawn_agent steps in scheduled workflows.
                 # Extract agent_id from spawn confirmation and wait for completion so the
@@ -660,7 +660,24 @@ class ScheduledEventHandlers:
         except Exception as e:
             log.warning("Failed to send schedule failure alert for %s: %s", schedule.get("id"), e)
 
+    def _schedule_sources(self, schedule: dict) -> ToolSources:
+        names: list[str] = []
+        calls = [schedule, *(schedule.get("steps") or ())]
+        for call in (c for c in calls if isinstance(c, dict)):
+            name = call.get("tool_name") or ""
+            names.append(name)
+            payload = call.get("tool_input")
+            if name == "delegate_task" and isinstance(payload, dict):
+                names.extend(step.get("tool_name") or "" for step in payload.get("steps") or ()
+                             if isinstance(step, dict))
+        return ToolSources.capture(self._tool_loop, names, "this run started")
+
     async def _on_scheduled_task(self, schedule: dict) -> None:
+        # Capture before admission can yield, never when saving the schedule.
+        with bind_sources(self._schedule_sources(schedule)):
+            await self._admit_scheduled_task(schedule)
+
+    async def _admit_scheduled_task(self, schedule: dict) -> None:
         if self._admit_schedule is None or self._publish_notice is None:
             _require_phase2()
         # Admission hook verifies Scheduler.assert_run_binding and constructs

@@ -150,7 +150,7 @@ OVERRIDE_SOURCES = {
     "src/tools/ssh.py:_read_lines_with_callback":
         "9fe3c468b9b74a37d6781041d02c4d1e3ab60c12272859a43c8e11243b0aa758",
     "src/tools/ssh.py:run_ssh_command":
-        "af7eb23008196988f525ac328dda5240030692d31fc055ffe4cc1530698ebc8e",
+        "eb425a158eb6827e7a083bd57e3bc5e90a5dd5cc4fe81073a13e12bce51c8ed0",
     "src/tools/handlers/browser_web.py:BrowserWebTools._handle_http_probe":
         "0052a686ad406b4502462959b4191b38f3450b7fddb14499041f7edb127b13cf",
     "src/tools/ssh.py:read_binary_file":
@@ -319,7 +319,7 @@ MACOS_OVERRIDE_SOURCES = {
     "src/tools/risk_classifier.py:CommandGovernor.check":
         "24740ff045379a0076cf71b7f2d7b39e130ca1b62958f2616d254f8aac5dc4d7",
     "src/tools/local_supervisor_worker.py":
-        "89cc24e74d3ef527e88a4d18b7f8898b11b03c8097630545e41b9e834ecd8865",
+        "cb18ac7e947e853ba5f175f9b5a869fc31ce37710ca25532daa14f23244fe199",
     "src/tools/handlers/files_docs.py:FilesDocsTools._handle_apply_patch":
         "471c84d90d4dfd6855fb57bc2f5be41d35575a958201779e6d43d08bda0d5e98",
 }

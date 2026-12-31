@@ -10,7 +10,8 @@ The golden was captured by running this module's ``capture()`` on Desktop
 master ``35c34695`` (1.11.0) with ``src`` resolved to that tree; it is static.
 Only run-specific values are normalized: the temporary profile path, the source
 tree's own path (the prompt names the install root), generated identifiers and
-the prompt clock (frozen).
+the prompt clock (frozen). The golden records tool requests only. Check the
+plain completion request separately, including its date prefix since #959.
 """
 from __future__ import annotations
 
@@ -21,11 +22,13 @@ import json
 import os
 import re
 from contextlib import AsyncExitStack
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.desktop.core import CoreService, profile_config
+from src.discord.completion import CLASSIFIER_SYSTEM_PROMPT
 from src.llm.types import LLMResponse, ToolCall
 from tests.test_desktop_core_lifecycle import connect, profile, request
 
@@ -43,6 +46,7 @@ class _Provider:
 
     def __init__(self):
         self.calls: list[dict] = []
+        self.judgments: list[dict] = []
 
     async def chat_with_tools(self, **kwargs):
         system = kwargs.get("system")
@@ -63,7 +67,9 @@ class _Provider:
             )
         return LLMResponse(text="It is Friday, January 15, 2027 at 9:00 AM.")
 
-    async def chat(self, **_kwargs):
+    async def chat(self, **kwargs):
+        if kwargs.get("system") == CLASSIFIER_SYSTEM_PROMPT:
+            self.judgments.append(copy.deepcopy(kwargs["messages"]))
         return "COMPLETE"
 
     async def drain_and_close(self):
@@ -111,6 +117,8 @@ async def capture(tmp_path: Path) -> dict:
     kinds: list[str] = []
     with patch("src.llm.system_prompt._format_datetime", lambda *_a, **_k: _FROZEN_CLOCK):
         async with AsyncExitStack() as cleanup:
+            cleanup.enter_context(patch("src.discord.completion.datetime", SimpleNamespace(
+                now=lambda tz: datetime(2026, 1, 1, tzinfo=tz))))
             read_fd, write_fd = os.pipe()
             cleanup.callback(os.close, write_fd)
             cleanup.callback(os.close, read_fd)
@@ -141,6 +149,18 @@ async def capture(tmp_path: Path) -> dict:
                                      {"conversation_id": cid})
             messages = snapshot["result"]["messages"]["items"]
             notifications = core.delivery.notifications.pending()
+    [judgment] = provider.judgments
+    [message] = judgment
+    prefix = (
+        "Current date: 2026-01-01. Tools can return facts newer than your training, so a newer "
+        "date, version or event alone is not evidence of fabrication.\n\n"
+    )
+    content = message["content"]
+    assert content.startswith(prefix) and content.count(prefix) == 1
+    assert content.removeprefix(prefix) == (
+        "User's task: What day is 2027-01-15 09:00?\n\nTools called: parse_time\n\n"
+        "Assistant's response: It is Friday, January 15, 2027 at 9:00 AM."
+    )
     ids: dict[str, str] = {}
     root = str(tmp_path)
     requests = []

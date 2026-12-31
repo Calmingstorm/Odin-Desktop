@@ -10,6 +10,78 @@ from tests.test_desktop_mcp import harness, save  # noqa: F401
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.mark.parametrize("entries", [
+    " [${OLD_TOOL}, run_command]", "\n    - ${OLD_TOOL}\n    - run_command",
+])
+async def test_bound_tool_after_restart(harness, monkeypatch, entries):  # noqa: F811
+    mcp, *_ = harness
+    path = mcp.settings.paths.config_file
+    monkeypatch.setenv("OLD_TOOL", '"parse_time"')
+    path.write_text(f"tools:\n  disabled_tools:{entries}\n")
+    settings = SettingsService(mcp.settings.paths, mcp.settings.secrets)
+    assert settings.config.tools.disabled_tools == ["parse_time", "run_command"]
+    await ModelSettingsService(settings).handle("tools.set_enabled", {
+        "name": "read_file", "enabled": False})
+    loaded = SettingsService(settings.paths, settings.secrets).config
+    assert loaded.tools.disabled_tools == ["parse_time", "run_command", "read_file"]
+    monkeypatch.setenv("OLD_TOOL", "  fetch_url  ")
+    loaded = SettingsService(settings.paths, settings.secrets).config
+    assert loaded.tools.disabled_tools == ["fetch_url", "run_command", "read_file"]
+
+
+@pytest.mark.parametrize("entries", [" [${ARG}, old]", "\n        - ${ARG}\n        - old"])
+async def test_bound_mcp_argument_after_restart(harness, monkeypatch, entries):  # noqa: F811
+    mcp, *_ = harness
+    monkeypatch.setenv("ARG", '"private-arg"')
+    await save(mcp, args=["private-arg", "old"])
+    path = mcp.settings.paths.config_file
+    path.write_text("mcp:\n  servers:\n    stub:\n      command: stub-program\n"
+                    f"      args:{entries}\n")
+    await save(mcp, args=["private-arg", "new"])
+    assert "private-arg" not in path.read_text()
+    loaded = SettingsService(mcp.settings.paths, mcp.settings.secrets).config
+    assert loaded.mcp.servers["stub"].args == ["private-arg", "new"]
+
+
+@pytest.mark.parametrize("edit", ["change", "prepend", "reorder", "remove"])
+async def test_equal_mcp_arguments_keep_their_flags_after_restart(
+    harness, monkeypatch, edit,  # noqa: F811
+):
+    mcp, *_ = harness
+    monkeypatch.setenv("FROM", "here")
+    monkeypatch.setenv("DEST", "here")
+    await save(mcp, args=["--from", "${FROM}", "--to", "${DEST}"])
+    args = {
+        "change": ["--from", "changed", "--to", "here"],
+        "prepend": ["--verbose", "--from", "changed", "--to", "here"],
+        "reorder": ["--to", "here", "--from", "here"],
+        "remove": ["--to", "here"],
+    }[edit]
+    await save(mcp, args=args)
+    monkeypatch.setenv("FROM", "source")
+    monkeypatch.setenv("DEST", "destination")
+    loaded = SettingsService(mcp.settings.paths, mcp.settings.secrets).config
+    wanted = list(args)
+    wanted[wanted.index("--to") + 1] = "destination"
+    if edit == "reorder":
+        wanted[wanted.index("--from") + 1] = "source"
+    assert loaded.mcp.servers["stub"].args == wanted
+
+
+async def test_attachment_folder_after_restart(harness, monkeypatch):  # noqa: F811
+    mcp, *_ = harness
+    path = mcp.settings.paths.config_file
+    monkeypatch.setenv("FOLDER", '"/example/first"')
+    path.write_text("email:\n  allowed_attachment_dirs: [${FOLDER}, /example/old]\n")
+    settings = SettingsService(mcp.settings.paths, mcp.settings.secrets)
+    wanted = ["/example/first", "/example/new"]
+    await settings.handle("settings.set", {"expected_revision": settings.revision,
+                          "changes": [{"path": "email.allowed_attachment_dirs", "value": wanted}]})
+    assert "/example/first" not in path.read_text()
+    loaded = SettingsService(settings.paths, settings.secrets).config
+    assert loaded.email.allowed_attachment_dirs == wanted
+
+
 async def test_setting_and_tool_edits_keep_notes_and_typed_bindings(harness, monkeypatch):  # noqa: F811
     mcp, *_ = harness
     path = mcp.settings.paths.config_file

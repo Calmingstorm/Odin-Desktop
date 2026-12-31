@@ -386,10 +386,20 @@ def test_retained_neutral_modules_byte_identical(path):
     # Keep both sides of the reviewed 4.46 carry pinned. The gateway now shares
     # the recovery budget with auxiliary clients; the catalog consults login
     # state live, including for Sound. Preserve the older replay above too.
+    # 4.46.3: date context, short-job budgets and per-request tool sources.
+    # The first hash is the result of the earlier replay, the second the carry.
     media_edits = {
+        "completion": (
+            "4d72ac09da1593769a1e100da815a7208f9a3150c52ffdc283e3ae6a1e7a6d06",
+            "40ac04daa127ab8ac5f5e721b4424a27c2b8f665ccebf48899b5a120d63a2f41",
+        ),
+        "mcp_dispatch": (
+            "f185507062516fb5183cbb6d2e861472d897eadce5a5d0b361b9fc96d1e2df88",
+            "e4a1d2e08a07d07454a1a5781c562c1f9dcf0a2723a46f5ee2380cee1cd319fc",
+        ),
         "llm_gateway": (
             "28ee769fc742557c10bb075f05ef2bfd85181597bf70a074777810706968fa2c",
-            "e6b8b988652e2580f93d76a93c48d609caf342ae0be6de93abc9f8d4de99ec41",
+            "8e8138424050418b47b44ab1b7524532952487f01b9f3a2fd881c46fcf102bba",
         ),
         "tool_catalog": (
             "5222ecf2ae7a1bd9e6d4021035795c7b3e508797bacde59455911c6acafc418c",

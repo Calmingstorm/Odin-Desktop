@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.14.1]
+
+**Fewer retries for answers about recent events, and better summaries of long chats with models that think before
+they write.** Linux, Windows and macOS (Odin 4.46.3).
+
+- **Correct answers about recent events.** When Odin checks whether the work is finished, the check now gets the date
+  in your time zone and knows that tools can return facts newer than the model's training. In our test with GPT-6.3
+  Astra it accepted 24 of 24 correct answers (before: 15) and still caught all 21 unfinished ones.
+- **Summaries of long chats.** When a chat gets long, or you return to it after a break, Odin summarizes the older
+  messages. With a custom endpoint such as OpenRouter, or with Ollama, a model could use up the space for the summary
+  just thinking. Odin then kept only short excerpts: 5 of the 26 facts in our test chat instead of 21 or more. Odin
+  now adds up to 24,576 tokens for thinking, limited by the output cap and estimated space left in a known context
+  window. It never cuts the original text budget. You may wait longer for that reply: 7 to 58 seconds with three of
+  our four test models, up to three minutes with gpt-oss-120b set to high thinking.
+  Digests and follow-ups after background tasks get the same allowance. ChatGPT logins were not affected.
+- **When memory runs out (Linux).** On desktops such as GNOME and KDE, the whole app could close when Linux ended
+  one of Odin's commands for lack of memory. If the app's group would stop, Odin asks the session manager for a
+  separate group for the core without delaying startup. Odin also marks commands, background jobs, local MCP servers,
+  skill installs and audio tools to make Linux more likely to end those first.
+- **Replaced MCP servers.** If you replaced a server with another of the same name while a task was waiting or the
+  model was answering, a call could go to the new server. Odin now tells you nothing was sent. This also covers
+  switching between a server tool and a skill. Reconnecting, switching a server off and on, or changing its time
+  limit doesn't count as a replacement. Scheduled work uses your settings when each run starts. A chat or
+  schedule that hands work to a background task keeps the original destination.
+- **Lists in `config.yml`.** Switching off a tool could switch another one back on after a restart if you had entered
+  it as a variable such as `${OLD_TOOL}`. Editing a list now keeps those references for unchanged entries, including
+  MCP server arguments and mail attachment folders. Two arguments with the same text keep their own variables.
+  Comments beside YAML anchors stay too.
+- **Input for a remote background job (Windows).** Since 1.14.0, sending more than about 5 KiB to a job on a Unix
+  host could fail. You can send 8 KiB in one write again. If your computer refuses the command line because it's
+  too long, Odin tells you nothing was sent and you can retry with less input.
+
 ## [1.14.0]
 
 **Odin makes music, effects and speech, works on Windows PCs over SSH and reads HTML mail.** Linux, Windows and macOS

@@ -227,10 +227,24 @@ def test_core_parser_explicit_inputs_only(tmp_path, monkeypatch):
 
 
 def test_entry_uses_containment_and_finalize_barrier(tmp_path, monkeypatch):
+    import asyncio
+
     from src import __main__ as entry
-    from src.desktop import core
+    from src.desktop import core, oom_scope
 
     stages = []
+    probe = []
+
+    async def slow_manager():
+        probe.append("started")
+        try:
+            await asyncio.sleep(0)
+            assert "run" in stages, "startup waited for the session manager"
+            await asyncio.Event().wait()
+        finally:
+            probe.append("closed")
+
+    monkeypatch.setattr(oom_scope, "protect_core", slow_manager)
     monkeypatch.setattr(entry.sys, "argv", ["desktop", "--socket", str(tmp_path / "run.sock"),
                          "--token-file", str(tmp_path / "config/ipc.token"), "--profile", "work",
                          "--data-dir", str(tmp_path / "data")])
@@ -259,6 +273,8 @@ def test_entry_uses_containment_and_finalize_barrier(tmp_path, monkeypatch):
 
         async def run(self):
             stages.append("run")
+            await asyncio.sleep(0)
+            assert probe == (["started"] if entry.sys.platform == "linux" else [])
             return 0
 
         def release_runtime(self):
@@ -274,6 +290,7 @@ def test_entry_uses_containment_and_finalize_barrier(tmp_path, monkeypatch):
     monkeypatch.setattr(entry, "_finalize_and_exit", finalize)
     entry.main()
     assert stages == ["contain", "reaper-start", "run", "reaper-stop", "finalize", "release"]
+    assert probe == (["started", "closed"] if entry.sys.platform == "linux" else [])
 
 
 @pytest.mark.parametrize("failure", ["containment", "construction"])

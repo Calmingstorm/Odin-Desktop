@@ -1620,6 +1620,11 @@
         "missing": 5,
         "total": 203
       },
+      "src/desktop/oom_scope.py": {
+        "covered": 27,
+        "missing": 0,
+        "total": 27
+      },
       "src/desktop/openrouter_admin.py": {
         "covered": 276,
         "missing": 10,
@@ -2209,6 +2214,11 @@
         "covered": 123,
         "missing": 1,
         "total": 124
+      },
+      "src/llm/short_job.py": {
+        "covered": 11,
+        "missing": 0,
+        "total": 11
       },
       "src/llm/strict_tool_adapter.py": {
         "covered": 208,
@@ -3365,6 +3375,7 @@
     "src/desktop/model_settings.py",
     "src/desktop/notifications.py",
     "src/desktop/observability.py",
+    "src/desktop/oom_scope.py",
     "src/desktop/openrouter_admin.py",
     "src/desktop/package_ownership.py",
     "src/desktop/package_state.py",
@@ -3453,6 +3464,7 @@
     "src/dns.py",
     "src/llm/codex_refusal.py",
     "src/llm/codex_throttle.py",
+    "src/llm/short_job.py",
     "src/tools/binary_read.py",
     "src/tools/mail_html.py",
     "src/tools/sound/__init__.py",

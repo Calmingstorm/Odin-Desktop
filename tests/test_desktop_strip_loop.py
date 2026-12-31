@@ -641,6 +641,31 @@ def test_all_unadapted_loop_phase_bodies_are_byte_identical():
     path = "src/discord/tool_loop.py"
     baseline = _methods(_baseline(path), "ToolLoopRunner")
     desktop = _methods((ROOT / path).read_text(), "ToolLoopRunner")
+    # Undo exactly the 4.46.3 source bindings before replaying earlier carries.
+    bindings = {
+        "_call_loop_llm": (
+            '            st.sources = ToolSources.capture(self, '
+            '(t["name"] for t in st.tools or ()))\n',
+            ""),
+        "run_autonomous": (
+            "            with bind_sources(st.sources):\n"
+            "                await self._execute_loop_tools(st, response)",
+            "            await self._execute_loop_tools(st, response)"),
+        "_run_one_tool": (
+            '            if block.name == "delegate_task":\n'
+            '                with bind_sources(getattr(st, "sources", None)):\n'
+            '                    return await self._run_one_tool_captured(st, block)\n', ""),
+        "_dispatch_loop_tool_captured": (
+            "        sources = loop_sources.get()\n"
+            "        if sources and tool_name in sources.routes:\n"
+            "            refusal = sources.refusal(tool_name, self._skill_manager, "
+            "self._mcp_manager)\n"
+            "            if refusal is not None:\n"
+            "                return refusal\n", ""),
+    }
+    for name, (after, before) in bindings.items():
+        assert desktop[name].count(after) == 1, name
+        desktop[name] = desktop[name].replace(after, before, 1)
     carried = baseline["_audit_loop_tool_outcome"]
     for old, new in ODIN_417_LOOP_AUDIT:
         assert carried.count(old) == 1, old

@@ -7,6 +7,7 @@ the lifted SSH bodies with fakes and Windows' own OpenSSH programs.
 from __future__ import annotations
 
 import asyncio
+import errno
 import functools
 import json
 import shutil
@@ -22,6 +23,8 @@ from src.desktop.platform import win32
 from src.desktop.platform import windows_remote as remote
 from src.desktop.platform import windows_ssh as wssh
 from src.desktop.platform.windows_tools import exec_command
+from src.tools.command_shell import CommandUnavailable
+from src.tools.ssh import SSHCommandTooLong
 
 TARGET = Path(r"C:\odt-runner\ssh\target.json")
 live = pytest.mark.skipif(not TARGET.exists(), reason="no SSH test target on this machine")
@@ -249,6 +252,20 @@ async def test_a_transient_failure_is_retried_once_more(monkeypatch):
     reset = b"Connection reset\n"
     spawning(monkeypatch, FakeProcess(255, reset), FakeProcess(255, reset))
     assert await ssh() == (255, "Connection reset\n")
+
+
+async def test_spawn_e2big_only_guarantees_nothing_was_sent_on_the_first_attempt(monkeypatch):
+    argvs = spawning(monkeypatch, OSError(errno.E2BIG, "argument list too long"))
+    code, output = await ssh()
+    assert len(argvs) == 1 and code == 1
+    assert isinstance(output, SSHCommandTooLong) and "Nothing was sent" in output
+
+    argvs = spawning(monkeypatch, FakeProcess(255, b"Connection reset\n"),
+                     OSError(errno.E2BIG, "argument list too long"))
+    code, output = await ssh()
+    assert len(argvs) == 2 and code == 1
+    assert isinstance(output, CommandUnavailable) and not isinstance(output, SSHCommandTooLong)
+    assert "Nothing was sent" not in output
 
 
 async def test_timeouts_cancellation_and_errors_end_the_client(monkeypatch):

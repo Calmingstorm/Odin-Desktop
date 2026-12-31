@@ -115,7 +115,8 @@ def test_check_command_reports_counts_without_engine_imports(inputs, tmp_path, c
     assert main(["--root", str(tmp_path)]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["replacement_rows"] == 30
-    assert result["checked_case_replacements"] == 36
+    # 36 carried replacements plus three judge routes and three worker modes.
+    assert result["checked_case_replacements"] == 42
 
 
 def test_missing_or_malformed_input_is_not_a_passing_gate(tmp_path, capsys):

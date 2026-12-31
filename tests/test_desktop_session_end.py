@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from dbus_next import Message, MessageType
+from dbus_next import Message, MessageType, Variant
 from dbus_next.aio import MessageBus
 
 from src.desktop.session_end import CLIENT, SessionEndMonitor
@@ -29,6 +29,102 @@ def bus_address(monkeypatch):
         daemon.wait(timeout=5)
         daemon.stdout.close()
         daemon.stderr.close()
+
+
+@pytest.mark.parametrize("unit", [
+    rb"app-odin\x2ddesktop-1.scope",
+    rb"app-odin\x2ddesktop@autostart.service",
+    rb"app-odin\x2ddesktop@1234.service",
+])
+@pytest.mark.parametrize("policy", ["stop", "continue", "kill"])
+async def test_core_oom_scope_on_private_bus(bus_address, monkeypatch, unit, policy):
+    from src.desktop.oom_scope import protect_core
+
+    bus = await MessageBus(bus_address=bus_address).connect()
+    calls = []
+    reads = []
+
+    def manager(message):
+        if message.member == "Get":
+            reads.append((message.path, message.interface, message.body))
+            return Message.new_method_return(message, "v", [Variant("s", policy)])
+        if message.member == "StartTransientUnit":
+            calls.append(message)
+            return Message.new_method_return(message, "o", ["/job/1"])
+
+    bus.add_message_handler(manager)
+    try:
+        await bus.request_name("org.freedesktop.systemd1")
+        group = b"0::/user.slice/user-1.slice/user@1.service/app.slice/" + unit
+        monkeypatch.setattr(Path, "read_bytes", lambda self: group)
+        await protect_core()
+        kind = "Service" if unit.endswith(b".service") else "Scope"
+        assert reads == [("/org/freedesktop/systemd1/unit/self", "org.freedesktop.DBus.Properties",
+                          [f"org.freedesktop.systemd1.{kind}", "OOMPolicy"])]
+        if policy == "continue":
+            assert not calls
+            return
+        call, = calls
+        assert call.interface == "org.freedesktop.systemd1.Manager"
+        assert call.path == "/org/freedesktop/systemd1"
+        assert call.signature == "ssa(sv)a(sa(sv))"
+        name, mode, properties, aux = call.body
+        assert (name, mode, aux) == (f"app-odin-core-{os.getpid()}.scope", "fail", [])
+        assert {key: value.value for key, value in properties} == {
+            "Slice": "app.slice", "OOMPolicy": "continue", "PIDs": [os.getpid()],
+        }
+        group = b"0::/user.slice/app.slice/app-terminal-1.scope"
+        await protect_core()
+        group = b"0::/system.slice/example.service"
+        await protect_core()
+        assert len(calls) == 1
+    finally:
+        bus.disconnect()
+
+
+@pytest.mark.parametrize("policy", ["continue", "stop", "kill", "unavailable"])
+async def test_scope_respects_launch_policy_without_a_session(monkeypatch, policy):
+    from contextlib import asynccontextmanager
+
+    from jeepney import HeaderFields, new_method_return
+
+    from src.desktop import oom_scope
+
+    group = b"0::/user.slice/app.slice/app-odin-desktop-1.scope"
+    monkeypatch.setattr(Path, "read_bytes", lambda self: group)
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/test-bus")
+    calls = []
+
+    class Manager:
+        async def send_and_get_reply(self, message):
+            message.serialise(len(calls) + 1)
+            calls.append(message.header.fields[HeaderFields.member])
+            if calls == ["Get"]:
+                if policy == "unavailable":
+                    raise EOFError
+                return new_method_return(message, "v", (("s", policy),))
+            return new_method_return(message, "o", ("/job/1",))
+
+    @asynccontextmanager
+    async def fake_bus():
+        yield Manager()
+
+    monkeypatch.setattr("jeepney.io.asyncio.open_dbus_router", fake_bus)
+    await oom_scope.protect_core()
+    assert calls == (["Get", "StartTransientUnit"] if policy in ("stop", "kill") else ["Get"])
+
+
+async def test_core_oom_scope_unavailable_is_not_fatal(monkeypatch):
+    from src.desktop.oom_scope import protect_core
+
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    await protect_core()
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/test-bus")
+    group = b"0::/user.slice/app.slice/app-odin-desktop-1.scope"
+    monkeypatch.setattr(Path, "read_bytes", lambda self: group)
+    await protect_core()
+    for group in (b"0::/system.slice/example.service", b"0::/user.slice/app.slice/terminal.scope"):
+        await protect_core()
 
 
 async def until(predicate):

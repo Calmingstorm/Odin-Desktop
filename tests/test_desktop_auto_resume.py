@@ -72,7 +72,10 @@ async def test_capacity_recovery_retains_checkpoint_generation_and_reply(
         async def retained_resume(st):
             core.requests.assert_request(st.message)
             admitted.append((st.message.request_id, st.message.generation))
-            return await run_resumed(st)
+            assert st.sources is None
+            result = await run_resumed(st)
+            assert st.sources is not None
+            return result
 
         monkeypatch.setattr(core.engine.runner, "run_resumed", retained_resume)
         manager = core.resume_manager

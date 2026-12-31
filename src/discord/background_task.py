@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from ..audit.diff_tracker import DIFF_TOOLS, DiffTracker
 from ..error_presentation import INCOMPLETE_RESPONSE_NOTE
 from ..llm.secret_scrubber import scrub_output_secrets
+from ..llm.short_job import VisibleTokens
 from ..odin_log import get_logger
 from ..search.errors import InvalidSearchQuery
 from ..search.hybrid import match_label
@@ -28,6 +29,7 @@ from ..tools.output_delivery import DeliveredOutput
 from ..tools.result_validator import ToolResult, trim_output
 from ..tools.risk_classifier import classify_tool
 from ..tools.runtime_delivery import complete_output_text
+from .mcp_dispatch import ToolSources
 from .tool_loop_helpers import _scrub_tool_input_for_storage, ensure_failure_visible
 
 _EMAIL_BODY_TOOLS = frozenset({"email_send"})
@@ -123,6 +125,7 @@ class BackgroundTask:
     skill_callbacks: SkillCallbacks | None = field(default=None, repr=False)
     _cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     _asyncio_task: asyncio.Task | None = field(default=None, repr=False)
+    sources: ToolSources | None = field(default=None, repr=False)
 
     def cancel(self) -> None:
         """Signal cooperative cancellation (observed between steps)."""
@@ -209,7 +212,10 @@ async def run_background_task(
 
         # Variable substitution in tool_input string values
         tool_input = _substitute_vars(tool_input, variables, prev_output)
-        if task.current_tools is not None:
+        # Check before validating against a replacement's (possibly unrelated) schema.
+        # Dynamic names never await a diff snapshot between this check and dispatch.
+        refusal = task.sources and task.sources.refusal(tool_name, skill_manager, mcp_manager)
+        if task.current_tools is not None and refusal is None:
             try:
                 from ..tools.nested_payload import validate_nested_payload
 
@@ -296,7 +302,7 @@ async def run_background_task(
         # Execute the tool
         t0 = time.monotonic()
         try:
-            output = await _execute_tool(
+            output = refusal or await _execute_tool(
                 tool_name,
                 tool_input,
                 executor,
@@ -921,7 +927,7 @@ async def _send_conversational_followup(
     )
 
     try:
-        response = await codex_callback(messages, system, 200)
+        response = await codex_callback(messages, system, VisibleTokens(200))
         # A cancel may have won while the callback ran — e.g. a callback that
         # swallows CancelledError and returns normally. Never post a follow-up
         # after cancellation.

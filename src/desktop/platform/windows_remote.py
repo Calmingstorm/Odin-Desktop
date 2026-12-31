@@ -9,10 +9,12 @@ and the copied ones (``run_ssh_command`` and its line reader, from the pinned
 from __future__ import annotations
 
 import asyncio
+import errno
 import secrets
 from typing import TYPE_CHECKING
 
 from ...tools.command_shell import CommandUnavailable
+from ...tools.ssh import SSHCommandTooLong
 from .windows_engine import _publish_path
 from .windows_ssh import (
     CREATE_NO_WINDOW,
@@ -250,7 +252,7 @@ async def run_ssh_command(
             # anything is started, so nothing is sent (never a shortened or unwrapped
             # command instead), without echoing the command or its key paths.
             if problem := command_line_problem(ssh_args):
-                return 1, CommandUnavailable(problem)
+                return 1, problem if attempt == 0 else CommandUnavailable(problem)
             # The ssh client is a direct child (no new session: killing the
             # client is sufficient, and ControlMaster mux masters must stay
             # untouched). With end_with_channel, the closing channel is what
@@ -411,6 +413,9 @@ async def run_ssh_command(
                 if not await end_client_settled(proc):
                     note = UNCONFIRMED_EXIT_NOTE
             log.error("SSH command failed: %s", safe_error(e))
+            # A failed retry cannot tell us whether a previous attempt ran.
+            if attempt == 0 and proc is None and isinstance(e, OSError) and e.errno == errno.E2BIG:
+                return 1, SSHCommandTooLong("The SSH command line is too long. Nothing was sent.")
             return 1, CommandUnavailable(f"SSH error: {safe_error(e)}{note}")
         finally:
             stdin = getattr(proc, "stdin", None) if proc is not None else None

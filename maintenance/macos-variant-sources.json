@@ -3,7 +3,7 @@
   "src/__main__.py:_enable_process_containment -> src.desktop.platform.macos_process:enable_process_containment": "06d3be4b7c8efd611c0040ccf72d73b711123f74e31f71e48af449132d7a4e44",
   "src/__main__.py:_zombie_reaper -> src.desktop.platform.macos_process:zombie_reaper": "2e30b1272d9910990e487654437fda34b6e069a8a14c0cf6af3e81ba757b5584",
   "src/audio/_capability.py:_requirements -> src.desktop.platform.macos_audio:requirements": "4e4cdfecb5d4227e9f4bc3b67fe054557d4d3cd80ec6f3d8ac392d1e5809b53d",
-  "src/audio/_worker.py:_run -> src.desktop.platform.macos_audio:run": "05133a42c283f091467d42dacb98517fd77ecf1d35dcd76419ca71171aeac134",
+  "src/audio/_worker.py:_run -> src.desktop.platform.macos_audio:run": "4ce5d10b97036ee3ed875ae14b7507de779e9f0d45b7d242f5af4809f9d7b10d",
   "src/desktop/commands.py:_anchored_database_path -> src.desktop.platform.macos_storage:anchored_database_path": "5564e662153b134a4a84ca70898343afb76544eed9a47f7ac8015a26d1f0b3f1",
   "src/desktop/ipc_auth.py:load_token -> src.desktop.platform.macos_files:load_token": "b899ea8714957febe12b97bf60ce0abd9bf5b6df07465f7778e415e76ed4745f",
   "src/desktop/ipc_auth.py:private_parent -> src.desktop.platform.macos_files:private_parent": "cfd7e25a55ffe3d666356cd30127071c87b5f44dd218925f92b104ddb3207737",

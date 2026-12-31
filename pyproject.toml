@@ -28,6 +28,8 @@ dependencies = [
     "playwright>=1.40.0",
     "python-xlib>=0.33,<1",
     "dbus-next>=0.2.3,<1",
+    # Nonblocking session-bus connection for the optional Linux core scope.
+    "jeepney>=0.9,<1; sys_platform == 'linux'",
     # Windows has no system time-zone database; zoneinfo reads this package instead.
     "tzdata>=2025.2; sys_platform == 'win32'",
     # AES-GCM for the Windows app-to-engine session; Linux already has it via SecretStorage.
