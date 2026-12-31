@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import subprocess
 import sys
 from dataclasses import replace
@@ -13,9 +14,12 @@ import pytest
 from src.desktop import platform
 from src.tools import post_validation
 from src.tools.command_shell import CommandUnavailable
+from src.tools.process_manager import ProcessRegistry
 from src.tools.windows_host import transport
 from src.tools.windows_host.calls import NothingStarted, WindowsRead
 from tests import windows_pc
+from tests.test_remote_processes import _Lease
+from tests.test_remote_processes import no_lifetime_tasks as no_lifetime_tasks
 from tests.test_ssh_machine_replies import box  # noqa: F401 - login relay fixture
 from tests.test_windows_payload_consumers import load_windows
 from tests.test_windows_payload_consumers import resources as resources
@@ -116,6 +120,60 @@ async def test_overlong_line_does_not_pass_exit_nonzero(client, target, monkeypa
     assert "Nothing was sent" in message and "𐐀" not in message
     assert post_validation._evaluate(check, code, message)[0] == "error"
     spawn.assert_not_awaited()
+
+
+async def test_local_spawn_refusal_before_windows_ssh_starts(client, target, monkeypatch):
+    spawn = AsyncMock(side_effect=OSError(errno.E2BIG, "argument list too long"))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    code, message = await posix(client, target, "true")
+    assert code == 1 and "Nothing was sent" in message
+    spawn.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("box", "no_lifetime_tasks")
+@pytest.mark.parametrize("case", ["start", "write", "oversized"])
+async def test_windows_job_input(client, target, monkeypatch, tmp_path, case):
+    target = replace(target, ssh_user="u" * 120, key_path="C:\\Long Profile\\" + "k" * 220,
+                     known_hosts_path="C:\\Long Profile\\" + "h" * 220)
+    spawn = asyncio.create_subprocess_exec
+    lengths = []
+
+    async def start(*argv, **options):
+        lengths.append(client.ssh.command_line_units(argv))
+        assert options.pop("creationflags") == 0x08000000
+        return await spawn("ssh", *argv[1:], **options)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+
+    async def execute(_target, command, timeout):
+        return await posix(client, target, command, max_retries=1)
+
+    reg = ProcessRegistry(remote_exec=execute, retention_dir=tmp_path / "jobs")
+    lease = _Lease()
+    if case == "start":
+        result = await reg.start_remote(lease, "x" * 32768)
+        assert "Nothing was sent" in result and "unknown" not in result
+        assert not lengths and lease.release_count == 1 and not reg._processes
+        return
+
+    assert "Process started" in await reg.start_remote(lease, "exec cat")
+    info = reg._processes[-1]
+    try:
+        if case == "oversized":
+            result = await reg.write(-1, "x" * 32768)
+            assert "Nothing was sent" in result and "unknown" not in result
+            assert len(lengths) == 1 and not info.transport_unknown
+            assert "status=running" in await reg.poll(-1)
+            assert await reg.write(-1, "ok\n") == "Wrote 3 bytes to PID -1."
+        else:
+            text = "é'\n" * 2048
+            assert await reg.write(-1, text) == "Wrote 8192 bytes to PID -1."
+            assert len(lengths) == 2 and lengths[-1] <= client.ssh.COMMAND_LINE_LIMIT
+            async with asyncio.timeout(5):
+                while "output_bytes=8192" not in await reg.poll(-1):
+                    await asyncio.sleep(0.02)
+    finally:
+        assert "killed" in await reg.kill(-1)
 
 
 @pytest.mark.parametrize("python", [windows_pc.PYTHON, ""])

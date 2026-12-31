@@ -25,6 +25,7 @@ import os
 import subprocess
 import tempfile
 
+from ...tools.ssh import SSHCommandTooLong
 from ...tools.ssh_options import KEEPALIVE_OPTIONS
 from . import win32
 from .windows_files import user_sid
@@ -127,12 +128,12 @@ def command_line_units(argv) -> int:
     return len(subprocess.list2cmdline(list(argv)).encode("utf-16-le")) // 2 + 1
 
 
-def command_line_problem(argv: list[str]) -> str | None:
+def command_line_problem(argv: list[str]) -> SSHCommandTooLong | None:
     """Check the final command line without echoing the command or key paths."""
     units = command_line_units(argv)
     if units <= COMMAND_LINE_LIMIT:
         return None
-    return (
+    return SSHCommandTooLong(
         f"Error: this command is too long to start from Windows: {units:,} characters "
         f"with ssh's options and Odin's wrapper, over Windows' limit of "
         f"{COMMAND_LINE_LIMIT:,}. Nothing was sent. Shorten it, or put it in a file on "
