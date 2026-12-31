@@ -708,6 +708,7 @@ def _retain_list_items(old, new, bindings, staged_env, *, tools, old_text=None):
     # (source scalar, expected startup entries, original row if retained)
     rows: list[tuple[Any, list, int | None]] = [(v, [v], None) for v in _yaml11_safe(new)]
     block = None
+    pending = []
     for index, item in enumerate(old):
         spelling = bindings.get(item, item) if isinstance(item, str) else None
         if not spelling or not _has_placeholder(spelling):
@@ -735,6 +736,19 @@ def _retain_list_items(old, new, bindings, staged_env, *, tools, old_text=None):
             continue  # an offline edit may remove an unset reference
         if tools and all(isinstance(v, str) for v in values):
             values = ToolsConfig._normalize_disabled_tools(values)
+        pending.append((index, item, spelling, values))
+
+    # An argument can equal another flag's value. Reserve unchanged positions
+    # before matching moves, or e.g. --from here --to ${DEST} can silently
+    # become --from ${DEST} --to here. Splices need the range matcher below.
+    if not tools and all(len(values) == 1 for _, _, _, values in pending):
+        for index, item, spelling, values in pending:
+            if index < len(new) and (new[index] == spelling or (
+                new[index] == values[0] and spelling not in new
+            )):
+                rows[index] = (item, values, index)
+        pending = [p for p in pending if p[0] >= len(rows) or rows[p[0]][2] is None]
+    for index, item, spelling, values in pending:
         available = [v if origin is None else _MISSING for v, _, origin in rows]
         if spelling in available:
             pos, width = available.index(spelling), 1
