@@ -8,7 +8,7 @@ from src.config.persistence import (
     ConfigPersistError,
     _dump_atomic,
     _load_document,
-    _retain_flow_items,
+    _retain_list_items,
     patch_config_paths,
 )
 from src.config.webhook_text import WebhookTextPatch
@@ -74,12 +74,16 @@ def test_fill_delete_and_append_by_path_around_empty_entries(tmp_path):
 
 
 def test_flow_splice_keeps_unbound_and_escaped_items_literal():
+    from ruamel.yaml.comments import CommentedSeq
+
     bindings = {"escaped": r"\x24", "splice": "${DISABLED}"}
     submitted = ["read_file", r"\x24", "run_command", "run_script"]
-    assert _retain_flow_items(
-        ["read_file", "escaped", "splice"], submitted, bindings,
-        {"DISABLED": "run_command, run_script"},
-    ) == ["read_file", r"\x24", "splice"]
+    rendered, expected = _retain_list_items(
+        CommentedSeq(["read_file", "escaped", "splice"]), submitted, bindings,
+        {"DISABLED": "run_command, run_script"}, tools=True,
+    )
+    assert rendered == ["read_file", r"\x24", "splice"]
+    assert expected == submitted
 
 
 def test_event_edit_does_not_consume_empty_item_or_next_field():
