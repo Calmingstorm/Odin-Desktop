@@ -956,7 +956,8 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         loop_reflection_gate=LoopReflectionGate(cooldown_hours=cfg.learning.loop_reflection_cooldown_hours,
             max_per_hour=cfg.learning.loop_reflection_max_per_hour))
     completion = CompletionClassifier(get_llm_client=lambda: gateway.active_client,
-        get_auxiliary_llm_client=lambda: gateway.auxiliary_llm_client)
+        get_auxiliary_llm_client=lambda: gateway.auxiliary_llm_client,
+        get_timezone=lambda: get_config().timezone)
     agents.set_completion_classifier(completion)
 
     async def read_history(message, *, limit):

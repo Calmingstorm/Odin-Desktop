@@ -49,7 +49,10 @@ async def test_background_reads_share_live_settings_and_effective_runtime_owners
                                   reasoning_effort_override=None)
         replacement = deepcopy(core.config)
         replacement.agents.model = "compat:changed-agent-model"
+        replacement.timezone = "Asia/Tokyo"
         core.settings._publish(replacement, [], False)
+        assert deps.agent_manager._completion_classifier is deps.completion_classifier
+        assert deps.completion_classifier.get_timezone() == "Asia/Tokyo"
         display = agent_display_policy(pending, core.work.display_config)
         assert display["display_model"] == "changed-agent-model"
         assert display["display_model_source"] == "current_inheritance"
