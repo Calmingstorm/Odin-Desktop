@@ -859,9 +859,7 @@ class AgentTaskTools:
             requester=message.owner_id,
             requester_id=message.owner_id,
             current_tools=self._tool_catalog.merged_definitions if nested_validated else None,
-            sources=ToolSources.capture(
-                self, (step["tool_name"] for step in steps), "this task was created"
-            ),
+            sources=ToolSources.for_task(self, steps),
         )
         background = self._background_admission.register_background(
             message, "task", uuid4().hex, description

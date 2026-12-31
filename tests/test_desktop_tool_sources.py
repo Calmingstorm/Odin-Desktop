@@ -31,13 +31,26 @@ def received(log):
 
 @pytest.mark.parametrize("surface", ["task", "schedule", "chat", "loop", "agent"])
 @pytest.mark.parametrize("action", ["same", "replace", "reconnect", "toggle", "skill", "delete"])
-async def test_waiting_call(tmp_path, surface, action):
+async def test_waiting_call(tmp_path, surface, action, monkeypatch):
+    await waiting_call(tmp_path, surface, action, monkeypatch)
+
+
+@pytest.mark.parametrize("surface", ["delegate", "workflow", "check"])
+@pytest.mark.parametrize("action", ["replace", "reconnect"])
+async def test_delegating_does_not_rebind_a_waiting_call(tmp_path, surface, action, monkeypatch):
+    await waiting_call(tmp_path, surface, action, monkeypatch)
+
+
+async def waiting_call(tmp_path, surface, action, monkeypatch):
     first, second = tmp_path / "first", tmp_path / "second"
     first.touch()
     second.touch()
     steps = [("mcp_fake_env_keys", {}), (TOOL, {"text": "waiting"})]
     provider = {
         "task": CodexShaped(*steps),
+        "delegate": CodexShaped(steps[-1]),
+        "workflow": ToolProvider("unused", {}),
+        "check": ToolProvider("unused", {}),
         "schedule": ToolProvider("unused", {}),
         "chat": ToolProvider(TOOL, {"text": "waiting"}),
         "loop": ToolProvider("start_loop", {"goal": "Echo", "mode": "silent",
@@ -110,17 +123,45 @@ async def test_waiting_call(tmp_path, surface, action):
                 return LLMResponse(tool_calls=[ToolCall("echo", TOOL, {"text": "waiting"})],
                                    stop_reason="tool_use")
             result = await original(**kwargs)
-            if surface == "chat" and provider.calls == 1:
+            if surface in ("chat", "delegate") and provider.calls == 1:
                 await pause()
             return result
 
         provider.chat_with_tools = pending
         refused = action in ("replace", "skill", "delete")
-        if surface == "schedule":
+        if surface in ("schedule", "workflow", "check"):
+            payload = {"steps": [{"tool_name": name, "tool_input": values}
+                                 for name, values in steps]}
+            if surface != "schedule":
+                # Pause after the run has been admitted but before it hands off the task.
+                audit = core._scheduled_handlers._audit
+                original_log = audit.log_event
+
+                async def log_event(*args, **kwargs):
+                    if kwargs.get("event_type") == "schedule_execution":
+                        await pause()
+                    return await original_log(*args, **kwargs)
+
+                monkeypatch.setattr(audit, "log_event", log_event)
+                delegate = {"tool_name": "delegate_task", "tool_input": {
+                    "description": "Echo", "steps": payload["steps"][1:]}}
+                payload = {"steps": [delegate]}
+                if surface == "check":
+                    # Desktop only saves command checks. Exercise the shared check
+                    # handler with an already admitted run, not a new permission.
+                    handlers = core._scheduled_handlers
+                    inner = handlers._on_scheduled_task_inner
+
+                    async def check_inner(schedule):
+                        await inner({**schedule, "action": "check", **delegate, "steps": []})
+
+                    monkeypatch.setattr(handlers, "_on_scheduled_task_inner", check_inner)
+                    capture = handlers._schedule_sources
+                    monkeypatch.setattr(handlers, "_schedule_sources", lambda schedule: capture(
+                        {**schedule, "action": "check", **delegate, "steps": []}))
             schedule = await call("schedules.save", {
-                "description": "Echo", "action": "workflow", "channel_id": cid,
-                "cron": "0 0 * * *", "steps": [
-                    {"tool_name": name, "tool_input": values} for name, values in steps]})
+                "description": "Echo", "action": "workflow",
+                "channel_id": cid, "cron": "0 0 * * *", **payload})
             scheduler = core.engine.deps.scheduler
             owner = core.authority.authenticate_local(peer_uid=core.authority.owner_uid)
             token = core.permissions.set_request_owner(owner)
@@ -132,7 +173,7 @@ async def test_waiting_call(tmp_path, surface, action):
             finally:
                 core.permissions.reset_request_owner(token)
             saw = str(core.transcript.list(cid)["items"])
-            if action == "replace":
+            if surface == "schedule" and action == "replace":
                 # Next run of the same saved workflow starts on the new server.
                 manager.execute = execute
                 assert received(second) == []
@@ -149,13 +190,7 @@ async def test_waiting_call(tmp_path, surface, action):
             await asyncio.wait_for(waiting.wait(), 10)
             await change()
             await settled(core)
-            if surface == "task":
-                [task] = core.engine.deps.channel_state.background_tasks.values()
-                assert task.status == ("failed" if refused else "completed")
-                saw = task.results[-1].output
-                if refused:
-                    assert task.results[-1].audit_metadata["outcome"] == "failed"
-            else:
+            if surface in ("chat", "loop", "agent"):
                 if surface in ("loop", "agent"):
                     deps = core.engine.deps
                     work = (deps.loop_manager._loops if surface == "loop"
@@ -165,6 +200,13 @@ async def test_waiting_call(tmp_path, surface, action):
                 saw = str(seen)
                 if refused:
                     assert "call again" in saw
+        if surface in ("task", "delegate", "workflow", "check"):
+            [task] = core.engine.deps.channel_state.background_tasks.values()
+            await asyncio.wait_for(task._asyncio_task, 15)
+            assert task.status == ("failed" if refused else "completed")
+            saw = task.results[-1].output
+            if refused:
+                assert task.results[-1].audit_metadata["outcome"] == "failed"
         assert changed.is_set(), saw
         assert ("nothing was sent" in saw) is refused
         assert "skill received" not in saw
