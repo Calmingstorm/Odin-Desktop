@@ -150,7 +150,7 @@ OVERRIDE_SOURCES = {
     "src/tools/ssh.py:_read_lines_with_callback":
         "9fe3c468b9b74a37d6781041d02c4d1e3ab60c12272859a43c8e11243b0aa758",
     "src/tools/ssh.py:run_ssh_command":
-        "af7eb23008196988f525ac328dda5240030692d31fc055ffe4cc1530698ebc8e",
+        "eb425a158eb6827e7a083bd57e3bc5e90a5dd5cc4fe81073a13e12bce51c8ed0",
     "src/tools/handlers/browser_web.py:BrowserWebTools._handle_http_probe":
         "0052a686ad406b4502462959b4191b38f3450b7fddb14499041f7edb127b13cf",
     "src/tools/ssh.py:read_binary_file":
