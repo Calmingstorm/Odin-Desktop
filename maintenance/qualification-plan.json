@@ -1816,7 +1816,6 @@
         "tests/test_desktop_windows_shell_parity.py",
         "tests/test_desktop_windows_ssh_transport.py",
         "tests/test_live_media_catalog.py",
-        "tests/test_desktop_collection_saves.py",
         "tests/test_desktop_odin_4463_agent_completion_classifier.py",
         "tests/test_desktop_odin_4463_local_supervisor_worker_r10.py",
         "tests/test_desktop_odin_4463_mcp_transport_stdio.py",

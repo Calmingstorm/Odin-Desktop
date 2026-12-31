@@ -607,6 +607,8 @@ REVIEWED_DIRECT_EXCLUSIONS = {
         "or (test_no_raised_message_contains_markup and 429-)))"
         " or (test_pr341_b6_audit_history and "
         "test_unreadable_tail_degrades_without_inventing_append_intent)"
+        # The 4463 carrier checks all three modes with the Linux child hook.
+        " or (test_local_supervisor_worker_r10 and test_run_state_machine)"
     ),
     # Odin 4.27.0-4.27.4 (PRs #749-#754), Desktop 1.10.0: the superseded frozen computer
     # cases (their 4.30.0 versions run in tests/test_desktop_odin_4300_*.py), the three
