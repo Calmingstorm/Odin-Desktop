@@ -8,6 +8,7 @@ import json
 import re
 from collections import Counter
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -142,14 +143,19 @@ def scan_source(source, path):
     return findings
 
 
-def _matches(fragment, value):
+@lru_cache(maxsize=256)
+def _fragment_pattern(fragment):
     # The audit uses descriptive placeholders, not the actual AST expression:
     # {name} can be {tool_input['name']}, and {staging_error} can be the retained
     # delivery constant. Preserve surrounding bytes while matching that slot.
     slots = re.split(r"(\{[^{}]+\})", fragment)
     pattern = "".join(r"\{[^{}]+\}" if part.startswith("{") and part.endswith("}")
                       else re.escape(part) for part in slots)
-    return re.search(pattern, value) is not None
+    return re.compile(pattern)
+
+
+def _matches(fragment, value):
+    return _fragment_pattern(fragment).search(value) is not None
 
 
 def observe(row, findings):

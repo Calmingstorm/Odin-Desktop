@@ -694,7 +694,16 @@ def _bound_list(path: tuple, old: Any, new: Any, bindings: dict) -> bool:
     )
 
 
-def _retain_list_items(old, new, bindings, staged_env, *, tools, old_text=None):
+def _flag_values(items):
+    """Positions following unique option names; repeated options are ambiguous."""
+    positions = {}
+    for index, item in enumerate(items, 1):
+        if isinstance(item, str) and item.startswith("-") and item != "-":
+            positions[item] = None if item in positions else index
+    return {flag: i for flag, i in positions.items() if i is not None and i < len(items)}
+
+
+def _retain_list_items(old, new, bindings, staged_env, *, tools, args=False, old_text=None):
     """Keep the source scalar for rendering, its startup value for the guard.
 
     Pages can return either the spelling or the effective text. A bare flow
@@ -742,12 +751,28 @@ def _retain_list_items(old, new, bindings, staged_env, *, tools, old_text=None):
     # before matching moves, or e.g. --from here --to ${DEST} can silently
     # become --from ${DEST} --to here. Splices need the range matcher below.
     if not tools and all(len(values) == 1 for _, _, _, values in pending):
+        if args:
+            # A flag and its value can move together. Reserve unambiguous
+            # pairs (including literal values) before considering positions.
+            by_index = {i: (spelling, values) for i, _, spelling, values in pending}
+            positions = _flag_values(new)
+            for flag, index in _flag_values(old).items():
+                if flag not in positions:
+                    continue
+                pos = positions[flag]
+                spelling, values = by_index.get(index, (old[index], [old[index]]))
+                if new[pos] == spelling or (
+                    new[pos] == values[0] and spelling not in new
+                ):
+                    rows[pos] = (old[index], values, index)
+            used = {origin for _, _, origin in rows if origin is not None}
+            pending = [p for p in pending if p[0] not in used]
         for index, item, spelling, values in pending:
-            if index < len(new) and (new[index] == spelling or (
+            if index < len(new) and rows[index][2] is None and (new[index] == spelling or (
                 new[index] == values[0] and spelling not in new
             )):
                 rows[index] = (item, values, index)
-        pending = [p for p in pending if p[0] >= len(rows) or rows[p[0]][2] is None]
+        pending = [p for p in pending if p[0] >= len(rows) or rows[p[0]][2] != p[0]]
     for index, item, spelling, values in pending:
         available = [v if origin is None else _MISSING for v, _, origin in rows]
         if spelling in available:
@@ -762,8 +787,9 @@ def _retain_list_items(old, new, bindings, staged_env, *, tools, old_text=None):
         rows[pos:pos + width] = [(item, values, index)]
     # Retain literal neighbours too (in particular their quotes and notes
     # when the round-trip fallback has to re-emit the entire sequence).
-    remaining = [i for i, item in enumerate(old)
-                 if isinstance(item, str) and not _has_placeholder(bindings.get(item, item))]
+    used = {origin for _, _, origin in rows if origin is not None}
+    remaining = [i for i, item in enumerate(old) if i not in used
+                 and isinstance(item, str) and not _has_placeholder(bindings.get(item, item))]
     for pos, (v, values, origin) in enumerate(rows):
         if origin is None:
             match = next((i for i in remaining if old[i] == v), None)
@@ -1465,7 +1491,7 @@ def _patch_config_paths(
                 if _bound_list(tuple(segments), previous, value, bindings):
                     _, value = _retain_list_items(
                         previous, value, bindings, staged_env, tools=segments[0] == "tools",
-                        old_text=old_text,
+                        args=segments[-1] == "args", old_text=old_text,
                     )
                 for sub, leaf_value in _flatten(value):
                     expected.append((tuple((*s, *sub) for s in spellings), leaf_value))
@@ -1583,7 +1609,7 @@ def _patch_config_paths(
                 if _bound_list(written, old, value, bindings):
                     node[target], value = _retain_list_items(
                         old, value, bindings, staged_env, tools=written[0] == "tools",
-                        old_text=old_text,
+                        args=written[-1] == "args", old_text=old_text,
                     )
                 else:
                     node[target] = value if migrating else _yaml11_safe(value)

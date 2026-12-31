@@ -43,6 +43,31 @@ async def test_bound_mcp_argument_after_restart(harness, monkeypatch, entries): 
     assert loaded.mcp.servers["stub"].args == ["private-arg", "new"]
 
 
+@pytest.mark.parametrize("edit", ["change", "prepend", "reorder", "remove"])
+async def test_equal_mcp_arguments_keep_their_flags_after_restart(
+    harness, monkeypatch, edit,  # noqa: F811
+):
+    mcp, *_ = harness
+    monkeypatch.setenv("FROM", "here")
+    monkeypatch.setenv("DEST", "here")
+    await save(mcp, args=["--from", "${FROM}", "--to", "${DEST}"])
+    args = {
+        "change": ["--from", "changed", "--to", "here"],
+        "prepend": ["--verbose", "--from", "changed", "--to", "here"],
+        "reorder": ["--to", "here", "--from", "here"],
+        "remove": ["--to", "here"],
+    }[edit]
+    await save(mcp, args=args)
+    monkeypatch.setenv("FROM", "source")
+    monkeypatch.setenv("DEST", "destination")
+    loaded = SettingsService(mcp.settings.paths, mcp.settings.secrets).config
+    wanted = list(args)
+    wanted[wanted.index("--to") + 1] = "destination"
+    if edit == "reorder":
+        wanted[wanted.index("--from") + 1] = "source"
+    assert loaded.mcp.servers["stub"].args == wanted
+
+
 async def test_attachment_folder_after_restart(harness, monkeypatch):  # noqa: F811
     mcp, *_ = harness
     path = mcp.settings.paths.config_file

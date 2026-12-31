@@ -619,8 +619,11 @@ class MCPService:
             live = self.settings.config.mcp.servers.get(path[-1])
             before = {} if live is None else live.model_dump()
             saved = self._in_file().get(name, {}) if live is not None else {}
+            # The writer matches args against their original flags and YAML
+            # styles. Greedy value matching here can attach the wrong variable
+            # before the writer even sees the edit.
             changes = [((*path, key), as_saved(saved.get(key), item)
-                        if isinstance(item, list) else item)
+                        if isinstance(item, list) and key != "args" else item)
                        for key, item in keep_placeholders(typed, value).items()
                        if key in _CREDENTIAL_FIELDS or key not in before or before[key] != item]
             if spelled_out is not None:

@@ -587,13 +587,18 @@ def main() -> None:
 
     async def supervised() -> int:
         reaper.start()
+        protection = None
         try:
             if sys.platform == "linux":
                 from src.desktop.oom_scope import protect_core
 
-                await protect_core()
+                # The session manager must not delay parent/signal watches or readiness.
+                protection = asyncio.create_task(protect_core())
             return await service.run()
         finally:
+            if protection is not None:
+                protection.cancel()
+                await asyncio.gather(protection, return_exceptions=True)
             await reaper.stop()
 
     try:

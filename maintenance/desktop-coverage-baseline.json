@@ -1620,6 +1620,11 @@
         "missing": 5,
         "total": 203
       },
+      "src/desktop/oom_scope.py": {
+        "covered": 27,
+        "missing": 0,
+        "total": 27
+      },
       "src/desktop/openrouter_admin.py": {
         "covered": 276,
         "missing": 10,
@@ -2209,6 +2214,11 @@
         "covered": 123,
         "missing": 1,
         "total": 124
+      },
+      "src/llm/short_job.py": {
+        "covered": 11,
+        "missing": 0,
+        "total": 11
       },
       "src/llm/strict_tool_adapter.py": {
         "covered": 208,
