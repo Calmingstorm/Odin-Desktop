@@ -29,6 +29,7 @@ from typing import Any
 
 from ...desktop.platform.variants import windows_variant
 from ...odin_log import get_logger
+from ..local_supervisor_worker import prefer_oom_victim
 from .errors import MCPConnectError, MCPPreWriteError, MCPProtocolError
 from .protocol import (
     MAX_STDERR_STORE_BYTES,
@@ -156,6 +157,7 @@ class StdioTransport:
             ) from None
         except OSError as e:
             raise MCPConnectError(f"{self.server_name}: failed to start: {e}") from e
+        prefer_oom_victim(self._process.pid)
         try:
             pgid = os.getpgid(self._process.pid)
             self._spawned_pgid = pgid if pgid == self._process.pid else None

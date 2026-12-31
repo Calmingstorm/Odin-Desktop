@@ -588,6 +588,10 @@ def main() -> None:
     async def supervised() -> int:
         reaper.start()
         try:
+            if sys.platform == "linux":
+                from src.desktop.oom_scope import protect_core
+
+                await protect_core()
             return await service.run()
         finally:
             await reaper.stop()
