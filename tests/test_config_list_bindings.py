@@ -66,3 +66,30 @@ def test_empty_block_tool_binding_stays_live(tmp_path, monkeypatch):
     patch_config_paths([(("tools", "disabled_tools"), ["read_file"])], path=path)
     monkeypatch.setenv("PENDING", "parse_time")
     assert _startup_view(path.read_text())["tools"]["disabled_tools"] == ["parse_time", "read_file"]
+
+
+@pytest.mark.parametrize("keys", [
+    ("tools", "disabled_tools"), ("email", "allowed_attachment_dirs"),
+])
+@pytest.mark.parametrize("submitted", [["read_file"], ["${EXTRA}", "read_file"]])
+def test_append_after_empty_flow_binding(tmp_path, monkeypatch, keys, submitted):
+    path = tmp_path / "config.yml"
+    monkeypatch.setenv("EXTRA", "")
+    path.write_text(": {".join(keys) + ": [${EXTRA}]}\n")
+    patch_config_paths([(keys, submitted)], path=path)
+    saved = path.read_text()
+    assert _lookup(_startup_view(saved), keys) == ["read_file"]
+    assert saved.count("${EXTRA}") == 1
+    monkeypatch.setenv("EXTRA", '"parse_time"')
+    assert sorted(_lookup(_startup_view(saved), keys)) == ["parse_time", "read_file"]
+
+
+def test_legacy_bare_tool_and_quoted_text_are_distinct(tmp_path, monkeypatch):
+    path = tmp_path / "config.yml"
+    monkeypatch.setenv("TOOL", "post_file # note")
+    keys = ("tools", "disabled_tools")
+    path.write_text("tools:\n  disabled_tools:\n    - ${TOOL}\n    - '${TOOL}'\n")
+    names = ["parse_time", "post_file", "post_file # note"]
+    patch_config_paths([(keys, names)], path=path)
+    assert _lookup(_startup_view(path.read_text()), keys) == names
+    assert path.read_text().count("${TOOL}") == 2

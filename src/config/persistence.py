@@ -694,7 +694,7 @@ def _bound_list(path: tuple, old: Any, new: Any, bindings: dict) -> bool:
     )
 
 
-def _retain_list_items(old, new, bindings, staged_env, *, tools):
+def _retain_list_items(old, new, bindings, staged_env, *, tools, old_text=None):
     """Keep the source scalar for rendering, its startup value for the guard.
 
     Pages can return either the spelling or the effective text. A bare flow
@@ -703,11 +703,11 @@ def _retain_list_items(old, new, bindings, staged_env, *, tools):
     """
     from ruamel.yaml.comments import CommentedSeq
 
-    from .env_text import bare_text
     from .schema import ToolsConfig
 
     # (source scalar, expected startup entries, original row if retained)
     rows: list[tuple[Any, list, int | None]] = [(v, [v], None) for v in _yaml11_safe(new)]
+    block = None
     for index, item in enumerate(old):
         spelling = bindings.get(item, item) if isinstance(item, str) else None
         if not spelling or not _has_placeholder(spelling):
@@ -717,7 +717,15 @@ def _retain_list_items(old, new, bindings, staged_env, *, tools):
                 # Use the startup text-list reader, including splice separators.
                 values = _startup_view("tools: {disabled_tools: [" + spelling + "]}",
                                        staged_env)["tools"]["disabled_tools"]
+            elif tools and not old.fa.flow_style():
+                # Legacy bare tool names can include a YAML comment, tag or
+                # reference to an anchor elsewhere in this very document.
+                if block is None:
+                    block = _startup_view(old_text, staged_env)["tools"]["disabled_tools"]
+                values = [block[index]]
             else:
+                from .env_text import bare_text
+
                 text = _substitute_env_vars(spelling, staged_env=staged_env)
                 if not getattr(item, "style", None):
                     text = (bare_text(text) if _ENV_PLACEHOLDER.fullmatch(item)
@@ -1442,7 +1450,8 @@ def _patch_config_paths(
                 # for example on 010).
                 if _bound_list(tuple(segments), previous, value, bindings):
                     _, value = _retain_list_items(
-                        previous, value, bindings, staged_env, tools=segments[0] == "tools"
+                        previous, value, bindings, staged_env, tools=segments[0] == "tools",
+                        old_text=old_text,
                     )
                 for sub, leaf_value in _flatten(value):
                     expected.append((tuple((*s, *sub) for s in spellings), leaf_value))
@@ -1559,7 +1568,8 @@ def _patch_config_paths(
                 ) in ("|", ">")
                 if _bound_list(written, old, value, bindings):
                     node[target], value = _retain_list_items(
-                        old, value, bindings, staged_env, tools=written[0] == "tools"
+                        old, value, bindings, staged_env, tools=written[0] == "tools",
+                        old_text=old_text,
                     )
                 else:
                     node[target] = value if migrating else _yaml11_safe(value)
