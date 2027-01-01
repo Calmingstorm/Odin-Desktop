@@ -179,35 +179,35 @@ describe('chat header status', () => {
     const bar = mount(StatusBar)
     await flush()
     expect(header.root.textContent()).not.toMatch(/gpt-6|2\.4K|Primary/)
-    expect(bar.root.textContent()).not.toContain('codex')
+    expect(bar.root.textContent()).not.toMatch(/codex/i)
     status.epoch = state.recoveryEpoch
     status.core!.core_instance_id = 'older-core'
     await flush()
     expect(header.root.textContent()).not.toContain('gpt-6.1-sol')
     expect(header.root.textContent()).toContain('2.4K tokens')
-    expect(bar.root.textContent()).not.toContain('codex')
+    expect(bar.root.textContent()).not.toMatch(/codex/i)
     header.unmount()
     bar.unmount()
   })
 
   it('shows only actionable provider problems and retains uncertainty plus report navigation', async () => {
-    status.core!.providers = ['ok', 'unknown', 'disabled', 'degraded', 'unavailable'].map((health) => ({ name: health, health }))
+    status.core!.providers = ['ok', 'unknown', 'disabled', 'degraded', 'unavailable'].map((health) => ({ name: health === 'unavailable' ? 'codex' : health, health }))
     state.app.unreceipted = 2
     state.app.cleanupWarning = { id: 'notice' } as NonNullable<typeof state.app.cleanupWarning>
     state.views = { chat: { unresolved: [{ unknown_effects: 3 }] } as NonNullable<typeof state.views[string]> }
     const bar = mount(StatusBar)
     await flush()
-    expect(bar.root.findAll((node) => node.tag === 'button' && String(node.props.class).includes('provider')).map((n) => n.textContent())).toEqual(['degraded degraded', 'unavailable unavailable'])
+    expect(bar.root.findAll((node) => node.tag === 'button' && String(node.props.class).includes('provider')).map((n) => n.textContent())).toEqual(['Degraded degraded', 'Codex unavailable'])
     const trigger = bar.root.named('2 awaiting receipt +4 · Connection details')
     expect(trigger.textContent()).toContain('2 awaiting receipt')
     expect(trigger.textContent()).toContain('+4')
     expect(trigger.textContent()).not.toContain('Connected')
-    expect(trigger.findAll(n => n.props.class === 'link-text')[0]!.props.title).toContain('degraded degraded')
+    expect(trigger.findAll(n => n.props.class === 'link-text')[0]!.props.title).toContain('Codex unavailable')
     expect(bar.root.textContent()).toContain('2 awaiting receipt')
     expect(bar.root.textContent()).toContain('3 actions with unknown outcomes')
     expect(bar.root.textContent()).toContain('Cleanup needs attention')
     expect(bar.root.textContent()).not.toContain('Start at login')
-    bar.root.button('degraded degraded').fire('click')
+    bar.root.button('Codex unavailable').fire('click')
     expect([state.view, state.settingsSection]).toEqual(['settings', 'models'])
     bar.unmount()
   })
@@ -240,20 +240,20 @@ describe('chat header status', () => {
     expect(button.findAll(n => n.props.class === 'attention')[0]!.props['aria-hidden']).toBe('true')
     expect(button.findAll(n => n.props.class === 'led')).toHaveLength(0)
     expect(bar.root.findAll(n => n.props.role === 'status').map(n => n.textContent())).toEqual([
-      'Connected · Odin is starting · Cleanup needs attention · ollama error'
+      'Connected · Odin is starting · Cleanup needs attention · Ollama error'
     ])
     status.core!.phase = 'ready'
     await flush()
     expect(button.textContent()).toContain('Cleanup needs attention')
     state.app.cleanupWarning = null
     await flush()
-    expect(button.textContent()).toContain('ollama error')
+    expect(button.textContent()).toContain('Ollama error')
     expect(button.textContent()).not.toContain('+')
     state.app.unreceipted = 1
     state.app.link = 'reconnecting'
     await flush()
     expect(button.props['aria-label']).toBe('Reconnecting +1 · Connection details')
-    expect(button.textContent()).not.toContain('ollama')
+    expect(button.textContent()).not.toMatch(/ollama/i)
     bar.unmount()
   })
 

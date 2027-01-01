@@ -10,7 +10,9 @@ const link = computed(() => linkLabel(state.app.link, state.app.linkProblem))
 const current = computed(() => state.app.link === 'ready' && status.epoch === state.recoveryEpoch)
 const core = computed(() => (current.value &&
   (!state.app.coreInstanceId || status.core?.core_instance_id === state.app.coreInstanceId) ? status.core : null))
-const problems = computed(() => (core.value?.providers ?? []).filter((p) => ['degraded', 'unavailable', 'error', 'failed'].includes(p.health)))
+const problems = computed(() => (core.value?.providers ?? [])
+  .filter(p => ['degraded', 'unavailable', 'error', 'failed'].includes(p.health))
+  .map(p => ({ ...p, name: p.name.charAt(0).toUpperCase() + p.name.slice(1) })))
 const unknownEffects = computed(() => Object.entries(state.views).map(([id, view]) => ({
   id, count: view?.unresolved.reduce((sum, outcome) => sum + outcome.unknown_effects, 0) ?? 0
 })))
