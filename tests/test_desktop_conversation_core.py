@@ -8,6 +8,24 @@ from src.desktop.core import CoreService, validate_params
 from tests.test_desktop_core_lifecycle import connect, profile, receive, request
 
 
+def test_image_reads_require_current_owner_and_never_fall_back_to_an_artifact():
+    from types import SimpleNamespace
+
+    owner = "profile-owner"
+    core = SimpleNamespace(
+        authority=SimpleNamespace(owner_id=owner),
+        permissions=SimpleNamespace(is_owner=lambda user: user == owner),
+        attachments=SimpleNamespace(read_sent_image=lambda **kwargs: ("sent", kwargs["owner"])),
+        artifacts=SimpleNamespace(read=lambda **kwargs: ("artifact", kwargs["owner"])),
+    )
+    params = {"ref": "a_" + "1" * 32, "offset": 0, "length": 4}
+    assert CoreService._domain(core, "artifacts.read", params)["result"] == ("sent", owner)
+    artifact = {**params, "ref": "result"}
+    assert CoreService._domain(core, "artifacts.read", artifact)["result"] == ("artifact", owner)
+    core.authority.owner_id = "other"
+    assert CoreService._domain(core, "artifacts.read", params)["error"]["code"] == "unauthorized"
+
+
 def test_search_scope_is_an_optional_array():
     assert validate_params("search.query", {"query": "text", "conversation_ids": []}) is None
     error = validate_params("search.query", {"query": "text", "conversation_ids": "chat"})

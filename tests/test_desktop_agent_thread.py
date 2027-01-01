@@ -4,6 +4,7 @@ import json
 import pytest
 
 from src.agents.manager import AgentState
+from src.discord.background_task import BackgroundTask
 from src.llm.tool_history import assistant_content
 from tests.test_desktop_work import _controls, agent, bound
 from tests.test_desktop_work import work as work
@@ -157,6 +158,39 @@ def test_unavailable_tool_blocks_do_not_expose_private_data(work):
     assert update["text"] == "[Large block omitted]"
     assert call["arguments"] == "[Arguments unavailable]" and call["output"] == ""
     assert "private" not in json.dumps(thread)
+
+
+def test_mixed_work_list_and_partial_history_still_show_settled_agent(work, monkeypatch):
+    service, parent, _ = work
+    item = agent(service, parent)
+    card = service.register("agent", "a", parent)
+    service.tasks["t"] = BackgroundTask("t", "noop", [], parent.conversation_id, "Owner",
+                                         requester_id=parent.owner_id)
+    service.register("task", "t", parent)
+    present = {c["kind"]: c for c in service.list({"previews": True})["items"]}
+    assert present["agent"]["preview"] == item.goal and "preview" not in present["task"]
+
+    def unavailable(*args):
+        raise ValueError("invalid old message")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("src.desktop.work.agent_thread", unavailable)
+        item.transition(AgentState.COMPLETED)
+        service.list()
+    assert read(service, card)["thread"] == {"partial": True, "goal": "", "rows": []}
+
+
+@pytest.mark.asyncio
+async def test_consumed_steer_does_not_reappear_as_queued_after_history_rolls_over(work):
+    service, parent, _ = work
+    item = agent(service, parent)
+    card = service.register("agent", "a", parent)
+    steer = bound(card, "steer", control_command_id="one", text="Look again", from_panel=True)
+    await _controls(service).dispatch("work.control", steer)
+    assert item.drain_inbox()
+    item.messages.extend([{"role": "assistant", "content": "Working"}] * 161)
+    thread = read(service, card)["thread"]
+    assert thread["partial"] and all(row["kind"] == "update" for row in thread["rows"])
 
 
 def test_long_tool_history_is_bounded_and_newest_result_survives(work):

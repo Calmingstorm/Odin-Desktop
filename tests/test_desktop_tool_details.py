@@ -39,6 +39,24 @@ def record(details, output, **kwargs):
                    delivered_output=output, **kwargs)
 
 
+@pytest.mark.asyncio
+async def test_invalid_tool_calls_delegate_without_exposing_pending_inputs(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.desktop.services import _DesktopToolRunner
+    from src.discord.tool_loop import ToolLoopRunner
+
+    async def rejected(self, state, block):
+        return block.parse_error
+
+    monkeypatch.setattr(ToolLoopRunner, "_run_one_tool", rejected)
+    runner = object.__new__(_DesktopToolRunner)
+    runner._delivery = SimpleNamespace(tool_details=object())
+    state = SimpleNamespace(message=SimpleNamespace(request_context=object()))
+    block = SimpleNamespace(id="broken", parse_error="malformed call")
+    assert await runner._run_one_tool(state, block) == "malformed call"
+
+
 def test_live_arguments_only_after_admission_and_only_for_the_owner(stores):
     from src.desktop.delivery import RequestContext
     from src.llm.types import ToolCall
