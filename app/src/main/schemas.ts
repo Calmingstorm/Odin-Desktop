@@ -172,7 +172,9 @@ export const cancelAttachmentSchema = z.object({ id: z.uuid() }).strict()
 
 const workKind = z.enum(['agent', 'task', 'loop', 'process', 'schedule', 'workflow'])
 
-export const workListSchema = z.object({ kind: workKind.optional(), conversation_id: coreId.optional() }).strict()
+export const workListSchema = z.object({ kind: workKind.optional(), conversation_id: coreId.optional(),
+  agent_id: coreId.optional(), previews: z.boolean().optional() }).strict()
+  .refine(v => !v.agent_id || (v.kind === 'agent' && !!v.conversation_id), { message: 'Select an agent in its parent chat' })
 
 export const workControlSchema = z
   .object({
@@ -185,10 +187,12 @@ export const workControlSchema = z
     generation: z.number().int().nonnegative().optional(),
     conversation_id: coreId.optional(),
     revision: z.number().int().nonnegative().optional(),
+    from_panel: z.literal(true).optional(),
     text: z.string().min(1).optional()
   })
   .strict()
   .refine((v) => v.action !== 'steer' || (v.kind === 'agent' && Boolean(v.text)), { message: 'agent steering needs text' })
+  .refine((v) => !v.from_panel || v.action === 'steer', { message: 'Only agent steers have a sender' })
   .refine((v) => v.text === undefined || v.action === 'steer', { message: 'text is only for agent steering' })
 
 export const toolDetailSchema = z.object({ request_id: coreId, invocation_id: coreId }).strict()

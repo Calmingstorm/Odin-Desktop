@@ -4,11 +4,21 @@ import { computed } from 'vue'
 
 type IconName = 'rune' | 'chats' | 'work' | 'settings' | 'sun' | 'moon' | 'person' | 'info' | 'plus' | 'search' | 'attach'
   | 'send' | 'stop' | 'mic' | 'compose' | 'folder' | 'trash' | 'sidebar' | 'chevron' | 'check' | 'gear'
+  | 'expand' | 'shrink' | 'close' | 'refresh' | 'mouse' | 'shield' | 'photo' | 'code' | 'server' | 'doc'
 
 const props = withDefaults(defineProps<{ name: IconName; size?: number; stroke?: number }>(), { size: 20, stroke: 2 })
 
 // Each icon is a list of path data; `c:x,y,r` is a circle.
 const ICONS: Record<IconName, string[]> = {
+  expand: ['M14 4h6v6m0-6-6 6M10 20H4v-6m0 6 6-6'],
+  shrink: ['M20 4l-6 6m6 0h-6V4M4 20l6-6m-6 0h6v6'],
+  close: ['M5 5l14 14M5 19 19 5'], refresh: ['M20 5v6h-6M20 11a8 8 0 1 0-2 6'],
+  mouse: ['M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0ZM12 6v4'],
+  shield: ['M4 5l8-3 8 3v6q0 7-8 11-8-4-8-11Z', 'm9 12 2 2 4-5'],
+  photo: ['M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Z', 'c:9,9,2', 'm3 18 5-5 3 3 5-6 5 5'],
+  code: ['m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16'],
+  server: ['M3 4h18v6H3ZM3 14h18v6H3ZM7 7h1M7 17h1'],
+  doc: ['M5 2h10l4 4v16H5ZM9 10h6M9 14h6M9 18h3'],
   sidebar: ['M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z', 'M9 4v16'],
   folder: ['M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'],
   compose: ['M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7', 'M10 11 19 2l3 3-9 9-4 1Z'],

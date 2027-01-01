@@ -33,6 +33,7 @@ beforeEach(() => {
   mounted = []
   api = {
     getAppState: vi.fn(async () => app),
+    workList: vi.fn(async () => ({ ok: true, result: { items: [] } })),
     getSettings: vi.fn(async () => ({ ok: true, result: { autostart: false, notifications: null } })),
     listConversations: vi.fn(async () => ({ ok: true, result: { items: [conversation], watermark: '0' } })),
     snapshotConversation: vi.fn(async (): Promise<Result<ConversationSnapshot>> => ({ ok: true, result: snapshot })),

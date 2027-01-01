@@ -104,7 +104,7 @@ const workOpen = computed(() => state.view === 'chat' && work.open)
 </script>
 
 <template>
-  <div class="shell" :class="{ 'work-open': workOpen, 'settings-open': state.view === 'settings', collapsed }">
+  <div class="shell" :class="{ 'work-open': workOpen, 'work-wide': workOpen && work.wide, 'settings-open': state.view === 'settings', collapsed }">
     <CleanupNotice />
     <div v-if="overlay" class="side-shade" @click="toggleSidebar" />
     <Sidebar v-show="state.view === 'chat' && !collapsed" @collapse="toggleSidebar" @navigate="dismissMobile">

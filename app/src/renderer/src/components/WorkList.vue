@@ -10,7 +10,7 @@ import { retryLabel, useRetryClock } from '../retry-wait'
 const props = defineProps<{ kinds?: WorkKind[]; emptyText?: string; sections?: boolean; unavailableMessage?: string }>()
 
 const groups = computed<Array<{ kind: string; label: string; items: WorkItem[] }>>(() => props.sections
-  ? bySection()
+  ? bySection(work.items.filter(item => !props.kinds || props.kinds.includes(item.kind)))
   : grouped().filter((group) => !props.kinds || props.kinds.includes(group.kind)))
 const prefix = `work-${useId()}`
 // A shared schedule lock uses its manager ID, but rows remain distinct immutable work generations.
@@ -253,8 +253,8 @@ async function open(conversationId: string, event: MouseEvent): Promise<void> {
       <div class="work-meta">
         <span class="work-kind">{{ kindLabel(item.kind) }}</span>
         <span v-for="time in times(item)" :key="time.label">{{ time.label }} {{ time.text }}</span>
-        <button v-if="item.conversation_id && titleOf(item.conversation_id)" class="work-link" :aria-label="`Open conversation ${titleOf(item.conversation_id)} for ${workName(item)}`" @click="open(item.conversation_id, $event)">
-          Open conversation {{ titleOf(item.conversation_id) }}
+        <button v-if="item.conversation_id && titleOf(item.conversation_id)" class="work-link" :aria-label="`${item.kind === 'agent' ? 'Open parent chat' : 'Open conversation'} ${titleOf(item.conversation_id)} for ${workName(item)}`" @click="open(item.conversation_id, $event)">
+          {{ item.kind === 'agent' ? 'Open parent chat' : 'Open conversation' }} {{ titleOf(item.conversation_id) }}
         </button>
       </div>
       <p v-if="item.kind === 'loop' && !isActive(item) && typeof details(item).end_notice === 'string'" class="work-output">{{ details(item).end_notice }}</p>

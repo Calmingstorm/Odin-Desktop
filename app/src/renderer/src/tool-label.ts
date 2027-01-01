@@ -17,7 +17,7 @@ const labels = new Map(Object.entries({
   manage_list: 'Manage a list', email_read: 'Read mail', email_send: 'Send mail', invoke_skill: 'Run a skill'
 }))
 
-export function toolLabel(entry: ToolEntry): string {
+export function toolLabel(entry: Pick<ToolEntry, 'tool' | 'summary'>): string {
   const text = entry.summary?.trim().replace(/\s+/g, ' ')
   if (text && text !== entry.tool) return text
   const name = (entry.tool ?? '').replace(/^mcp_/, '').replace(/[_-]+/g, ' ')

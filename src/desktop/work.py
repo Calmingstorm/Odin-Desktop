@@ -17,6 +17,7 @@ from pathlib import Path
 from ..llm.secret_scrubber import scrub_output_secrets
 from ..tools.execution_outcome import ToolFailure, is_tool_failure
 from ..web.api._agent_display import agent_display_policy
+from .agent_thread import agent_preview, agent_thread
 from .commands import canonical_json, response_error
 
 WORK_COLUMNS = {"kind", "id", "manager_generation", "record"}
@@ -61,6 +62,12 @@ def _ended_unknown(record) -> bool:
 
 def _get(item, key, default=None):
     return item.get(key, default) if isinstance(item, Mapping) else getattr(item, key, default)
+
+
+def _card(record):
+    # A terminal thread shares the card's deletion/retention boundary, but is
+    # never part of a list, a control binding or a replayable work.updated event.
+    return {key: value for key, value in record.items() if key != "_thread"}
 
 
 class WorkService:
@@ -159,7 +166,7 @@ class WorkService:
                 for key in ("run_id", "generation", "owner_id", "conversation_id"):
                     if old[key] != record[key]:
                         raise ValueError("Work generation already has another binding")
-                return old
+                return _card(old)
             connection.execute("INSERT INTO desktop_work VALUES (?,?,?,?)",
                                (kind, manager_id, generation, canonical_json(record)))
         self._watch(item)
@@ -277,6 +284,11 @@ class WorkService:
                 "parent_id", "root_id", "depth", "children_ids", "max_children", "max_depth",
                 "max_iterations", "iteration_count", "max_lifetime", "iteration_timeout",
                 "inbox_sequence", "last_consumed_sequence", "inbox_events")}
+            # turn_id is inherited by nested agents; request_id is the distinct
+            # background run, not the turn that the shortcut belongs to.
+            detail.update(turn_id=_get(item, "turn_id"), phase=_get(item, "phase"),
+                          ended_at=_get(item, "ended_at"),
+                          tool_count=_get(item, "tool_execution_count", 0))
             # Keep the retained truthful per-axis provenance policy intact.
             detail.update(agent_display_policy(item, self.display_config))
             if state not in TERMINAL and _get(item, "retry_at") is not None:
@@ -373,13 +385,22 @@ class WorkService:
                 result["actions"] = ["dismiss"]
         if result != record:
             with self.store.transaction() as connection:
+                if (record["kind"] == "agent" and self._same(record, item)
+                        and result["settlement"]["state"] == "settled"
+                        and "_thread" not in result):
+                    # Capture once, after the last callback, not every time
+                    # some other work item changes. Never block settlement on UI.
+                    try:
+                        result["_thread"] = agent_thread(connection, result, item)
+                    except Exception:
+                        result["_thread"] = {"partial": True, "goal": "", "rows": []}
                 connection.execute("UPDATE desktop_work SET record=? WHERE kind=? AND id=? "
                                    "AND manager_generation=?",
                                    (canonical_json(result), record["kind"],
                                    record["manager_id"], record["manager_generation"]))
                 self.events.append("work.updated",
-                                   {"kind": result["kind"], "id": result["id"]}, result)
-        return json.loads(canonical_json(result))
+                                   {"kind": result["kind"], "id": result["id"]}, _card(result))
+        return json.loads(canonical_json(_card(result)))
 
     def _ended_schedule_projection(self, record, result):
         """A schedule its scheduler no longer holds: a one-time schedule after its run, or a
@@ -464,20 +485,26 @@ class WorkService:
                                 record["manager_generation"]))
             # The list reloads on this event; the card is gone from it.
             self.events.append("work.updated", {"kind": record["kind"], "id": record["id"]},
-                               dict(record, actions=[]))
+                               dict(_card(record), actions=[]))
         return {"disposition": "done", "settlement": record["settlement"],
                 "run_id": record["run_id"], "generation": record["generation"],
                 "manager_generation": record["manager_generation"]}
 
     def refresh_all(self):
         with self.store.transaction() as connection:
+            # Leave potentially large saved threads in SQLite on the hot path.
+            # Settled cards with no live actions are immutable; agents with
+            # descendants or incomplete cleanup still require reconciliation.
             records = [json.loads(row[0]) for row in connection.execute(
-                "SELECT record FROM desktop_work ORDER BY kind,id,manager_generation")]
+                "SELECT json_remove(record,'$._thread') FROM desktop_work "
+                "ORDER BY kind,id,manager_generation")]
         items = {}  # one read of each kind's manager per pass: the scheduler's is a full copy
         for record in records:
             if record["kind"] not in items:
                 items[record["kind"]] = self._items(record["kind"])
-        return [self.refresh(record, items[record["kind"]]) for record in records]
+        return [record if (record["kind"] == "agent" and record["state"] in TERMINAL
+                           and record["settlement"]["state"] == "settled" and not record["actions"])
+                else self.refresh(record, items[record["kind"]]) for record in records]
 
     def list(self, params=None) -> dict:
         params = params or {}
@@ -485,12 +512,50 @@ class WorkService:
             return response_error("unauthorized", "Current profile owner authority required")
         if params.get("kind") is not None and params["kind"] not in KINDS:
             return response_error("bad_request", "Unknown work kind")
+        if "agent_id" in params:
+            return self._agent_read(params)
         self.prune()
         items = self.refresh_all()
-        return {"items": [r for r in items if r["owner_id"] == self.authority.owner_id
-                          and (not params.get("kind") or r["kind"] == params["kind"])
-                          and (not params.get("conversation_id") or
-                               r["conversation_id"] == params["conversation_id"])]}
+        cards = [r for r in items if r["owner_id"] == self.authority.owner_id
+                 and (not params.get("kind") or r["kind"] == params["kind"])
+                 and (not params.get("conversation_id") or
+                      r["conversation_id"] == params["conversation_id"])]
+        if params.get("previews") is True:
+            saved = dict(self.store.connection.execute(
+                "SELECT json_extract(record,'$.id'),json_extract(record,'$._thread.preview') "
+                "FROM desktop_work WHERE kind='agent' AND json_extract(record,'$.owner_id')=?",
+                (self.authority.owner_id,)))
+            for record in cards:
+                if record["kind"] != "agent":
+                    continue
+                item = self._items("agent").get(record["manager_id"])
+                if saved.get(record["id"]):
+                    record["preview"] = saved[record["id"]]
+                elif self._same(record, item):
+                    record["preview"] = agent_preview(item)
+        return {"items": cards}
+
+    def _agent_read(self, params):
+        # Both the immutable public work id and the chat must match. Never
+        # look up an arbitrary manager id, file or provider trajectory.
+        cid, key = params.get("conversation_id"), params.get("agent_id")
+        if params.get("kind") != "agent" or type(cid) is not str or type(key) is not str:
+            return response_error("bad_request", "Expected a bound agent")
+        db = self.store.connection
+        row = db.execute("""SELECT record FROM desktop_work WHERE kind='agent'
+            AND json_extract(record,'$.id')=? AND json_extract(record,'$.conversation_id')=?
+            AND json_extract(record,'$.owner_id')=? AND EXISTS
+                (SELECT 1 FROM desktop_conversations WHERE id=?)""",
+                         (key, cid, self.authority.owner_id, cid)).fetchone()
+        if not row:
+            return {"items": []}
+        record = json.loads(row[0])
+        card = self.refresh(record)
+        item = self._items("agent").get(record["manager_id"])
+        thread = record.get("_thread")
+        if thread is None and self._same(record, item):
+            thread = agent_thread(db, card, item)
+        return {"items": [card], "thread": thread}
 
     def prune(self) -> int:
         """Finished, settled records don't pile up: keep the newest ``KEEP_FINISHED`` per
@@ -508,7 +573,7 @@ class WorkService:
         with self.store.transaction() as connection:
             chats = {row[0] for row in connection.execute("SELECT id FROM desktop_conversations")}
             finished = [record for record in (json.loads(row[0]) for row in connection.execute(
-                "SELECT record FROM desktop_work"))
+                "SELECT json_remove(record,'$._thread') FROM desktop_work"))
                 if record["state"] in TERMINAL and record["settlement"].get("state") == "settled"]
             finished.sort(key=lambda record: (started(record), record["id"]), reverse=True)
             kept, dropped = {}, 0

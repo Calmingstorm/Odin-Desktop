@@ -11,6 +11,11 @@ import { workStartedMillis } from '../work-format'
 
 export const work = reactive({
   open: false,
+  wide: false,
+  tab: 'auto' as 'agents' | 'other' | 'auto',
+  selected: '',
+  turn: '',
+  drafts: Object.create(null) as Record<string, string>,
   items: [] as WorkItem[],
   loaded: false,
   error: '',
@@ -23,6 +28,14 @@ export const work = reactive({
    */
   busy
 })
+
+/** Only Work navigation: never select/create a conversation or mark it read. */
+export function showAgents(turn = '', id = ''): void {
+  work.tab = 'agents'
+  work.turn = turn
+  work.selected = id
+  work.open = true
+}
 
 /** An item's identity: its kind and id together, since items of different kinds may share an id. */
 export function workKey(item: Pick<WorkItem, 'kind' | 'id' | 'manager_id'>): string {
@@ -84,15 +97,15 @@ export function kindLabel(kind: WorkKind): string {
  * The Work column's view of the same items: what is running now, then the schedules, then finished work, each most
  * recently started first. Nothing is dropped; every item is in exactly one section.
  */
-export function bySection(): Array<{ kind: string; label: string; items: WorkItem[] }> {
+export function bySection(items = work.items): Array<{ kind: string; label: string; items: WorkItem[] }> {
   const recent = (a: WorkItem, b: WorkItem): number => workStartedMillis(b.started_at) - workStartedMillis(a.started_at)
   // A schedule the scheduler no longer holds (a one-time run that finished, or a deleted one) is finished work.
   const scheduled = (item: WorkItem): boolean => item.kind === 'schedule' && !ENDED_SCHEDULE.has(item.state)
   return [
-    { kind: 'running', label: 'Running now', items: work.items.filter((i) => !scheduled(i) && isActive(i)).sort(recent) },
-    { kind: 'scheduled', label: 'Scheduled', items: work.items.filter(scheduled)
+    { kind: 'running', label: 'Running now', items: items.filter((i) => !scheduled(i) && isActive(i)).sort(recent) },
+    { kind: 'scheduled', label: 'Scheduled', items: items.filter(scheduled)
       .sort((a, b) => Number(isActive(b)) - Number(isActive(a)) || recent(a, b)) },
-    { kind: 'finished', label: 'Finished', items: work.items.filter((i) => !scheduled(i) && !isActive(i)).sort(recent) }
+    { kind: 'finished', label: 'Finished', items: items.filter((i) => !scheduled(i) && !isActive(i)).sort(recent) }
   ].filter((section) => section.items.length > 0)
 }
 
@@ -110,7 +123,7 @@ let latest = 0
 
 export async function loadWork(): Promise<void> {
   const mine = ++latest
-  const result = await odin.workList()
+  const result = await odin.workList(work.open ? { previews: true } : undefined)
   if (mine !== latest) return // a newer load answers instead
   if (!result.ok) {
     work.unavailable = isUnavailable(result.error)
@@ -124,6 +137,9 @@ export async function loadWork(): Promise<void> {
   work.unavailable = false
   work.error = ''
   work.items = result.result.items
+  for (const id of Object.keys(work.drafts)) {
+    if (!work.items.some(item => item.kind === 'agent' && item.id === id)) delete work.drafts[id]
+  }
   work.loaded = true
 }
 
@@ -183,7 +199,7 @@ export async function controlWork(item: WorkItem, action: WorkAction, text?: str
   if (item.generation !== undefined) params.generation = item.generation
   if (item.conversation_id !== undefined) params.conversation_id = item.conversation_id
   if (item.kind === 'schedule' && typeof item.detail !== 'string' && typeof item.detail.revision === 'number') params.revision = item.detail.revision
-  if (action === 'steer') params.text = text
+  if (action === 'steer') { params.text = text; params.from_panel = true }
   const result = await odin.workControl(params)
   if (!result.ok && isUnknownOutcome(result.error)) {
     uncertain.set(commandId, { key, action })

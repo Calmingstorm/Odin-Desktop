@@ -13,6 +13,7 @@ const active = computed(() => activeCount())
 const name = computed(() => assistantName())
 function toggleWork(): void {
   work.open = state.view !== 'chat' || !work.open
+  if (work.open) { work.selected = ''; work.turn = ''; work.tab = 'auto' }
   state.view = 'chat'
   emit('navigate')
 }

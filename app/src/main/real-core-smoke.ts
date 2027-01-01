@@ -828,6 +828,7 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   await click('.work-toggle')
   let receipt: unknown
   if (seededWorkProof) {
+    await click('.work-tabs button:last-child')
     await until(async () => (await text('.work-panel')).includes('Harmless completed task') &&
       (await text('.work-panel')).includes('The outcome is not confirmed.'), 'real Work detail and honest unconfirmed outcome')
     const work = await broker.request('work.list')

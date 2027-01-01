@@ -15,6 +15,10 @@ import { loadPersonality } from '../stores/state'
 import Message from './Message.vue'
 import ResumeBanner from './ResumeBanner.vue'
 import ToolActivity from './ToolActivity.vue'
+import AgentShortcut from './AgentShortcut.vue'
+import { turnOf } from '../agents'
+import { work } from '../stores/work'
+import type { WorkItem } from '../../../shared/api'
 import Icon from './Icon.vue'
 
 const scroller = ref<HTMLElement | null>(null)
@@ -40,6 +44,27 @@ const retrySeconds = computed(() => remaining(retryAt.value))
 const shown = computed(() => jump.value?.items ?? messages.value)
 const timeline = computed(() => jump.value ? chatTimeline(shown.value, jump.value)
   : chatTimeline(shown.value, view.value ?? {}, running.value?.request_id, steers.value))
+// Anchor once per visible turn, above the first tool group or assistant reply.
+// Live requests can acquire an agent before either exists.
+const agentTurns = computed(() => {
+  const turns = new Map<string, WorkItem[]>()
+  const anchors = new Map<string, string>()
+  if (!jump.value) for (const item of work.items) {
+    if (item.kind !== 'agent' || item.conversation_id !== state.activeId) continue
+    const turn = turnOf(item)
+    if (!turn) continue
+    if (!turns.has(turn)) turns.set(turn, [])
+    turns.get(turn)!.push(item)
+  }
+  const anchored = new Set<string>()
+  for (const row of timeline.value) {
+    const id = row.kind === 'activity' ? row.requestId : row.kind === 'message' && row.message.role === 'assistant' ? row.message.request_id : null
+    if (id && turns.has(id) && !anchored.has(id)) { anchored.add(id); anchors.set(row.key, id) }
+  }
+  const live = running.value?.request_id
+  if (live && turns.has(live) && !anchored.has(live)) anchors.set('live', live)
+  return { turns, anchors }
+})
 /** Stop receipts belong only to the running binding, not to the chat transcript. */
 const controlReceipts = computed(() => {
   const v = view.value
@@ -401,6 +426,8 @@ async function older(): Promise<void> {
         <span class="sr-only">Ask {{ assistantName() }} anything.</span>
       </p>
       <template v-for="(row, index) in historyRows" :key="row?.key ?? 'older-review'">
+        <AgentShortcut v-if="row && agentTurns.anchors.has(row.key)" :turn="agentTurns.anchors.get(row.key)!"
+          :agents="agentTurns.turns.get(agentTurns.anchors.get(row.key)!)!" />
         <template v-if="row?.kind === 'message'">
           <p v-if="newDay(shown, row.index)" class="day-divider" role="separator" :aria-label="dayLabel(row.message.created_at)"><span>{{ dayLabel(row.message.created_at) }}</span></p>
           <Message :message="row.message" :conversation-id="state.activeId ?? ''" :highlight="row.message.id === state.highlightId"
@@ -447,6 +474,7 @@ async function older(): Promise<void> {
         </div>
         <div class="body plain">{{ p.text }}</div>
       </article>
+      <AgentShortcut v-if="running && agentTurns.anchors.has('live')" :turn="running.request_id" :agents="agentTurns.turns.get(running.request_id)!" />
       <div v-if="running" class="working">
         <div class="working-line">
           <span v-if="retrySeconds" class="retry-wait" role="timer" aria-live="off">{{ retryLabel(retrySeconds) }}</span>

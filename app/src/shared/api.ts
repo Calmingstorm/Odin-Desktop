@@ -96,6 +96,7 @@ export interface WorkControlParams {
   generation?: number
   conversation_id?: string
   revision?: number
+  from_panel?: true
   text?: string
 }
 
@@ -122,8 +123,13 @@ export interface WorkControlReceipt {
   jobs?: WorkJobCleanup
 }
 
+export type AgentCall = { kind: 'call'; id: string; tool: string; summary: string; arguments: string; output: string; status: string }
+export type AgentLine = { kind: 'steer' | 'parent' | 'update' | 'report' | 'result' | 'error'; text: string; at?: number | null; sequence?: number; queued?: boolean }
+export interface AgentThread { goal: string; rows: (AgentCall | AgentLine)[]; partial: boolean; preview?: string }
+
 /** Background work Odin is running or keeps: an agent, task, loop, process, schedule or workflow. */
 export interface WorkItem {
+  preview?: string
   kind: WorkKind
   id: string
   title: string
@@ -1547,7 +1553,7 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
   armMicrophone(): Promise<Result<{ granted: boolean }>>
   /** The window was hidden: a recording in progress stops (the main process disarms the microphone). */
   onRecordingStop(listener: () => void): () => void
-  workList(params?: { kind?: WorkKind; conversation_id?: string }): Promise<Result<{ items: WorkItem[] }>>
+  workList(params?: { kind?: WorkKind; conversation_id?: string; agent_id?: string; previews?: boolean }): Promise<Result<{ items: WorkItem[]; thread?: AgentThread | null }>>
   workControl(params: WorkControlParams): Promise<Result<WorkControlReceipt>>
   resumeRequest(params: {
     control_command_id: string
