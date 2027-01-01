@@ -53,9 +53,24 @@ const nouns = new Map([
   ['browser_evaluate', 'browser check'], ['http_probe', 'endpoint check'], ['search_audit', 'audit search'],
   ['analyze_image', 'image inspection'], ['analyze_pdf', 'PDF read'], ['analyze_audio', 'audio inspection'],
   ['generate_image', 'image request'], ['generate_audio', 'audio request'], ['memory_manage', 'memory action'],
-  ['manage_list', 'list action'], ['list_schedules', 'schedule check'], ['schedule_task', 'scheduling action']
+  ['manage_list', 'list action'], ['list_schedules', 'schedule check'], ['schedule_task', 'scheduling action'],
+  ['wait_for_agents', 'agent wait'], ['get_agent_results', 'agent result read'], ['send_to_agent', 'agent message'],
+  ['list_agents', 'agent check'], ['kill_agent', 'agent stop'], ['report_to_parent', 'agent report'],
+  ['delegate_task', 'task delegation'], ['list_tasks', 'task check'], ['cancel_task', 'task cancellation'],
+  ['start_loop', 'loop start'], ['stop_loop', 'loop stop'], ['list_loops', 'loop check'],
+  ['update_schedule', 'schedule change'], ['delete_schedule', 'schedule deletion'], ['parse_time', 'time conversion'],
+  ['browser_read_table', 'table read'], ['browser_click', 'browser click'], ['browser_fill', 'form entry'],
+  ['read_conversation', 'chat read'], ['audio_library', 'audio library action'],
+  ['email_list_recent', 'inbox check'], ['email_search', 'email search'], ['email_read', 'email read'], ['email_send', 'email send'],
+  ['ingest_document', 'document import'], ['bulk_ingest_knowledge', 'bulk import'],
+  ['list_knowledge', 'documentation check'], ['delete_knowledge', 'document removal'],
+  ['invoke_skill', 'skill call'], ['list_skills', 'skill list check'], ['skill_status', 'skill status check'],
+  ['install_skill', 'skill installation'], ['export_skill', 'skill export'], ['create_skill', 'skill creation'],
+  ['edit_skill', 'skill edit'], ['delete_skill', 'skill deletion'], ['enable_skill', 'skill activation'], ['disable_skill', 'skill deactivation'],
+  ['computer_session', 'computer session action'], ['computer_observe', 'screen observation'], ['computer_act', 'computer action']
 ])
 function amount(n: number, noun: string): string {
+  if (n !== 1 && noun.endsWith('y')) return `${n} ${noun.slice(0, -1)}ies`
   return `${n} ${noun}${n === 1 ? '' : noun.endsWith('ch') ? 'es' : 's'}`
 }
 
@@ -64,9 +79,10 @@ function amount(n: number, noun: string): string {
 export function activitySummary(entries: ToolEntry[], updates: number): string {
   const counts = new Map<string, number>()
   const reads = new Set<string>()
-  let patches = 0
+  let patches = 0, waits = 0
   for (const entry of entries) {
     let noun = nouns.get(entry.tool) ?? 'other action'
+    if (entry.tool === 'wait_for_agents' && entry.outcome === 'success') waits++
     if (entry.tool === 'read_file') {
       noun = 'file read'
       if (entry.outcome === 'success') reads.add(toolLabel(entry).replace(/ from line \d+$/, ''))
@@ -88,6 +104,7 @@ export function activitySummary(entries: ToolEntry[], updates: number): string {
   for (const [noun, n] of [...counts].sort(([a], [b]) => priority(a) - priority(b))) {
     if (parts.length === 3) { rest += noun === 'patched' ? patches : n; continue }
     if (noun === 'other action' && entries.length === 1) parts.push(toolLabel(entries[0]!))
+    else if (noun === 'agent wait' && waits === n) parts.push(n === 1 ? 'Waited for agents' : `Waited for agents ${n} times`)
     else if (noun === 'patched') parts.push(patches === 1 ? `Patched ${amount(n, 'file')}` : amount(n, 'file edit'))
     else if (noun === 'file read' && reads.size === n) {
       parts.push(`Read ${amount(n, 'file')}`)

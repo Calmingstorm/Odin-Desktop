@@ -7,6 +7,26 @@ const a = read('a', 'File.txt'), b = read('b', 'File2.txt')
 const patch: ToolEntry = { invocation_id: 'p', tool: 'apply_patch', summary: 'Patch 9 files', outcome: 'success' }
 const call = (entry: ToolEntry) => ({ kind: 'call' as const, call: entry })
 describe('activity summaries', () => {
+  it('names agent waits alongside other work, without claiming an unfinished or failed wait succeeded', () => {
+    const wait: ToolEntry = { invocation_id: 'w', tool: 'wait_for_agents', summary: 'Wait for agents', outcome: 'success' }
+    expect(activitySummary([wait], 0)).toBe('Waited for agents')
+    expect(activitySummary([a, wait, { ...wait, invocation_id: 'w2' }], 1)).toBe('Read 1 file · Waited for agents 2 times · 1 update')
+    expect(activitySummary([{ ...wait, outcome: undefined }, { ...wait, invocation_id: 'w2', outcome: 'failure' }], 0)).toBe('2 agent waits')
+    expect(activitySummary([a, patch, wait, { ...wait, invocation_id: 'r', tool: 'get_agent_results' }], 0)).toBe('Read 1 file · Patched 9 files · Waited for agents · +1 more')
+  })
+  it.each([
+    ['send_to_agent', 'get_agent_results', '1 agent message · 1 agent result read'],
+    ['delegate_task', 'list_tasks', '1 task delegation · 1 task check'],
+    ['browser_read_table', 'browser_click', '1 table read · 1 browser click'],
+    ['browser_fill', 'browser_fill', '2 form entries'],
+    ['email_search', 'email_search', '2 email searches'],
+    ['read_conversation', 'invoke_skill', '1 chat read · 1 skill call'],
+    ['parse_time', 'update_schedule', '1 time conversion · 1 schedule change'],
+    ['ingest_document', 'audio_library', '1 document import · 1 audio library action'],
+    ['list_loops', 'custom_tool', '1 loop check · 1 other action']
+  ])('names %s and %s in mixed activity', (first, second, expected) => {
+    expect(activitySummary([{ invocation_id: '1', tool: first, summary: first }, { invocation_id: '2', tool: second, summary: second }], 0)).toBe(expected)
+  })
   it('keeps calls in sequence and stops grouping across a note or another tool', () => {
     const note = { kind: 'update' as const, message: { id: 'm', role: 'update' as const, text: 'Progress', created_at: '' } }
     const groups = groupActivity([call(a), call(b), note, call(read('c', 'File.txt')), call(patch), call(read('d', 'File2.txt'))])
