@@ -842,6 +842,8 @@ textarea:focus { border-color: var(--accent-dim); }
 }
 .theme-option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
 .settings-body .first-run-banner { margin: 0 0 16px; }
+/* In chat, the card lines up with the message box. */
+.main > .first-run-banner { box-sizing: border-box; width: min(var(--chat-width, 820px), 100% - 40px); max-width: none; margin: 12px auto; }
 .first-run-banner p { margin: 6px 0; }
 .first-run-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .settings-body h1, .settings-body h2 { margin: 0 0 12px; font-size: 18px; }
@@ -1108,6 +1110,7 @@ label.field-input > input:not([type='checkbox']):not([type='radio']), label.fiel
   .settings-nav { padding: 8px; }
   .settings-body { padding: 12px; }
   .message-scroll, .composer, .topbar, .search-panel { padding-left: 10px; padding-right: 10px; }
+  .main > .first-run-banner { width: min(var(--chat-width, 820px), 100% - 20px); }
   .topbar { gap: 6px; }
   .topbar h1 { max-width: 38%; }
 }
