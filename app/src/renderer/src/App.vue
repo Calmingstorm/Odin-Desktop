@@ -16,7 +16,7 @@ import WorkPanel from './components/WorkPanel.vue'
 import SettingsView from './views/Settings.vue'
 import { work } from './stores/work'
 import { dialog } from './dialog'
-import { commandKey } from './shortcuts'
+import { commandKey, searchKey } from './shortcuts'
 
 let settingsOpener: HTMLElement | null = null
 watch(() => state.view, async (view) => {
@@ -80,7 +80,7 @@ watch(() => state.view === 'chat' && !state.search.open && !state.chatCovered, (
 function onKey(event: KeyboardEvent): void {
   // Background view shortcuts are not part of a modal's keyboard context.
   if (dialog.current || workModal.value) return
-  if (state.view === 'chat' && commandKey(event) && ((event.shiftKey && event.key.toLowerCase() === 'f') || event.key.toLowerCase() === 'k')) {
+  if (state.view === 'chat' && searchKey(event)) {
     event.preventDefault()
     dismissMobile()
     state.search.open = !state.search.open
