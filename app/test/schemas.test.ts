@@ -4,9 +4,7 @@ import {
   MANAGEMENT_SCHEMAS,
   attachPathsSchema,
   controlSchema,
-  conversationRevisionSchema,
   createConversationSchema,
-  deleteConversationSchema,
   editLeafSchema,
   imageIntentSchema,
   parseRequest,
@@ -23,32 +21,9 @@ describe('bridge request validation', () => {
   it('accepts title generation only as an explicit revision-bound change', () => {
     const generate = { command_id: uuid, id: 'c1', expected_rev: 5, generate_title: true }
     expect(updateConversationSchema.parse(generate)).toEqual(generate)
-    for (const other of [{ generate_title: false }, { generate_title: 1 }, { title: 'Other' }, { archived: false }, { temporary: false }]) {
+    for (const other of [{ generate_title: false }, { generate_title: 1 }, { title: 'Other' }, { archived: false }]) {
       expect(updateConversationSchema.safeParse({ ...generate, ...other }).success).toBe(false)
     }
-  })
-
-  it('only creates temporary chats explicitly and separates cleanup from reset', () => {
-    const create = { command_id: uuid, title: 'New chat' }
-    const target = { command_id: uuid, id: 'c1', expected_rev: 1 }
-    for (const temporary of [true, false]) {
-      expect(createConversationSchema.parse({ ...create, temporary })).toEqual({ ...create, temporary })
-    }
-    const keep = { ...target, temporary: false }
-    const cleanup = { ...target, temporary_only: true }
-    expect(updateConversationSchema.parse(keep)).toEqual(keep)
-    expect(deleteConversationSchema.parse(cleanup)).toEqual(cleanup)
-    expect(deleteConversationSchema.parse(target)).toEqual(target)
-    expect(conversationRevisionSchema.safeParse(cleanup).success).toBe(false)
-    expect(updateConversationSchema.safeParse({ ...target, temporary: true }).success).toBe(false)
-    expect(deleteConversationSchema.safeParse({ ...target, temporary_only: false }).success).toBe(false)
-    for (const value of [0, 1, 'true', 'false', null]) {
-      expect(createConversationSchema.safeParse({ ...create, temporary: value }).success).toBe(false)
-      expect(updateConversationSchema.safeParse({ ...target, temporary: value }).success).toBe(false)
-      expect(deleteConversationSchema.safeParse({ ...target, temporary_only: value }).success).toBe(false)
-    }
-    expect(createConversationSchema.safeParse({ ...create, temporary: true, expires: 1 }).success).toBe(false)
-    expect(deleteConversationSchema.safeParse({ ...cleanup, force: true }).success).toBe(false)
   })
 
   it('accepts real revision-bound MCP inputs through only their named schemas', () => {

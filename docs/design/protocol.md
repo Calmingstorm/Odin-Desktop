@@ -135,9 +135,9 @@ end-of-file.
 |---|---|---|
 | `status.get` | `{}` | `{phase, core_instance_id, version, capabilities}`. Phase is one of `starting`, `ready`, `degraded`, `quiescing`. |
 | `events.subscribe` | `{after: cursor or null}` | `{event_high, reset_required}`. If `after` is unknown or expired, `reset_required` is true: see **Reset** under the delivery rules. |
-| `conversations.list` | `{}` | `{items, watermark}`. Each item is `{id, title, rev, parent_id, inherited_from, updated_at, unread, archived, temporary?, activity}`, where `activity` is `{running: {request_id, generation} or null, queued: [{request_id, generation}]}` and `inherited_from` is null, or for a child `{conversation_id, message_id, title}`: the parent, the message its context was copied through, and the parent's title when the child was made. The list is complete through `watermark`, under the same snapshot rules as below. |
-| `conversations.create` | `{title?, parent_id?, temporary?}` | `{conversation}`. A `parent_id` makes a child seeded from the parent's current context. |
-| `conversations.update` | `{id, expected_rev, title?, archived?, temporary?: false}` | `{conversation}`, or the error `stale_binding` if `expected_rev` doesn't match |
+| `conversations.list` | `{}` | `{items, watermark}`. Each item is `{id, title, rev, parent_id, inherited_from, updated_at, unread, archived, activity}`, where `activity` is `{running: {request_id, generation} or null, queued: [{request_id, generation}]}` and `inherited_from` is null, or for a child `{conversation_id, message_id, title}`: the parent, the message its context was copied through, and the parent's title when the child was made. The list is complete through `watermark`, under the same snapshot rules as below. |
+| `conversations.create` | `{title?, parent_id?}` | `{conversation}`. A `parent_id` makes a child seeded from the parent's current context. |
+| `conversations.update` | `{id, expected_rev, title?, archived?, generate_title?: true}` | `{conversation}`, or the error `stale_binding` if `expected_rev` doesn't match. Generate title is a separate action for a default title. |
 | `messages.list` | `{conversation_id, before?, limit}` | `{items, has_more, watermark, activity?, tools?}`. Committed messages only, newest last. `limit` is at most 100. Used for older pages; the current state comes from `conversation.snapshot`. |
 | `conversation.snapshot` | `{conversation_id, limit?}` | The conversation's authoritative state at `watermark`: see **Snapshots** below. |
 | `submission.send` | `{client_submission_id, conversation_id, text}` | `{disposition, request_id?, message_id?}`, where disposition is `accepted` or `rejected`. Sending the same `client_submission_id` again returns the original answer and never admits a second request. |
@@ -193,27 +193,10 @@ second policy layer.
 
 | Method | Params | Result |
 |---|---|---|
-| `conversations.create` | `{title?, parent_id?, from_message_id?, temporary?}` | `{conversation}`. With `parent_id`, a child seeded from the parent's context through `from_message_id` (default: its latest message). The child's `inherited_from` records that origin and cutoff, and never changes. |
-| `conversations.delete` | `{id, expected_rev, temporary_only?: true}` | `{disposition: "deleted"}`. While a request in it is running or queued, the error `busy` (`not_dispatched`): nothing changed. Stop the work, then delete again as a new command with a new ID. The visible transcript and its artifacts go; admitted-ID tombstones stay. |
+| `conversations.create` | `{title?, parent_id?, from_message_id?}` | `{conversation}`. With `parent_id`, a child seeded from the parent's context through `from_message_id` (default: its latest message). The child's `inherited_from` records that origin and cutoff, and never changes. |
+| `conversations.delete` | `{id, expected_rev}` | `{disposition: "deleted"}`. While a request in it is running or queued, the error `busy` (`not_dispatched`): nothing changed. Stop the work, then delete again as a new command with a new ID. The visible transcript and its artifacts go; admitted-ID tombstones stay. |
 | `conversations.reset_context` | `{id, expected_rev}` | `{conversation}`. Odin's model context restarts; the visible transcript stays. A `notice` message records it. |
 | `conversations.mark_read` | `{id, through_message_id}` | `{conversation}` with its new `unread` |
-
-Temporary conversations are excluded from `search.query` and model `search_history` before pagination
-or ranking. They remain readable from Trash and as the current conversation. Keeping one makes it
-searchable again. Temporary status is a retention policy, not private or stateless mode.
-
-`temporary` is a durable boolean on the conversation record, including snapshots and events. Only explicit
-`true` on creation opts in. Missing or `false` means normal; a child never inherits the flag. Keep chat sends
-`temporary: false` on update. An update with `true` is `bad_request`. Temporary does not mean memory-only,
-and the core does not schedule deletion. For automatic cleanup send `temporary_only: true` on delete: in the
-same transaction as the revision check the core refuses non-temporary chats (`stale_binding`) and unresolved
-or suspended work (`busy`, `not_dispatched`), including suspensions older than `recent`. Omit this flag for
-manual deletion. Neither flag accepts strings, numbers or null.
-
-New `Chat` and `New chat` conversations can get a short local title from their first committed user message,
-in the same revision and `conversation.updated` event. A manual title update disables this even if the new
-title is a default. Empty, command-like or sensitive-looking input is skipped, without retry on later messages.
-Existing conversations are not retitled retroactively.
 
 ### Search and jump
 

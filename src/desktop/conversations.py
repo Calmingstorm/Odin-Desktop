@@ -258,9 +258,7 @@ class ConversationStore:
         return text[:200]
 
     def create(self, title: str = "Chat", parent_id: str | None = None,
-               from_message_id: str | None = None, *, temporary: bool = False) -> dict:
-        if type(temporary) is not bool:
-            raise ConversationError("bad_request", "Invalid parameter: temporary")
+               from_message_id: str | None = None) -> dict:
         title = self._title(title, "Chat")
         if parent_id is None and from_message_id is not None:
             raise ConversationError("bad_request", "from_message_id requires parent_id")
@@ -277,8 +275,6 @@ class ConversationStore:
             record = {"id": "c_" + uuid4().hex, "title": title,
                       "rev": 1, "parent_id": parent_id, "inherited_from": origin,
                       "updated_at": now(), "unread": 0, "archived": False}
-            if temporary:
-                record["temporary"] = True
             # Only newly created defaults opt in. Never infer eligibility from a legacy
             # title or a manual rename back to the default.
             if title in _DEFAULT_TITLES:
@@ -320,14 +316,13 @@ class ConversationStore:
         return title
 
     def update(self, id: str, expected_rev: int, **changes) -> dict:
-        if "generate_title" in changes and (changes["generate_title"] is not True or len(changes) != 1):
+        if "generate_title" in changes and (
+                changes["generate_title"] is not True or len(changes) != 1):
             raise ConversationError("bad_request", "Generate title must be a separate action")
         if "title" in changes:
             changes["title"] = self._title(changes["title"], None)
         if "archived" in changes and type(changes["archived"]) is not bool:
             raise ConversationError("bad_request", "Invalid parameter: archived")
-        if "temporary" in changes and changes["temporary"] is not False:
-            raise ConversationError("bad_request", "Invalid parameter: temporary")
         with domain_transaction(self.store):
             record = self._revision(id, expected_rev)
             if "generate_title" in changes:
@@ -339,29 +334,18 @@ class ConversationStore:
                 record["title"] = changes["title"]
             if "archived" in changes:
                 record["archived"] = changes["archived"]
-            if "temporary" in changes:
-                record["temporary"] = False
             return {"conversation": self._changed(record)}
 
-    def _idle(self, id: str, *, temporary_only: bool = False) -> None:
+    def _idle(self, id: str) -> None:
         state = self.state(id)
         if state["running"] or state["queued"]:
             raise ConversationError("busy", "Conversation has active work",
                                     "not_dispatched")
-        if temporary_only and (state["unresolved"] or state.get("has_suspended") or any(
-                item["outcome"] == "suspended" for item in state["recent"])):
-            raise ConversationError("busy", "Conversation has unresolved or suspended work",
-                                    "not_dispatched")
 
-    def delete(self, id: str, expected_rev: int, *, temporary_only: bool = False) -> dict:
-        if type(temporary_only) is not bool:
-            raise ConversationError("bad_request", "Invalid parameter: temporary_only")
+    def delete(self, id: str, expected_rev: int) -> dict:
         with domain_transaction(self.store) as db:
             record = self._revision(id, expected_rev)
-            if temporary_only and record.get("temporary") is not True:
-                raise ConversationError("stale_binding", "Conversation is not temporary",
-                                        "stale_binding")
-            self._idle(id, temporary_only=temporary_only)
+            self._idle(id)
             for hook in self.delete_hooks:
                 hook(id)
             db.execute("DELETE FROM desktop_conversations WHERE id=?", (id,))
@@ -400,17 +384,12 @@ class ConversationStore:
             raise ConversationError("bad_request", "Method params must be an object")
         if method == "conversations.list":
             return self.list()
-        if method == "conversations.delete" and params.get("temporary_only", True) is not True:
-            raise ConversationError("bad_request", "Invalid parameter: temporary_only")
         fields = {
-            "conversations.create": (self.create,
-                                     ("title", "parent_id", "from_message_id", "temporary"), ()),
+            "conversations.create": (self.create, ("title", "parent_id", "from_message_id"), ()),
             "conversations.update": (self.update,
-                                     ("id", "expected_rev", "title", "archived", "temporary",
-                                      "generate_title"),
+                                     ("id", "expected_rev", "title", "archived", "generate_title"),
                                      ("id", "expected_rev")),
-            "conversations.delete": (self.delete, ("id", "expected_rev", "temporary_only"),
-                                     ("id", "expected_rev")),
+            "conversations.delete": (self.delete, ("id", "expected_rev"), ("id", "expected_rev")),
             "conversations.reset_context": (self.reset_context, ("id", "expected_rev"),
                                             ("id", "expected_rev")),
             "conversations.mark_read": (self.mark_read, ("id", "through_message_id"),

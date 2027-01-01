@@ -75,23 +75,6 @@ export interface UsageResult {
   summary: string
 }
 
-export type SideChatParams = {
-  conversation_id: string
-  action: 'list' | 'ask' | 'stop' | 'dismiss'
-  id?: string
-  text?: string
-  revision?: number
-}
-export type SideUsage = { input: number | null; cached: number | null; output: number | null }
-export type SideMessage = Pick<Message, 'id' | 'created_at' | 'text'> & {
-  role: 'user' | 'assistant'; draft_to_main?: boolean; usage: SideUsage | null
-}
-export type SideThread = {
-  id: string; title: string; revision: number
-  running: boolean; error: string | null; messages: SideMessage[]; available?: boolean
-}
-export type SideChatState = { available: boolean; reason?: string; threads: SideThread[] }
-
 export type WorkKind = 'agent' | 'task' | 'loop' | 'process' | 'schedule' | 'workflow'
 export type WorkAction = 'stop' | 'cancel' | 'restart' | 'pause' | 'resume' | 'run_now' | 'steer' | 'dismiss'
 
@@ -257,8 +240,6 @@ export interface Conversation {
   updated_at: string
   unread: number
   archived: boolean
-  /** Durable opt-in at creation; absent means a normal conversation. */
-  temporary?: boolean
 }
 
 export interface SearchHit {
@@ -1523,7 +1504,6 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
     title?: string
     parent_id?: string
     from_message_id?: string
-    temporary?: boolean
   }): Promise<Result<{ conversation: Conversation }>>
   updateConversation(params: {
     command_id: string
@@ -1532,15 +1512,8 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
     title?: string
     generate_title?: true
     archived?: boolean
-    temporary?: false
   }): Promise<Result<{ conversation: Conversation }>>
-  deleteConversation(params: {
-    command_id: string
-    id: string
-    expected_rev: number
-    /** Automatic cleanup: require an explicitly temporary chat with no work to recover. */
-    temporary_only?: true
-  }): Promise<Result<{ disposition: string }>>
+  deleteConversation(params: { command_id: string; id: string; expected_rev: number }): Promise<Result<{ disposition: string }>>
   resetContext(params: { command_id: string; id: string; expected_rev: number }): Promise<Result<{ conversation: Conversation }>>
   markRead(params: { id: string; through_message_id: string }): Promise<Result<{ conversation: Conversation }>>
   search(params: { query: string; conversation_id?: string; limit?: number; cursor?: string }): Promise<Result<SearchResult>>
@@ -1570,7 +1543,6 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
   armMicrophone(): Promise<Result<{ granted: boolean }>>
   /** The window was hidden: a recording in progress stops (the main process disarms the microphone). */
   onRecordingStop(listener: () => void): () => void
-  sideChat(params: SideChatParams): Promise<Result<SideChatState>>
   workList(params?: { kind?: WorkKind; conversation_id?: string; agent_id?: string; previews?: boolean }): Promise<Result<{ items: WorkItem[]; thread?: AgentThread | null }>>
   workControl(params: WorkControlParams): Promise<Result<WorkControlReceipt>>
   resumeRequest(params: {
@@ -1679,7 +1651,6 @@ export const IPC = {
   attachmentProgress: 'odin:attachments:progress',
   armMicrophone: 'odin:microphone:arm',
   recordingStop: 'odin:microphone:stop',
-  sideChat: 'odin:side:chat',
   workList: 'odin:work:list',
   workControl: 'odin:work:control',
   resumeRequest: 'odin:resume',

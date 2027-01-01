@@ -78,8 +78,7 @@ export const createConversationSchema = z
     command_id: commandId,
     title: z.string().trim().min(1).max(200).optional(),
     parent_id: coreId.optional(),
-    from_message_id: coreId.optional(),
-    temporary: z.boolean().optional()
+    from_message_id: coreId.optional()
   })
   .strict()
 
@@ -92,15 +91,13 @@ export const updateConversationSchema = z
     expected_rev: revision,
     title: z.string().trim().min(1).max(200).optional(),
     generate_title: z.literal(true).optional(),
-    archived: z.boolean().optional(),
-    temporary: z.literal(false).optional()
+    archived: z.boolean().optional()
   })
   .strict()
-  .refine((v) => !v.generate_title || (v.title === undefined && v.archived === undefined && v.temporary === undefined),
+  .refine((v) => !v.generate_title || (v.title === undefined && v.archived === undefined),
     { message: 'Generate title must be a separate action' })
 
 export const conversationRevisionSchema = z.object({ command_id: commandId, id: coreId, expected_rev: revision }).strict()
-export const deleteConversationSchema = conversationRevisionSchema.extend({ temporary_only: z.literal(true).optional() })
 
 export const markReadSchema = z.object({ id: coreId, through_message_id: coreId }).strict()
 
@@ -169,15 +166,6 @@ export const attachBytesSchema = z
 export const uploadAttachmentSchema = z.object({ id: z.uuid(), conversation_id: coreId }).strict()
 
 export const cancelAttachmentSchema = z.object({ id: z.uuid() }).strict()
-
-export const sideChatSchema = z.object({
-  conversation_id: coreId,
-  action: z.enum(['list', 'ask', 'stop', 'dismiss']),
-  id: coreId.optional(), revision: z.number().int().positive().optional(),
-  text: z.string().trim().min(1).max(16000).optional()
-}).strict().refine(v => (v.action === 'ask') === (v.text !== undefined) &&
-  (v.id === undefined) === (v.revision === undefined) &&
-  (v.action === 'ask' || (v.action === 'list') === (v.id === undefined)))
 
 const workKind = z.enum(['agent', 'task', 'loop', 'process', 'schedule', 'workflow'])
 

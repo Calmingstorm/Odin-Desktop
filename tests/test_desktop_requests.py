@@ -8,7 +8,7 @@ import pytest
 
 from src.desktop.authority import OwnerAuthority
 from src.desktop.commands import JournalStore
-from src.desktop.conversations import ConversationError, ConversationStore
+from src.desktop.conversations import ConversationStore
 from src.desktop.events import EventJournal
 from src.desktop.paths import ProfilePaths
 from src.desktop.requests import RequestService
@@ -82,25 +82,6 @@ def test_submission_deduplicates_before_any_execution(service):
     assert engine.calls == []
     conflict = requests.handle("submission.send", params(cid, text="Different"))
     assert conflict["error"]["code"] == "id_conflict"
-
-
-def test_temporary_cleanup_protects_suspensions_outside_recent_window(service):
-    requests, _, _, _, store = service
-    chats = requests.conversations
-    cid = chats.create(temporary=True)["conversation"]["id"]
-    with store.transaction() as db:
-        for index in range(21):
-            rid = requests.submit(params(cid, client_submission_id=str(index)))["request_id"]
-            db.execute("UPDATE desktop_requests SET state=?,ended_at=? WHERE request_id=?",
-                       ("completed" if index else "suspended", f"{index:02d}", rid))
-    snapshot = requests.transcript.snapshot(cid)
-    assert len(snapshot["recent"]) == 20
-    assert all(item["outcome"] == "completed" for item in snapshot["recent"])
-    assert "has_suspended" not in snapshot
-    rev = snapshot["conversation"]["rev"]
-    with pytest.raises(ConversationError, match="suspended"):
-        chats.delete(cid, rev, temporary_only=True)
-    assert chats.delete(cid, rev) == {"disposition": "deleted"}
 
 
 def test_rollback_admits_no_work_or_transcript(service):

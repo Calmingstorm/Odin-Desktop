@@ -80,7 +80,6 @@ describe('named IPC behavior through the real validation boundary', () => {
       [IPC.steer, 'control.steer', { control_command_id: id, conversation_id: 'c1', request_id: 'r1', generation: 1, text: 'focus' }, undefined, id],
       [IPC.resumeRequest, 'control.resume', { control_command_id: id, conversation_id: 'c1', request_id: 'r1', generation: 1 }, undefined, id],
       [IPC.workList, 'work.list', {}],
-      [IPC.sideChat, 'side.chat', { conversation_id: 'c1', action: 'ask', text: 'Question' }],
       [IPC.workControl, 'work.control', { control_command_id: id, kind: 'process', id: 'p1', action: 'stop' }, undefined, id],
       [IPC.toolDetail, 'tool.detail', { request_id: 'r1', invocation_id: 'i1' }],
       [IPC.toolOutput, 'tool.output', { cursor: 'cursor', limit: 100 }],

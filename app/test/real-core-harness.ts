@@ -17,7 +17,7 @@ export const SERVED_CAPABILITIES = ['status.get', 'events.subscribe', 'runtime.s
   'attachments.begin', 'attachments.chunk', 'attachments.commit', 'attachments.cancel',
   'artifacts.read', 'tool.detail', 'tool.output',
   'control.stop', 'control.steer', 'control.resume', 'effects.acknowledge',
-  'work.list', 'work.control', 'reports.page', 'side.chat',
+  'work.list', 'work.control', 'reports.page',
   'schedules.list', 'schedules.save', 'schedules.delete', 'schedules.run',
   'schedules.reset_failures', 'schedules.history', 'schedules.validate_cron',
   'conversations.list', 'conversations.create', 'conversations.update', 'conversations.delete',

@@ -124,19 +124,13 @@ class TranscriptStore:
             return {"items": [self.public(json.loads(row[0])) for row in reversed(rows[:limit])],
                     "has_more": len(rows) > limit, "watermark": self.events.high}
 
-    def all_messages(self, conversation_id: str | None = None, *, searchable=False) -> list[dict]:
+    def all_messages(self, conversation_id: str | None = None) -> list[dict]:
         with domain_transaction(self.store) as db:
             if conversation_id is not None:
                 self.conversations.get(conversation_id)
-            # Exclude Trash before snippets, pagination, lexical indexing and semantic ranking.
-            # Directly opening the chat still reads its transcript until it actually expires.
-            sql = "SELECT m.conversation_id,m.record FROM desktop_messages m WHERE 1=1"
-            if searchable:
-                sql += """ AND m.conversation_id NOT IN (SELECT id FROM desktop_conversations
-                          WHERE json_extract(record, '$.temporary') = 1)"""
-            if conversation_id is not None:
-                sql += " AND m.conversation_id=?"
-            rows = db.execute(sql + " ORDER BY m.position",
+            rows = db.execute("SELECT conversation_id,record FROM desktop_messages "
+                              + ("WHERE conversation_id=? " if conversation_id is not None else "")
+                              + "ORDER BY position",
                               (conversation_id,) if conversation_id is not None else ())
             return [{"conversation_id": row[0], **self.public(json.loads(row[1]))} for row in rows]
 

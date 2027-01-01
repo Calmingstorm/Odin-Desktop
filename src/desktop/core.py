@@ -42,7 +42,6 @@ from .resource_cleanup import (
 from .search import TranscriptSearch
 from .secrets import StartupSecretCalls, secret_call, startup_secret_calls
 from .services import build_engine_services
-from .side_chats import SideChats
 from .ssh_sockets import socket_directory
 from .tool_details import ToolDetailsStore
 from .transcript import TranscriptStore
@@ -59,7 +58,7 @@ ATTACHMENT_METHODS = frozenset({"attachments.begin", "attachments.chunk",
 RESULT_METHODS = frozenset({"artifacts.read", "tool.detail", "tool.output"})
 CONTROL_METHODS = frozenset({"control.stop", "control.steer", "control.resume", "work.control",
                              "effects.acknowledge"})
-WORK_METHODS = frozenset({"work.list", "reports.page", "turn_state.list", "side.chat"})
+WORK_METHODS = frozenset({"work.list", "reports.page", "turn_state.list"})
 SCHEDULE_METHODS = frozenset({"schedules.list", "schedules.save", "schedules.delete",
     "schedules.run", "schedules.reset_failures", "schedules.history", "schedules.validate_cron"})
 CAPABILITIES = ("status.get", "events.subscribe", "runtime.shutdown",
@@ -194,11 +193,8 @@ def validate_params(method: str, params: object) -> dict | None:
     }
     optional = {
         "events.subscribe": {"after": (str, type(None))},
-        "conversations.create": {"title": str, "parent_id": (str, type(None)),
-                                 "from_message_id": (str, type(None)), "temporary": bool},
-        "conversations.update": {"title": str, "archived": bool, "temporary": bool,
-                                 "generate_title": bool},
-        "conversations.delete": {"temporary_only": bool},
+        "conversations.create": {"title": str, "parent_id": (str, type(None))},
+        "conversations.update": {"title": str, "archived": bool, "generate_title": bool},
         "messages.list": {"before": (str, type(None))},
         "conversation.snapshot": {"limit": int},
     }
@@ -210,13 +206,9 @@ def validate_params(method: str, params: object) -> dict | None:
             types = expected if isinstance(expected, tuple) else (expected,)
             if type(params[key]) not in types:
                 return failure("bad_request", f"Invalid parameter: {key}")
-    if method == "conversations.update" and params.get("temporary", False) is not False:
-        return failure("bad_request", "Invalid parameter: temporary")
     if method == "conversations.update" and "generate_title" in params:
-        if params["generate_title"] is not True or {"title", "archived", "temporary"} & params.keys():
+        if params["generate_title"] is not True or {"title", "archived"} & params.keys():
             return failure("bad_request", "Generate title must be a separate action")
-    if method == "conversations.delete" and params.get("temporary_only", True) is not True:
-        return failure("bad_request", "Invalid parameter: temporary_only")
     if method in {"messages.list", "conversation.snapshot"} and "limit" in params:
         if not 1 <= params["limit"] <= 100:
             return failure("bad_request", "limit must be between 1 and 100")
@@ -257,7 +249,6 @@ class CoreService:
         self.artifacts = None
         self.tool_details = None
         self.work = None
-        self.side_chats = None
         self.reports = None
         self.report_delivery = None
         self.schedules = None
@@ -416,13 +407,6 @@ class CoreService:
             attachments=self.attachments)
         self.engine.bind_requests(self.requests)
         deps = self.engine.deps
-        self.side_chats = SideChats(deps.llm_gateway, owner=self.authority.owner_id,
-                                    transcript=self.transcript,
-                                    restore_prompt=self.engine.runner.side_chat_prompt,
-                                    authorized=self.permissions.is_owner,
-                                    current=self.requests.context_is_current,
-                                    refresh_prompt=self.engine.runner._refresh_learned_prompt)
-        self.engine.runner.side_chats = self.side_chats
         if deps.turn_store is not None:
             from ..llm.context_budget import chat_workload_scope
 
@@ -822,9 +806,6 @@ class CoreService:
     def _domain(self, method: str, params: dict) -> dict:
         try:
             if method in CONVERSATION_METHODS:
-                if (method == 'conversations.delete' and params.get('temporary_only')
-                        and self.side_chats and self.side_chats.running(params.get('id'))):
-                    return failure('busy', 'A side chat is still running.')
                 result = self.conversations.handle(method, params)
             elif method in TRANSCRIPT_METHODS:
                 result = self.transcript.handle(method, params)
@@ -950,9 +931,6 @@ class CoreService:
     async def _after_command_commit(self, method, params, result):
         if method == "submission.send" and result.get("ok") and self.lifetime.admitting:
             await self.requests.after_commit()
-        if method in {'conversations.delete', 'conversations.reset_context'} and result.get('ok'):
-            if self.side_chats is not None:
-                self.side_chats.forget(params.get('id'))
         if method == "conversations.delete" and result.get("ok"):
             await self._retire_conversation_files(params.get("id"))
 
@@ -1025,18 +1003,6 @@ class CoreService:
                 return {"t": "res", "id": command_id, **failure(
                     "capability_unavailable", "Service is not available yet",
                 )}
-            if method == 'side.chat':
-                # Session-only like the branch itself. Never journal a copy of
-                # its private messages or hold this lock across model I/O.
-                if not self.lifetime.admitting or self.side_chats is None:
-                    result = failure('busy', 'Side chats are unavailable.')
-                else:
-                    try:
-                        state = self.side_chats.handle(command_id, params, self.conversations._row)
-                        result = {'ok': True, 'result': state}
-                    except ConversationError as error:
-                        result = error.response()
-                return {'t': 'res', 'id': command_id, **result}
             if method == "events.subscribe":
                 invalid = validate_params(method, params)
                 if invalid:
@@ -1147,8 +1113,6 @@ class CoreService:
         self.lifetime.request_stop("startup_failed")
         self.lifetime.close()
         try:
-            if self.side_chats is not None:
-                await self.side_chats.close()
             if self.webhooks is not None:
                 await self.webhooks.close()
             if self._receipt_pruner is not None:

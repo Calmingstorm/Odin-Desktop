@@ -69,7 +69,7 @@ class TranscriptSearch:
         with domain_transaction(self.transcript.store):
             if conversation_id is not None:
                 self.transcript.conversations.get(conversation_id)
-            return _scrub(self.transcript.all_messages(conversation_id, searchable=True)), self.events.high
+            return _scrub(self.transcript.all_messages(conversation_id)), self.events.high
 
     def handle(self, method: str, params: dict) -> dict:
         if type(params) is not dict:
@@ -171,7 +171,7 @@ class TranscriptSearch:
         return await self.read_visible_history(request, limit=limit)
 
     async def search_history(self, request, query: str, *, limit: int = 10) -> list[dict]:
-        """Search committed transcripts in this profile, excluding temporary conversations.
+        """Search the committed transcript of every conversation in this profile.
 
         Odin searches every channel's current and archived sessions; the durable
         transcript keeps visible history until deletion. The admitted request
@@ -197,7 +197,7 @@ class TranscriptSearch:
 
         with domain_transaction(self.transcript.store):
             self.transcript.conversations.get(cid)
-            messages = [item for item in self.transcript.all_messages(searchable=True) if not invoking(item)]
+            messages = [item for item in self.transcript.all_messages() if not invoking(item)]
         visible = {item["id"]: item for item in messages}
         try:
             # Scrubbing and indexing a whole profile is CPU work: keep it off the core loop.

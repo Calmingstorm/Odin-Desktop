@@ -52,7 +52,7 @@ interface Pending {
   frame: Record<string, unknown>
   resolve: (settled: Settled) => void
   timer: NodeJS.Timeout
-  /** Stream control or session-only request: never kept for a same-ID re-send. */
+  /** Stream control (a subscription): never kept for a same-ID re-send. */
   control: boolean
 }
 
@@ -239,9 +239,7 @@ export class Broker extends EventEmitter {
 
   /** Sends a command and settles with its receipt. Never throws. */
   request(method: string, params: Record<string, unknown> = {}, id: string = randomUUID()): Promise<Settled> {
-    // A disconnected side request may already have consumed tokens. Never
-    // resubmit it against a different engine or a newer main-chat snapshot.
-    return this.send(method, params, id, method === 'side.chat')
+    return this.send(method, params, id, false)
   }
 
   private send(method: string, params: Record<string, unknown>, id: string, control: boolean): Promise<Settled> {

@@ -49,23 +49,6 @@ def test_literal_search_all_owner_conversations_and_artifact_name(graph):
         "conversation_id", "message_id", "role", "snippet", "created_at"}
 
 
-def test_temporary_chats_are_not_profile_search_hits_until_kept(graph):
-    _, _, conversations, transcript, search = graph
-    regular = create(graph)
-    temporary = conversations.create(temporary=True)["conversation"]["id"]
-    first = transcript.commit(regular, "user", "needle in a haystack")
-    second = transcript.commit(temporary, "assistant", "needle in Trash")
-    page = search.query({"query": "needle", "limit": 1})
-    assert [row["message_id"] for row in page["hits"]] == [first["id"]]
-    assert page["next_cursor"] is None
-    assert search.query({"query": "needle", "conversation_id": temporary})["hits"] == []
-    hits = asyncio.run(search.for_request({"bound": regular}).search_history("needle"))
-    assert [hit["message_id"] for hit in hits] == [first["id"]]
-    assert transcript.snapshot(temporary)["messages"]["items"][0]["id"] == second["id"]
-    conversations.update(temporary, conversations.get(temporary)["rev"], temporary=False)
-    assert len(search.query({"query": "needle"})["hits"]) == 2
-
-
 def test_literal_search_case_insensitive_substring_and_newest_first(graph):
     cid = create(graph)
     earlier = graph[3].commit(cid, "user", "prefix needle suffix")

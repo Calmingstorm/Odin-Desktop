@@ -650,8 +650,6 @@ class RequestService:
                 running["retry_at"] = retry_at
         return {"running": running,
                 "queued": queued, "recent": terminal[-20:],
-                # Private cleanup guard: a resumable request may predate the public window.
-                "has_suspended": any(row["outcome"] == "suspended" for row in terminal),
                 "unresolved": [row for row in terminal if row["unknown_effects"] and
                                (row["request_id"], row["generation"]) not in acknowledged],
                 "tools": self._snapshot_tools(conversation_id, tables), "controls": controls}

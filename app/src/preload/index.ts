@@ -95,7 +95,6 @@ const api: OdinApi = {
       ipcRenderer.removeListener(IPC.recordingStop, handler)
     }
   },
-  sideChat: (params) => ipcRenderer.invoke(IPC.sideChat, params),
   workList: (params) => ipcRenderer.invoke(IPC.workList, params ?? {}),
   workControl: (params) => ipcRenderer.invoke(IPC.workControl, params),
   resumeRequest: (params) => ipcRenderer.invoke(IPC.resumeRequest, params),
