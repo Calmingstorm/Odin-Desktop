@@ -102,7 +102,7 @@ describe('step-1 capability refusals in mounted renderer screens', () => {
     expect(store.state.loaded).toBe(true)
     expect(store.state.activeId).toBeNull()
     expect(api.createConversation).not.toHaveBeenCalled()
-    await sidebar.root.named('New conversation').fire('click')
+    await sidebar.root.named('New chat').fire('click')
     await flush()
     expect(api.createConversation).not.toHaveBeenCalled()
     expect(store.homeReady()).toBe(false)

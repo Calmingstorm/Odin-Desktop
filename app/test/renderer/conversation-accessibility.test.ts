@@ -50,7 +50,7 @@ beforeEach(() => {
   runSearch = vi.fn()
   moreResults = vi.fn()
   jumpTo = vi.fn()
-  vi.doMock('../../src/renderer/src/store', () => ({ state, runSearch, moreResults, jumpTo, isBusy: () => false, select: vi.fn(), newConversation: vi.fn() }))
+  vi.doMock('../../src/renderer/src/store', () => ({ state, runSearch, moreResults, jumpTo, isBusy: (id: string) => state.busy === id, select: vi.fn(), newConversation: vi.fn() }))
 })
 
 afterEach(() => { mounted?.unmount(); mounted = undefined; vi.unstubAllGlobals() })
@@ -170,6 +170,23 @@ describe('search wiring', () => {
 })
 
 describe('conversation and palette naming/semantics', () => {
+  it('shows unread totals or work beside a closed folder, but not beside an open one', async () => {
+    const { library } = await import('../../src/renderer/src/library')
+    library.folders.push({ id: 'f', name: 'Research', tint: 'Sage', expanded: false })
+    library.membership = { c1: 'f', c2: 'f', c3: 'f' }
+    state.conversations.push({ id: 'c2', title: 'Second', unread: 3 }, { id: 'c3', title: 'Third', unread: 4 })
+    const { root } = await screen('ConversationList')
+    expect(root.named('Research, 7 unread').textContent()).toContain('7')
+    state.busy = 'c2'; await flush()
+    expect(root.named('Research, Odin is working').findAll(n => n.props.class === 'busy-dot')).toHaveLength(1)
+    library.folders[0]!.expanded = true; await flush()
+    expect(root.named('Research').textContent()).toBe('Research')
+    expect(root.named('Second, Odin is working')).toBeDefined()
+    state.busy = null; library.folders[0]!.expanded = false; state.conversations[1].unread = 0; state.conversations[2].unread = 0
+    await flush()
+    expect(root.named('Research').textContent()).toBe('Research')
+  })
+
   it('names child relationships and exposes the current conversation and menu trigger', async () => {
     const view = await screen('ConversationList')
     const current = view.root.findAll((node) => node.props['aria-current'] === 'page')[0]!
@@ -177,9 +194,10 @@ describe('conversation and palette naming/semantics', () => {
     const trigger = view.root.findAll((node) => node.props['aria-label'] === 'Actions for First chat')[0]!
     expect(trigger.props['aria-haspopup']).toBe('menu')
     expect(trigger.props['aria-expanded']).toBe(false)
-    const created = view.root.findAll((node) => node.tag === 'button' && node.props['aria-label'] === 'New conversation')
+    const created = view.root.findAll((node) => node.tag === 'button' && node.props['aria-label'] === 'New chat')
     expect(created).toHaveLength(1)
-    expect(created[0]!.props.title).toBe('New conversation')
+    expect(created[0]!.props.title).toBe('New chat')
+    expect(created[0]!.textContent().trim()).toBe(created[0]!.props['aria-label'])
   })
 
   it('uses noninteractive listbox options with stable ids for the composer active descendant', async () => {

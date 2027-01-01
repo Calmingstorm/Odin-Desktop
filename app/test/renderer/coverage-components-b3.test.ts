@@ -242,7 +242,7 @@ describe('B3 conversation controls', () => {
     expect(view.root.textContent()).not.toContain('Archived'); expect(view.root.textContent()).toContain('99+')
     expect(view.root.named('Busy, Odin is working').props['aria-current']).toBeUndefined()
     view.root.named('Thread, thread from Original, 150 unread').fire('click'); expect(actions.select).toHaveBeenCalledWith('c2')
-    view.root.named('New conversation').fire('click'); expect(actions.newConversation).toHaveBeenCalledOnce()
+    view.root.named('New chat').fire('click'); expect(actions.newConversation).toHaveBeenCalledOnce()
     cls(view.root, 'conv-search').fire('click'); await flush(); expect(state.search.open).toBe(true)
     view.root.button('Show archived (1)').fire('click'); await flush()
     expect(view.root.named('Archived, archived, 3 unread')).toBeDefined()

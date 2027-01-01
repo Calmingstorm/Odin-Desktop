@@ -59,7 +59,12 @@ const sections = computed(() => {
   return [
     ...(pinned.length ? [{ id: 'pinned', label: 'Pinned', chats: pinned, folder: null }] : []),
     { id: 'folders', label: 'Folders', chats: [], folder: null },
-    ...library.folders.map(folder => ({ id: folder.id, label: folder.name, folder, chats: others.filter(c => library.membership[c.id] === folder.id) })),
+    ...library.folders.map(folder => {
+      const chats = others.filter(c => library.membership[c.id] === folder.id)
+      const busy = !folder.expanded && chats.some(c => isBusy(c.id))
+      const unread = folder.expanded || busy ? 0 : chats.reduce((sum, c) => sum + (c.id === state.activeId ? 0 : c.unread), 0)
+      return { id: folder.id, label: folder.name, folder, chats, busy, unread }
+    }),
     { id: 'recent', label: 'Recent', folder: null, chats: others.filter(c => !library.membership[c.id]) },
     ...(state.showArchived ? [{ id: 'archived', label: 'Archived', folder: null, chats: sorted.value.filter(c => c.archived) }] : [])
   ]
@@ -103,7 +108,7 @@ function when(iso: string): string {
 
 <template>
   <nav ref="nav" class="library" aria-label="Conversations">
-    <button class="side-action new-conversation" aria-label="New conversation" title="New conversation" @click="create()">
+    <button class="side-action new-conversation" aria-label="New chat" title="New chat" @click="create()">
       <Icon name="compose" :size="18" :stroke="1.7" /> New chat
     </button>
     <button class="side-action conv-search" :title="`Search chats (${shortcutLabel('K')})`" :aria-expanded="state.search.open" :aria-controls="state.search.open ? 'conversation-search' : undefined" @click="emit('navigate'); state.search.open = !state.search.open">
@@ -116,8 +121,12 @@ function when(iso: string): string {
     <section v-for="s in sections" :key="s.id" :class="{ 'drop-target': drop === s.id }"
       @dragover.prevent="drop = drag && (s.folder || s.id === 'recent') ? s.id : ''" @drop.prevent="finishDrag(s.folder || s.id === 'recent' ? s.id : undefined)">
       <div v-if="s.folder" class="folder-row">
-        <button class="side-action folder-toggle" :aria-expanded="s.folder.expanded" @click="putFolder({ ...s.folder, expanded: !s.folder.expanded })">
-          <Icon name="folder" :class="s.folder.tint" :size="17" :stroke="1.7" /><span>{{ s.label }}</span><Icon class="direction" name="chevron" :size="13" />
+        <button class="side-action folder-toggle" :aria-expanded="s.folder.expanded" @click="putFolder({ ...s.folder, expanded: !s.folder.expanded })"
+          :aria-label="`${s.label}${s.busy ? ', Odin is working' : s.unread ? `, ${s.unread} unread` : ''}`">
+          <Icon name="folder" :class="s.folder.tint" :size="17" :stroke="1.7" /><span>{{ s.label }}</span>
+          <span v-if="s.busy" class="busy-dot" aria-hidden="true" />
+          <span v-else-if="s.unread" class="folder-unread" aria-hidden="true">{{ unreadLabel(s.unread) }}</span>
+          <Icon class="direction" name="chevron" :size="13" />
         </button>
         <button class="icon-btn folder-actions" :aria-label="`Edit ${s.label} folder`" :aria-expanded="editing === s.id" @click="editing = editing === s.id ? null : s.id">⋯</button>
       </div>
@@ -152,3 +161,7 @@ function when(iso: string): string {
     </div>
   </nav>
 </template>
+
+<style scoped>
+.folder-unread { flex: none; color: var(--accent); font-weight: 600; }
+</style>
