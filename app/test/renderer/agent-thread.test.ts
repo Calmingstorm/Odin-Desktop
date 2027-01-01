@@ -59,6 +59,27 @@ const text = (root: Host): string => root.textContent().replace(/\s+/g, ' ')
 const body = (root: Host): Host => root.querySelector('.thread-body')!
 
 describe('the list of agents', () => {
+  it('announces an agent finishing, but not a change in elapsed time', async () => {
+    work.showAgents()
+    const view = page.show(mount((await import('../../src/renderer/src/components/WorkPanel.vue')).default))
+    views.push(view); await flush()
+    await vi.advanceTimersByTimeAsync(1600); await flush()
+    expect(view.root.querySelector('.agent-announcement')?.textContent() ?? '').toBe('')
+    listed = [agent('one', { state: 'completed', actions: [] })]
+    await work.loadWork(); await flush()
+    expect(view.root.querySelector('.agent-announcement')?.textContent()).toContain('Agent one. Finished.')
+  })
+
+  it('keeps keyboard focus inside compact Work when the steering box disappears', async () => {
+    work.showAgents('', 'one')
+    const view = page.show(mount((await import('../../src/renderer/src/components/WorkPanel.vue')).default, { modal: true }))
+    views.push(view); await flush()
+    view.root.find('textarea')!.focus()
+    listed = [agent('one', { state: 'completed', actions: [] })]
+    await work.loadWork(); await flush()
+    expect(document.activeElement === (body(view.root) as unknown)).toBe(true)
+  })
+
   it('puts this chat first, then chats with work going on, then the newest; running agents lead', () => {
     const at = (minutes: number) => NOW / 1000 - minutes * 60
     const items = [

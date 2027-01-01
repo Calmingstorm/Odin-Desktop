@@ -18,6 +18,7 @@ const props = defineProps<{ item: WorkItem; parent?: string; now: number }>()
 const snapshot = ref<AgentThread | null>(null)
 const rows = computed(() => blocks(snapshot.value))
 const scroll = ref<HTMLElement | null>(null)
+const footer = ref<HTMLElement | null>(null)
 const loaded = ref(false)
 const error = ref('')
 const busy = computed(() => Boolean(work.busy[workKey(props.item)]))
@@ -27,6 +28,14 @@ const stopAction = computed(() => props.item.actions.find(a => a === 'cancel' ||
 const stopLabel = computed(() => running.value ? 'Stop agent' : 'Stop remaining work')
 const draft = computed({ get: () => work.drafts[props.item.id] ?? '', set: text => { work.drafts[props.item.id] = text } })
 const canSend = computed(() => canSteer.value && !busy.value && !!draft.value.trim())
+watch([canSteer, stopAction, busy, () => props.item.actions.includes('dismiss')], async () => {
+  const active = document.activeElement
+  if (!active || !footer.value?.contains?.(active)) return
+  await nextTick()
+  if (document.activeElement === document.body && (!active.isConnected || active.matches?.(':disabled'))) {
+    scroll.value?.focus()
+  }
+})
 const note = computed(() => {
   const value = work.notes[workKey(props.item)] ?? ''
   if (!value.startsWith('Steer queued;')) return value
@@ -174,7 +183,7 @@ function enter(event: KeyboardEvent): void {
       </template>
       <div v-if="running" class="agent-progress"><span aria-hidden="true">✦</span>{{ wait ? retryLabel(wait) : phase(item) }}</div>
     </div>
-    <footer>
+    <footer ref="footer">
       <form v-if="canSteer || stopAction" @submit.prevent="send">
         <textarea v-if="canSteer" v-model="draft" :readonly="busy" :aria-label="`Steer agent: ${item.title}`" :placeholder="`Steer ${item.title}…`" rows="1" @keydown.enter="enter" />
         <div class="agent-actions">

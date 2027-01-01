@@ -9,6 +9,7 @@ import { state } from '../store'
 import { description, elapsed, groupsFor, metadata, status } from '../agents'
 import { retryLabel } from '../retry-wait'
 import { toolLabel } from '../tool-label'
+import { workAnnouncement } from '../work-accessibility'
 import type { WorkItem } from '../../../shared/api'
 
 const props = defineProps<{ modal?: boolean }>()
@@ -40,6 +41,15 @@ const groups = computed(() => groupsFor(agents.value, state.activeId, work.turn)
 const otherCount = computed(() => work.items.length - agents.value.length)
 const showOther = computed(() => work.tab === 'other' || (work.tab === 'auto' && !agents.value.length && otherCount.value > 0))
 const selected = computed(() => agents.value.find(item => item.id === work.selected))
+const announcement = ref('')
+watch(() => groups.value.flatMap(group => group.agents.map(item => ({
+  id: item.id, title: item.title, label: status(item, now.value)
+}))), (rows, previous) => {
+  if (selected.value || showOther.value) return
+  const before = new Map(previous.map(row => [row.id, row.label]))
+  const changes = rows.filter(row => before.has(row.id) && before.get(row.id) !== row.label)
+  if (changes.length) announcement.value = workAnnouncement(changes.map(row => `${row.title}. ${row.label}.`))
+})
 const title = (cid: string) => state.conversations.find(chat => chat.id === cid)?.title
 const waiting = (item: WorkItem) => Math.max(0, Math.ceil(Number(metadata(item).retry_at || 0) - now.value / 1000))
 function preview(item: WorkItem): string {
@@ -133,6 +143,7 @@ onBeforeUnmount(() => {
       </div>
       <template v-else>
         <div class="work-scroll">
+          <p class="sr-only agent-announcement" role="status" aria-atomic="true">{{ announcement }}</p>
           <p v-if="work.error" :class="work.unavailable ? 'capability-unavailable' : 'warn'" :role="work.unavailable ? 'status' : 'alert'">{{ work.error }}</p>
           <button v-if="work.turn" class="turn-filter" @click="work.turn = ''">This turn · Show all agents <Icon name="close" :size="12" /></button>
           <p v-if="!work.error && !groups.length" class="work-empty">{{ work.loaded ? (work.turn ? 'No agents retained for this turn.' : 'No work from agents yet. When an agent starts, its thread will appear here.') : 'Loading agents…' }}</p>
