@@ -77,20 +77,23 @@ export function plainTextOf(text: string): string {
   return blocks.filter((b) => b !== '').join('\n\n').trim()
 }
 
-/** A text that was cut can end inside a code, link or bold passage. Close it, so that the parser reads the part like the whole. */
+/** A text that was cut can end inside a code, link or bold passage. Close it, so that the parser reads the part like the whole.
+ * Every other star stays, for it can belong to the text: *args, dist/*, 2 ** 3. */
 function closeMarks(part: string): string {
-  let text = part.trimEnd()
-  /** Whether the parser left such a mark in the plain text of the last block. */
-  const left = (mark: RegExp): boolean => {
+  /** What the parser left as plain text in the last block. One sign stands for each piece of code and each mark it understood. */
+  const rest = (text: string): string => {
     const last = md.parse(text, {}).filter((token) => ['inline', 'fence', 'code_block'].includes(token.type)).at(-1)
-    return last?.children?.some((child) => child.type === 'text' && mark.test(child.content)) ?? false
+    return (last?.children ?? []).map((child) => (child.type === 'text' ? child.content : '\uFFFC')).join('')
   }
-  if (text.endsWith('`') && left(/`$/)) text = text.replace(/\s*`+$/, '')
-  if (left(/`(?=\S|$)/)) text += '`'
-  else if (left(/\]\(\S*$/)) text += ')'
-  else if (text.endsWith('*') && left(/\*/)) text = text.replace(/\s*\*+$/, '')
-  if (left(/(?<![\p{L}\p{N}*])\*(?=[\p{L}\p{N}"'(])/u)) text += '*'
-  if (left(/\*\*(?=[\p{L}\p{N}"'([]|$)/u)) text += '**'
+  let text = part
+  if (/`$/.test(rest(text))) text = text.replace(/`+\s*$/, '') // a mark with nothing behind it yet
+  if (/`/.test(rest(text))) text += '`'
+  else if (/\]\(\S*$/.test(rest(text))) text = `${text.trimEnd()})`
+  else if (/(?<![^\s"'([])\*+$/.test(text)) text = text.replace(/\*+$/, '')
+  const plain = rest(text)
+  // The cut can fall between the two stars that end a bold passage: then one is there already.
+  if (/(?<!\S)["'([]*\*\*(?![\s*/.]|$)/.test(plain)) text = text.trimEnd() + (plain.endsWith('*') ? '*' : '**')
+  else if (/(?<!\S)["'([]*\*\uFFFC/.test(plain) && text.endsWith('*')) text += '*'
   return text
 }
 
