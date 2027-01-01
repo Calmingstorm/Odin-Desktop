@@ -127,5 +127,19 @@ describe('one line for a list', () => {
     expect(line.length).toBeLessThanOrEqual(181)
     expect(line.endsWith('word…')).toBe(true)
     expect(previewLine('The **largest fold… [shortened]')).toBe('The largest fold…')
+    expect(previewLine('**Result:** the file `/var/log/sys… [shortened]')).toBe('Result: the file /var/log/sys…')
+    expect(previewLine('First `a` and **then `b` and more… [shortened]')).toBe('First a and then b and more…')
+    expect(previewLine(`**${'word '.repeat(300)}**`)).toMatch(/^word word .*word…$/)
+  })
+
+  it('keeps stars and quotes that belong to the text, in code and outside of it', () => {
+    for (const [text, line] of [
+      ['Read `src/**/*.ts` and `**/*.py`', 'Read src/**/*.ts and **/*.py'],
+      ['`2 ** 3` is 8, and 2 ** 3 too', '2 ** 3 is 8, and 2 ** 3 too'],
+      ['Look in **/*.py for it… [shortened]', 'Look in **/*.py for it…'],
+      ['The pattern `src/**/*.t… [shortened]', 'The pattern src/**/*.t…'],
+      ['A lone ` stays when nothing was cut', 'A lone ` stays when nothing was cut'],
+      ['```sh\nls **/*.md\n```', 'ls **/*.md']
+    ]) expect(previewLine(text!)).toBe(line)
   })
 })
