@@ -37,8 +37,8 @@ _REQUEST = re.compile(
     r"help me(?: with)?)[ ,:]+|"
     # "Question: ..." and "Bug: ..." name no topic by themselves.
     r"(?:(?:quick|short|another|one more|kurze|noch eine) )?(?:question|bug(?: report)?|issue|"
-    r"problem|idea|task|todo|feature request|note|reminder|follow-?up|code|frage|fehler|aufgabe|idee|"
-    r"notiz)(?::|,| [-–]) +)+", re.I)
+    r"problem|idea|task|todo|feature request|note|reminder|follow-?up|code|frage|fehler|aufgabe|"
+    r"idee|notiz)(?::|,| [-–]) +)+", re.I)
 _LINK = re.compile(
     r"(?:\b(?:[a-z][a-z0-9+.-]{0,24}://|www\.)|(?<![\w:/])//|"
     r"(?<![\w./-])(?:[\w-]{1,63}\.)+[a-z]{2,63}(?::\d+)?[/?#])\S+", re.I)

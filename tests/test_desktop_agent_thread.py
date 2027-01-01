@@ -5,7 +5,7 @@ import pytest
 
 from src.agents.manager import AgentState
 from src.desktop.protocol import encode_frame
-from src.desktop.work import KEEP_FINISHED
+from src.desktop.work import KEEP_FINISHED, _retained_thread
 from src.discord.background_task import BackgroundTask
 from src.llm.tool_history import assistant_content
 from tests.test_desktop_work import _controls, agent, bound
@@ -49,11 +49,24 @@ def test_retained_agents_fit_the_previous_versions_unfiltered_work_list(work):
     service.list()
     service.agents._agents.clear()
     # 1.14.1 returns every field of each retained work record in one IPC frame.
-    record = json.loads(service.store.connection.execute('SELECT record FROM desktop_work').fetchone()[0])
+    record = json.loads(service.store.connection.execute(
+        'SELECT record FROM desktop_work').fetchone()[0])
     encode_frame({'t': 'res', 'result': {'items': [record] * KEEP_FINISHED}})
     saved = read(service, card)['thread']
     assert saved['partial'] and saved['rows'][-1]['text'] == item.result
     assert saved['rows'][-2]['text'].startswith('14x')
+
+
+def test_a_long_finished_thread_keeps_its_end_within_the_limit():
+    mark = "… [shortened]"
+    saved = _retained_thread({"goal": "g" * 60_000, "partial": False, "rows": [
+        {"kind": "error", "text": "界" * 30_000}, {"kind": "update", "text": "u" * 56_000}]})
+    assert saved["goal"] == "g" * 2000 + mark and saved["partial"]
+    assert [row["kind"] for row in saved["rows"]] == ["update"]
+    saved = _retained_thread({"goal": "Check", "partial": False, "rows": [
+        {"kind": "update", "text": "Started"}, {"kind": "result", "text": "r" * 90_000}]})
+    assert saved["rows"] == [{"kind": "update", "text": "Started"},
+                             {"kind": "result", "text": "r" * 4000 + mark}]
 
 
 def test_selective_projection_and_durable_terminal_thread(work):
