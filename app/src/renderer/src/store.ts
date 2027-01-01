@@ -884,14 +884,17 @@ function removeConversation(id: string, final = true): void {
 
 /** Each search's generation: an answer to an earlier search, even for the same words, never replaces a newer one. */
 let searchGeneration = 0
+// A cursor belongs to the original set of chats, even while the sidebar changes.
+let searchScope: { conversation_ids?: string[] } = {}
 
-export async function runSearch(query: string): Promise<void> {
+export async function runSearch(query: string, conversationIds?: string[]): Promise<void> {
   const mine = ++searchGeneration
+  searchScope = conversationIds ? { conversation_ids: conversationIds } : {}
   state.search.query = query
   state.search.loading = true
   state.search.error = ''
   state.search.unavailable = false
-  const result = await odin.search({ query, limit: 20 })
+  const result = await odin.search({ query, limit: 20, ...searchScope })
   if (mine !== searchGeneration) return
   state.search.loading = false
   if (!result.ok) {
@@ -910,7 +913,7 @@ export async function moreResults(): Promise<void> {
   if (!nextCursor || state.search.loading) return
   const mine = searchGeneration
   state.search.loading = true
-  const result = await odin.search({ query, limit: 20, cursor: nextCursor })
+  const result = await odin.search({ query, limit: 20, cursor: nextCursor, ...searchScope })
   if (mine !== searchGeneration) return
   state.search.loading = false
   if (!result.ok) {

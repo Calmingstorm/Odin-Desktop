@@ -43,8 +43,7 @@ watch([term, searching], () => {
   if (!term.value) hasPage.value = false
   else if (!searching.value && state.search.query === term.value) hasPage.value = true
 })
-const hits = computed(() => hasPage.value ? state.search.hits.filter((hit) =>
-  !scope.value || library.membership[hit.conversation_id] === scope.value.id) : [])
+const hits = computed(() => hasPage.value ? state.search.hits : [])
 const hasMore = computed(() => Boolean(hasPage.value && state.search.nextCursor))
 const empty = computed(() => !chats.value.length && !folders.value.length && !hits.value.length && !searching.value && !error.value && !hasMore.value)
 const statusText = computed(() => {
@@ -126,7 +125,12 @@ function highlight(text: string): string[] {
 function submit(): void {
   clearTimeout(timer)
   pending.value = false
-  if (term.value && !(state.search.loading && state.search.query === term.value)) void runSearch(term.value)
+  if (!term.value) return
+  const folder = scope.value
+  if (folder) {
+    const ids = state.conversations.filter(c => library.membership[c.id] === folder.id).map(c => c.id)
+    void runSearch(term.value, ids)
+  } else void runSearch(term.value)
 }
 
 // Move real focus so each result is announced as a button. Tab remains native in the modal.

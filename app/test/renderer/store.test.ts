@@ -1307,6 +1307,22 @@ describe('review round 2: lists, commands, search and jumps', () => {
   const conflict = { ok: false, error: { code: 'stale_binding', message: 'changed', disposition: 'not_dispatched' } } as const
   const oldHit = (conversation_id: string) => ({ conversation_id, message_id: 'm-old', role: 'assistant' as const, snippet: '', created_at: '2026-10-05T00:00:00Z' })
 
+  it('keeps the folder on More results and drops it for a new global search', async () => {
+    const first = store.runSearch('report', ['a', 'b'])
+    expect(bridge.calls.search[0]).toEqual({ query: 'report', limit: 20, conversation_ids: ['a', 'b'] })
+    bridge.control.searchResults[0]!.resolve({ ok: true, result: { hits: [oldHit('a')], watermark: '9', next_cursor: 'next' } })
+    await first
+    const more = store.moreResults()
+    expect(bridge.calls.search[1]).toEqual({ query: 'report', limit: 20, cursor: 'next', conversation_ids: ['a', 'b'] })
+    bridge.control.searchResults[1]!.resolve({ ok: true, result: { hits: [{ ...oldHit('b'), message_id: 'second' }], watermark: '9' } })
+    await more
+    expect(store.state.search.hits.map(h => h.conversation_id)).toEqual(['a', 'b'])
+    const global = store.runSearch('report')
+    expect(bridge.calls.search[2]).toEqual({ query: 'report', limit: 20 })
+    bridge.control.searchResults[2]!.resolve({ ok: true, result: { hits: [], watermark: '9' } })
+    await global
+  })
+
   it('an older complete list answering after a newer one removes nothing, and later updates still apply', async () => {
     bridge.control.list = [listItem('c1')]
     await start()

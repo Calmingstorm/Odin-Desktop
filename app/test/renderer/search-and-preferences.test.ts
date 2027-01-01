@@ -36,9 +36,9 @@ beforeEach(() => {
     contains(this: Host, node: Host) { return this.findAll((child) => child === node).length > 0 },
     querySelectorAll(this: Host) { return this.findAll((node) => node.tag === 'button' && !node.props['aria-disabled']) }
   })
-  search.mockImplementation((query: string) => {
+  search.mockImplementation((query: string, ids?: string[]) => {
     state.search.query = query
-    state.search.hits = [hit('one'), hit('two')]
+    state.search.hits = (ids ?? ['one', 'two']).map(hit)
   })
   vi.doMock('../../src/renderer/src/store', () => ({ state, runSearch: search, openLatest: latest, jumpTo: vi.fn(), moreResults: vi.fn() }))
 })
@@ -73,7 +73,7 @@ it('opens a modal and scopes live results to a folder', async () => {
   expect(search).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(250)
   await flush()
-  expect(search).toHaveBeenCalledExactlyOnceWith('message')
+  expect(search).toHaveBeenCalledExactlyOnceWith('message', ['one'])
   expect(root.textContent()).toContain('Message one')
   expect(root.textContent()).not.toContain('Message two')
   input.type('')
@@ -87,6 +87,19 @@ it('opens a modal and scopes live results to a folder', async () => {
   await active!.fire('click')
   expect(latest).toHaveBeenCalledWith('one')
   expect(state.search.open).toBe(false)
+})
+
+it('does not fall back to searching everywhere when a folder is empty', async () => {
+  const { library } = await import('../../src/renderer/src/library')
+  library.folders.push({ id: 'f', name: 'Research', tint: 'Sage', expanded: false })
+  view = mount((await import('../../src/renderer/src/components/SearchPanel.vue')).default)
+  view.root.findAll(n => n.props['aria-label'] === 'Folders')[0]!.find('button')!.fire('click')
+  await flush()
+  view.root.find('input')!.type('one')
+  view.root.find('form')!.fire('submit', { preventDefault() {} })
+  expect(search).toHaveBeenCalledWith('one', [])
+  await flush()
+  expect(view.root.textContent()).not.toContain('Message one')
 })
 
 it('cancels the debounce when Escape dismisses the finder', async () => {
