@@ -52,24 +52,29 @@ describe('the Windows smoke gate', () => {
 
 interface Message { id: string; role: string; text: string; request_id: string }
 
-/** A page that answers the driver's scripts the way the app's renderer would. */
+const PROMPT = 'Please compare ChatGPT and Codex on Windows 11'
+const TITLE = 'Compare ChatGPT and Codex on Windows 11'
+
+/** A page that answers the driver's scripts the way the app's renderer would: a chat exists from its first message on. */
 function page(options: { phase: 'first' | 'relaunch'; toolRuns?: boolean; draft?: string } = { phase: 'first' }) {
   const state = { rows: options.phase === 'relaunch' ? 1 : 0, composer: options.phase === 'relaunch' ? (options.draft ?? '') : '',
-    messages: [] as Message[], requests: 0 }
+    messages: [] as Message[], requests: 0, open: false }
   if (options.phase === 'relaunch') {
-    state.messages.push({ id: 'm1', role: 'user', text: '[reply] windows smoke', request_id: 'r1' },
+    state.messages.push({ id: 'm1', role: 'user', text: PROMPT, request_id: 'r1' },
       { id: 'm2', role: 'assistant', text: 'Scripted reply: windows smoke.', request_id: 'r1' })
   }
   const run = vi.fn(async (script: string) => {
     if (script === 'Boolean(window.odin)') return true
-    if (script.includes('.rail-link')) return 'Connected'
+    if (script === 'Boolean(document.querySelector(".link.ready"))') return true
     if (script === 'document.querySelectorAll(".conv-row").length') return state.rows
-    if (script.includes('querySelector("button[title=\\"New conversation\\"]").click()')) { state.rows = 1; return undefined }
-    if (script.includes('querySelector("button[title=\\"New conversation\\"]")')) return true
-    if (script.includes('.conv-row").length === 1 && !document.querySelector(".composer textarea")?.disabled')) return state.rows === 1
+    if (script === 'Boolean(document.querySelector("button.new-conversation"))') return true
+    if (script === 'document.querySelector("button.new-conversation").click()') { state.open = false; return undefined }
+    if (script === 'document.querySelector(".composer textarea")?.disabled === false') return true
     if (script === 'document.querySelectorAll(".conv-row").length === 1') return state.rows === 1
-    if (script.includes('Boolean(document.querySelector(".conv-row"))')) return true
-    if (script.includes('document.querySelector(".conv-row").click()')) return undefined
+    if (script === 'Boolean(document.querySelector(".conv-row .conv"))') return state.rows === 1
+    if (script === 'document.querySelector(".conv-row .conv").click()') { state.open = true; return undefined }
+    if (script.includes('.conv.active .conv-title') || script.includes('.topbar h1')) return state.open ? TITLE : ''
+    if (script === '!document.querySelector(".conv.active .busy-dot")') return true
     if (script.includes('window.odin["listConversations"]')) return { ok: true, result: { items: [{ id: 'c1' }] } }
     if (script.includes('window.odin["snapshotConversation"]')) return { ok: true, result: { messages: { items: state.messages } } }
     if (script.includes('input.value = ')) {
@@ -80,6 +85,8 @@ function page(options: { phase: 'first' | 'relaunch'; toolRuns?: boolean; draft?
     if (script.includes('.composer form').valueOf() && script.includes('dispatchEvent(new Event("submit"')) {
       const request = `r${++state.requests + 1}`
       const prompt = state.composer
+      state.rows = 1
+      state.open = true
       state.messages.push({ id: `u${request}`, role: 'user', text: prompt, request_id: request })
       if (prompt.includes('[tool]')) {
         if (options.toolRuns !== false) ports.files.set(`${ROOT}\\tool-marker.txt`, 'windows smoke tool ran\r\n')

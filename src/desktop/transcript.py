@@ -78,7 +78,7 @@ class TranscriptStore:
         require_string(message["id"], "id")
         require_string(message["created_at"], "created_at")
         with domain_transaction(self.store) as db:
-            conversation = self.conversations.get(conversation_id)
+            conversation = self.conversations._record(conversation_id)
             existing = db.execute(
                 "SELECT conversation_id,record FROM desktop_messages WHERE message_id=?",
                 (message["id"],)).fetchone()
@@ -104,7 +104,7 @@ class TranscriptStore:
                                     "message_id": message["id"]})
             if role == "assistant":
                 conversation["unread"] += 1
-            self.conversations._changed(conversation)
+            self.conversations._changed(conversation, user_text=text if role == "user" else None)
             return self.public(json.loads(encoded))
 
     @staticmethod
@@ -124,14 +124,21 @@ class TranscriptStore:
             return {"items": [self.public(json.loads(row[0])) for row in reversed(rows[:limit])],
                     "has_more": len(rows) > limit, "watermark": self.events.high}
 
-    def all_messages(self, conversation_id: str | None = None) -> list[dict]:
+    def all_messages(self, conversation_id: str | None = None, *,
+                     conversation_ids: list[str] | None = None) -> list[dict]:
         with domain_transaction(self.store) as db:
+            filters, values = [], []
             if conversation_id is not None:
                 self.conversations.get(conversation_id)
-            rows = db.execute("SELECT conversation_id,record FROM desktop_messages "
-                              + ("WHERE conversation_id=? " if conversation_id is not None else "")
-                              + "ORDER BY position",
-                              (conversation_id,) if conversation_id is not None else ())
+                filters.append("conversation_id=?")
+                values.append(conversation_id)
+            if conversation_ids is not None:
+                # One binding even for very large folders. Never decode unrelated records.
+                filters.append("conversation_id IN (SELECT value FROM json_each(?))")
+                values.append(json.dumps(conversation_ids))
+            where = " WHERE " + " AND ".join(filters) if filters else ""
+            rows = db.execute("SELECT conversation_id,record FROM desktop_messages"
+                              + where + " ORDER BY position", values)
             return [{"conversation_id": row[0], **self.public(json.loads(row[1]))} for row in rows]
 
     def model_context(self, conversation_id: str, *,
@@ -163,6 +170,51 @@ class TranscriptStore:
         """Internal read; the model adapter binds the authenticated current ID."""
         return self.list(conversation_id, limit=limit)["items"]
 
+    def with_activity(self, conversation_id, page, *, running=None, include_tools=True):
+        """Presentation only. Steers are not submissions, model context or unread messages.
+
+        Use admission order, not consumption/finish order or wall clocks. Restrict the
+        projection to this page's requests, including on an older page or search jump.
+        """
+        ids = {m["request_id"] for m in page["items"] if m.get("request_id")}
+        if running:
+            ids.add(running["request_id"])
+        if not ids:
+            return page
+        db = self.store.connection
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "desktop_delivery_outbox" not in tables:
+            return page
+        shown = json.dumps(sorted(ids))
+        positions = {mid: seq for mid, seq in db.execute("""
+            SELECT json_extract(payload,'$.payload.message.id'),event_seq
+            FROM desktop_delivery_outbox WHERE conversation_id=? AND kind='message.committed'
+            AND request_id IN (SELECT value FROM json_each(?))""", (conversation_id, shown))}
+        steers = []
+        if "desktop_controls" in tables:
+            for frame, status in db.execute("""SELECT o.payload,c.disposition
+                    FROM desktop_delivery_outbox o JOIN desktop_controls c
+                    ON c.control_command_id=json_extract(o.payload,'$.payload.control_command_id')
+                    AND c.request_id=o.request_id AND c.conversation_id=o.conversation_id
+                    AND c.generation=json_extract(o.payload,'$.payload.generation')
+                    WHERE o.conversation_id=? AND o.kind='control.receipt' AND c.kind='steer'
+                    AND o.request_id IN (SELECT value FROM json_each(?))
+                    AND json_extract(o.payload,'$.payload.disposition')='queued'
+                    ORDER BY o.event_seq""", (conversation_id, shown)):
+                event = json.loads(frame)
+                p = event["payload"]
+                if "text" in p:
+                    steers.append({"control_command_id": p["control_command_id"],
+                                   "request_id": p["request_id"], "generation": p["generation"],
+                                   "text": p["text"], "event_seq": event["seq"],
+                                   "created_at": event["at"], "disposition": status})
+        if positions or steers:
+            page["activity"] = {"positions": positions, "steers": steers}
+        provider = self.conversations.state_provider
+        if include_tools and hasattr(provider, "_snapshot_tools"):
+            page["tools"] = provider._snapshot_tools(conversation_id, tables, ids)
+        return page
+
     def snapshot(self, conversation_id: str, limit: int = 100) -> dict:
         with domain_transaction(self.store):
             conversation = self.conversations.get(conversation_id)
@@ -174,7 +226,9 @@ class TranscriptStore:
             if running:
                 shown.add(running["request_id"])
                 bound.add(running["request_id"])
+            self.with_activity(conversation_id, page, running=running, include_tools=False)
             return {"watermark": self.events.high, "conversation": conversation,
+                    **({"activity": page["activity"]} if "activity" in page else {}),
                     "messages": {"items": page["items"], "has_more": page["has_more"]},
                     "running": running, "queued": queued, "recent": state["recent"][-20:],
                     "unresolved": state["unresolved"],
@@ -188,7 +242,9 @@ class TranscriptStore:
         if method == "messages.list":
             if "limit" not in params:
                 raise ConversationError("bad_request", "Missing limit")
-            return self.list(params["conversation_id"], params.get("before"), params["limit"])
+            with domain_transaction(self.store):
+                page = self.list(params["conversation_id"], params.get("before"), params["limit"])
+                return self.with_activity(params["conversation_id"], page)
         if method == "conversation.snapshot":
             return self.snapshot(params["conversation_id"], params.get("limit", 100))
         raise ConversationError("bad_request", "Unknown transcript method")

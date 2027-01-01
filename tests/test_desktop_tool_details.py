@@ -39,6 +39,141 @@ def record(details, output, **kwargs):
                    delivered_output=output, **kwargs)
 
 
+@pytest.mark.asyncio
+async def test_invalid_tool_calls_delegate_without_exposing_pending_inputs(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.desktop.services import _DesktopToolRunner
+    from src.discord.tool_loop import ToolLoopRunner
+
+    async def rejected(self, state, block):
+        return block.parse_error
+
+    monkeypatch.setattr(ToolLoopRunner, "_run_one_tool", rejected)
+    runner = object.__new__(_DesktopToolRunner)
+    runner._delivery = SimpleNamespace(tool_details=object())
+    state = SimpleNamespace(message=SimpleNamespace(request_context=object()))
+    block = SimpleNamespace(id="broken", parse_error="malformed call")
+    assert await runner._run_one_tool(state, block) == "malformed call"
+
+
+def test_live_arguments_only_after_admission_and_only_for_the_owner(stores):
+    from src.desktop.delivery import RequestContext
+    from src.llm.types import ToolCall
+
+    journal, _, _, details, _, allowed, _ = stores
+    ctx = RequestContext("conversation", "request", 1, "owner")
+    call = ToolCall("invocation", "run_command", {"command": "git status", "password": "hidden"})
+    other = ToolCall("other", "run_command", {"command": "df -h"})
+
+    def read(owner="owner", conversation="conversation"):
+        return details.detail("request", "invocation", owner=owner, conversation_id=conversation)
+
+    with details.track(ctx, call), details.track(ctx, other):
+        with pytest.raises(ResultReadError):
+            read()
+        assert details.started(ctx, "invocation", "run_command", None) == (
+            "Check repository status", None)
+        assert details.started(ctx, "other", "run_command", None) == ("Check disk space", None)
+        for owner, cid in [("stranger", "conversation"), ("owner", "other")]:
+            with pytest.raises(ResultReadError):
+                read(owner, cid)
+        pending = read()
+        assert pending["pending"] and pending["arguments"]["command"] == "git status"
+        assert "hidden" not in str(pending)
+        assert not pending["previews"] and not pending["output"]
+        assert not journal.connection.execute("SELECT 1 FROM desktop_tool_details").fetchall()
+        allowed.clear()
+        with pytest.raises(ResultReadError):
+            read()
+    allowed.add("run_command")
+    with pytest.raises(ResultReadError):
+        read()
+    record(details, "complete")
+    assert "pending" not in read()
+
+
+def test_step_targets_follow_the_tool_not_host_shaped_input(stores, tmp_path):
+    from types import SimpleNamespace
+
+    from src.config.schema import ToolHost
+    from src.desktop.delivery import RequestContext
+    from src.llm.types import ToolCall
+    from src.tools.hosts import HostRegistry
+    from src.tools.output_authorization import host_binding
+
+    details = stores[3]
+    ctx = RequestContext("conversation", "request", 1, "owner")
+    here = ToolHost(address="127.0.0.1")
+    remote = ToolHost(address="192.0.2.2")
+    registry = HostRegistry({"Desk": here, "Build": remote,
+                             "Off": ToolHost(address="192.0.2.3", enabled=False)},
+                            trust_dir=tmp_path / "trust")
+    executor = SimpleNamespace(host_registry=registry, _host_access=None,
+                               _resolve_default_host=lambda owner: registry.default_host)
+
+    def target(tool, **arguments):
+        call = ToolCall("invocation", tool, arguments)
+        with details.track(ctx, call):
+            return details.started(ctx, call.id, tool, executor)[1]
+
+    assert details.started(ctx, "missing", "run_command", executor) == ("run_command", None)
+    assert target("run_command", command="pwd") is None
+    assert target("run_command", host="Build", command="pwd") == "Build"
+    assert target("run_command", host="untrusted text") is None
+    assert target("run_command_multi", hosts=["all"]) == "Desk, Build"
+    assert target("run_command_multi", hosts=["Build", "Desk", "Off", "Build"]) == "Build, Desk"
+    assert target("run_command_multi", hosts="Build") is None
+    assert target("http_probe", url="https://example.org") == "Desk"
+    assert target("computer_observe") == "Desk"
+    assert target("manage_process", action="start", host="Build") == "Build"
+    assert target("manage_process", action="list", host="Build") is None
+    info = SimpleNamespace(host_alias="Build", owner_id="owner", origin_channel="conversation",
+                           scope_id="", host_binding=host_binding(registry.get("Build")))
+    executor._process_registry = SimpleNamespace(
+        output_info=lambda pid, cursor: info if (pid, cursor) == (12, "gen:0") else None)
+    assert target("manage_process", action="poll", pid=12, cursor="gen:0", host="Desk") == "Build"
+    info.origin_channel = "other"
+    assert target("manage_process", action="poll", pid=12, cursor="gen:0") is None
+
+    check = {"type": "port", "target": "80"}
+    assert target("validate_action", checks=[check]) is None  # no literal localhost alias
+    assert target("validate_action", checks=[check, {**check, "host": " Desk "}, check],
+                  default_host=" Build ") == "Build, Desk"
+    assert target("validate_action", checks=[{}], default_host="Desk") is None
+    assert target("validate_action", checks=[{**check, "timeout_seconds": None}]) is None
+    assert target("analyze_image", url="https://example.org", host="Build", path="/a") is None
+    assert target("post_file", host="Build", path="/a") == "Build"
+    for tool in ("search_audit", "schedule_task", "mcp_custom"):
+        assert target(tool, host="Build") is None
+
+    registry.publish({"localhost": here, "Build": remote})
+    assert target("validate_action", checks=[check]) == "localhost"
+    registry.publish({"Build": remote}, default_host="Build")
+    assert target("run_script", script="pwd") == "Build"
+    assert target("read_file", path="/a") is None
+    assert target("http_probe", url="https://example.org") is None
+    registry.publish({"Desk": here}, default_host="Desk")
+    assert target("run_command", host="Desk") is None
+    assert target("run_command_multi", hosts=["all"]) is None
+
+
+def test_action_labels_do_not_quote_commands_or_private_inputs():
+    from src.desktop.tool_activity import activity_label
+
+    assert activity_label("run_command", {"command": "df -h /private"}) == "Check disk space"
+    batch = {"command": "cd project; git status -sb; git diff"}
+    assert activity_label("run_command", batch) == "Check repository status"
+    assert activity_label("run_script", {"script": "private"}) == "run_script"
+    assert activity_label("manage_process", {"action": "poll", "pid": 123}) == (
+        "Check process output")
+    assert activity_label("read_file", {"path": r"C:\private\test.py", "start_line": 17}) == (
+        "Read test.py from line 17")
+    patch = {"patch_text": "*** Update File: private"}
+    assert activity_label("apply_patch", patch) == "Patch 1 file"
+    assert activity_label("mcp_custom", {"args": "private"}) == "mcp_custom"
+
+
 def test_details_scrub_arguments_labeled_previews_and_never_page_tail(stores):
     journal, evidence, _, details, _, _, _ = stores
     source = "password=hidden\n" + "middle " * 3000 + "final-tail"

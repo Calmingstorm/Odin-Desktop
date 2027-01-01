@@ -76,7 +76,7 @@ beforeEach(async () => {
   Object.assign(actions, { isMuted: vi.fn(() => false), isBusy: vi.fn(() => false), canAct: vi.fn(() => true), resumeKey: vi.fn((outcome) => `${outcome.request_id}:${outcome.generation}`), resumeTarget: vi.fn((view) => view?.target ?? null) })
   vi.doMock('../../src/renderer/src/store', () => ({ state, ...actions }))
   status = reactive({ core: null, usage: null })
-  vi.doMock('../../src/renderer/src/stores/status', () => ({ status }))
+  vi.doMock('../../src/renderer/src/stores/status', () => ({ status, linkLabel: (link: string) => link === 'ready' ? 'Connected' : link }))
   commands = [{ name: 'status', run: vi.fn() }, { name: 'usage', run: vi.fn() }]
   vi.doMock('../../src/renderer/src/commands', () => ({ COMMANDS: commands }))
   for (const name of ['FileCard', 'ReportViewer', 'CompletionResult']) {
@@ -187,9 +187,10 @@ describe('B3 conversation controls', () => {
     expect(menu.props.style).toMatchObject({ top: '412px', left: '8px' })
     const items = menu.findAll((n) => n.props.role === 'menuitem')
     expect(doc.activeElement).toBe(items[0])
-    key(menu, 'ArrowUp'); expect(doc.activeElement).toBe(items[5])
+    expect(items.at(-1)?.textContent()).toBe('Delete…')
+    key(menu, 'ArrowUp'); expect(doc.activeElement).toBe(items.at(-1))
     key(menu, 'ArrowDown'); expect(doc.activeElement).toBe(items[0])
-    key(menu, 'End'); expect(doc.activeElement).toBe(items[5])
+    key(menu, 'End'); expect(doc.activeElement).toBe(items.at(-1))
     key(menu, 'Home'); expect(doc.activeElement).toBe(items[0])
     expect(key(menu, 'Enter').stopPropagation).not.toHaveBeenCalled()
     expect(key(menu, 'Tab').preventDefault).not.toHaveBeenCalled(); expect(close).toHaveBeenCalledTimes(1)
@@ -197,9 +198,18 @@ describe('B3 conversation controls', () => {
     cls(view.root, 'menu-backdrop').fire('click'); expect(close).toHaveBeenCalledTimes(3)
   })
 
+  it('offers local title generation only for a default title', async () => {
+    const close = vi.fn()
+    const view = await screen('ConversationMenu', { conversation: { ...conversation, title: 'New chat' }, top: 20, left: 250, onClose: close })
+    await view.root.button('Generate title').fire('click')
+    expect(close).toHaveBeenCalledOnce()
+    expect(actions.renameConversation).toHaveBeenCalledExactlyOnceWith('c1', null)
+  })
+
   it('runs only confirmed/changed conversation actions and flips mute/archive intent', async () => {
     const close = vi.fn()
     const view = await screen('ConversationMenu', { conversation, top: 20, left: 250, onClose: close })
+    expect(view.root.textContent()).not.toContain('Generate title')
     for (const title of [null, '', '  Original ', '  New title  ']) {
       dialogModule.ask.mockResolvedValueOnce(title)
       await view.root.button('Rename…').fire('click')
@@ -232,7 +242,7 @@ describe('B3 conversation controls', () => {
     expect(view.root.textContent()).not.toContain('Archived'); expect(view.root.textContent()).toContain('99+')
     expect(view.root.named('Busy, Odin is working').props['aria-current']).toBeUndefined()
     view.root.named('Thread, thread from Original, 150 unread').fire('click'); expect(actions.select).toHaveBeenCalledWith('c2')
-    view.root.named('New conversation').fire('click'); expect(actions.newConversation).toHaveBeenCalledOnce()
+    view.root.named('New chat').fire('click'); expect(actions.newConversation).toHaveBeenCalledOnce()
     cls(view.root, 'conv-search').fire('click'); await flush(); expect(state.search.open).toBe(true)
     view.root.button('Show archived (1)').fire('click'); await flush()
     expect(view.root.named('Archived, archived, 3 unread')).toBeDefined()
@@ -257,9 +267,12 @@ describe('B3 messages and resume', () => {
     const view = await screen('Message', { message, conversationId: 'c1', actions: true, highlight: true })
     expect(view.root.find('article')!.props['aria-label']).toContain('Odin message at')
     expect(cls(view.root, 'body').props.innerHTML).toContain('<strong>Hello</strong>')
-    const codeButton = { textContent: 'Copy', parentElement: { querySelector: () => ({ textContent: 'pwd' }) } }
+    const feedback = { textContent: '', closest: () => null }
+    const codeButton = { className: 'code-copy', classList: { contains: () => false }, closest: () => ({
+      querySelector: (selector: string) => selector === 'code' ? { textContent: 'pwd' } : feedback
+    }) }
     cls(view.root, 'body').fire('click', { target: { closest: () => codeButton } }); await flush()
-    expect(api.copyText).toHaveBeenCalledWith('pwd'); expect(codeButton.textContent).toBe('Copied')
+    expect(api.copyText).toHaveBeenCalledWith('pwd'); expect(feedback.textContent).toBe('Copied')
     expect(view.root.textContent()).toContain('tiny · 2 Bkilo · 2 KBmega · 1.0 MB')
     const copy = view.root.button('Copy'); copy.fire('click'); await flush()
     expect(doc.activeElement).toBe(view.root.button('Copy as Markdown'))
@@ -360,9 +373,10 @@ describe('B3 tool details and chat status', () => {
     const entries = ['success', 'failure', 'unknown', undefined].map((outcome, i) => ({ invocation_id: `i${i}`, tool: `tool${i}`, summary: 'summary', outcome, target: 'localhost', exit_code: 0, duration_ms: 1234 }))
     api.toolDetail.mockResolvedValue({ ok: true, result: { arguments: { command: 'pwd' }, previews: [{ label: 'Preview', text: 'short', truncated: true }], output: { cursor: 'page1', expires_at: '2026-10-08T10:00:00Z' } } })
     const view = await screen('ToolActivity', { entries, requestId: 'r1', live: true })
+    cls(view.root, 'tools-toggle').fire('click'); await flush()
     expect(view.root.textContent()).toContain('✓'); expect(view.root.textContent()).toContain('✕'); expect(view.root.textContent()).toContain('?'); expect(view.root.textContent()).toContain('…')
     const row = cls(view.root, 'tool-row'); await row.fire('click'); await flush()
-    expect(api.toolDetail).toHaveBeenCalledWith({ request_id: 'r1', invocation_id: 'i0' }); expect(view.root.textContent()).toContain('Kept until'); expect(view.root.textContent()).toContain('"command": "pwd"')
+    expect(api.toolDetail).toHaveBeenCalledWith({ request_id: 'r1', invocation_id: 'i0' }); expect(view.root.textContent()).toContain('Kept until'); expect(view.root.find('dt')?.textContent()).toBe('command'); expect(view.root.find('dd')?.textContent()).toBe('pwd')
     api.toolOutput.mockResolvedValueOnce({ ok: false, error: { code: 'expired', message: 'Expired' } })
     await view.root.named('Show full output for tool0').fire('click'); await flush(); expect(view.root.textContent()).toContain('Odin no longer keeps this output')
     api.toolOutput.mockResolvedValueOnce({ ok: true, result: { text: 'first ', attachments: [{ ref: 'binary', mime: 'application/octet-stream', size: 12 }], next_cursor: 'page2', eof: false } })
@@ -380,6 +394,7 @@ describe('B3 tool details and chat status', () => {
     let resolve!: (result: any) => void
     api.toolDetail.mockResolvedValue({ ok: true, result: { arguments: undefined, previews: [], output: { cursor: 'p' } } })
     const view = await screen('ToolActivity', { entries: [{ invocation_id: 'i', tool: 'read' }], requestId: 'r', live: true })
+    cls(view.root, 'tools-toggle').fire('click'); await flush()
     const row = cls(view.root, 'tool-row'); await row.fire('click'); await flush(); expect(view.root.textContent()).toContain('undefined')
     api.toolOutput.mockImplementationOnce(() => new Promise((r) => { resolve = r }))
     const more = view.root.named('Show full output for read'); const pending = more.fire('click'); await flush()
@@ -389,16 +404,21 @@ describe('B3 tool details and chat status', () => {
     api.toolDetail.mockResolvedValueOnce({ ok: false, error: { message: 'Detail unavailable' } }); await row.fire('click'); await flush(); expect(view.root.textContent()).toContain('Detail unavailable')
   })
 
-  it('opens the model switcher and usage report, includes quota reset facts and hides stale data', async () => {
+  it('opens the full usage report, includes quota reset facts and hides stale data', async () => {
     const measured = (value: number) => ({ value, kind: 'measured' })
-    status.core = { model: { main: 'Local', effort: 'high', provider: 'local' } }
+    status.core = { phase: 'ready', model: { main: 'Local', effort: 'high', provider: 'local' } }
     status.usage = { period: '24h', context: { used: measured(20), budget: measured(100) }, quota: [{ account: 'Primary', window: 'week', used_percent: measured(30), resets_at: '2026-10-08T10:00:00Z' }], tokens: measured(2000) }
-    const view = await screen('ChatStatus'); const buttons = view.root.findAll((n) => n.tag === 'button')
-    expect(buttons[1]!.props.title).toContain('resets'); expect(view.root.textContent()).toContain('Context 20% · Quota 30% · 2K tokens')
-    buttons[0]!.fire('click'); buttons[1]!.fire('click'); await flush()
-    expect(view.root.findAll((node) => node.props.role === 'dialog')).toHaveLength(1)
+    const view = await screen('ChatStatus')
+    const trigger = view.root.named('Usage')
+    const panel = view.root.findAll((node) => node.props.id === trigger.props.popovertarget)[0]!
+    expect(panel.props.role).toBe('dialog')
+    expect(panel.textContent()).toContain(`resets ${new Date(status.usage.quota[0].resets_at).toLocaleString()}`)
+    expect(panel.textContent()).toContain('70% left')
+    expect(panel.textContent()).toContain('20 of 100 tokens')
+    panel.button('Full /usage report').fire('click'); await flush()
     expect(commands[0].run).not.toHaveBeenCalled(); expect(commands[1].run).toHaveBeenCalledWith('')
-    status.usage.quota = []; await flush(); expect(view.root.textContent()).not.toContain('Quota'); expect(view.root.textContent()).toContain('Context 20% · 2K tokens in 24h')
-    state.app.link = 'reconnecting'; await flush(); expect(view.root.find('button')).toBeUndefined()
+    expect(doc.activeElement).toBe(trigger)
+    status.usage.quota = []; await flush(); expect(panel.textContent()).toContain('No quota reported.'); expect(panel.textContent()).toContain('2K tokens')
+    state.app.link = 'reconnecting'; await flush(); expect(panel.textContent()).not.toContain('2K tokens'); expect(panel.textContent()).toContain('requires a connection')
   })
 })

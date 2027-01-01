@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { commandKey, onMac, shortcutLabel } from '../../src/renderer/src/shortcuts'
+import { commandKey, onMac, searchKey, shortcutLabel } from '../../src/renderer/src/shortcuts'
 
 describe('in-window shortcuts follow the platform', () => {
   it('uses Ctrl off a Mac, exactly as before', () => {
@@ -17,6 +17,18 @@ describe('in-window shortcuts follow the platform', () => {
     expect(shortcutLabel(',', {}, true)).toBe('⌘,')
     expect(shortcutLabel('F', { shift: true }, true)).toBe('⇧⌘F')
     expect(shortcutLabel('.', {}, true)).toBe('⌘.')
+  })
+
+  it('opens the search without taking Ctrl+K from text fields on a Mac', () => {
+    const press = (key: string, held: Partial<Record<'ctrlKey' | 'metaKey' | 'shiftKey', boolean>>) =>
+      ({ key, ctrlKey: false, metaKey: false, shiftKey: false, ...held })
+    expect(searchKey(press('k', { ctrlKey: true }), false)).toBe(true)
+    expect(searchKey(press('F', { ctrlKey: true, shiftKey: true }), false)).toBe(true)
+    expect(searchKey(press('k', { metaKey: true }), true)).toBe(true)
+    expect(searchKey(press('F', { metaKey: true, shiftKey: true }), true)).toBe(true)
+    expect(searchKey(press('k', { ctrlKey: true }), true)).toBe(false)
+    expect(searchKey(press('f', { ctrlKey: true }), false)).toBe(false)
+    expect(searchKey(press('k', {}), true)).toBe(false)
   })
 
   it('reads the platform Electron reports', () => {

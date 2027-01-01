@@ -4,8 +4,41 @@ import uuid
 
 import pytest
 
-from src.desktop.core import CoreService
+from src.desktop.core import CoreService, validate_params
 from tests.test_desktop_core_lifecycle import connect, profile, receive, request
+
+
+def test_image_reads_require_current_owner_and_never_fall_back_to_an_artifact():
+    from types import SimpleNamespace
+
+    owner = "profile-owner"
+    core = SimpleNamespace(
+        authority=SimpleNamespace(owner_id=owner),
+        permissions=SimpleNamespace(is_owner=lambda user: user == owner),
+        attachments=SimpleNamespace(read_sent_image=lambda **kwargs: ("sent", kwargs["owner"])),
+        artifacts=SimpleNamespace(read=lambda **kwargs: ("artifact", kwargs["owner"])),
+    )
+    params = {"ref": "a_" + "1" * 32, "offset": 0, "length": 4}
+    assert CoreService._domain(core, "artifacts.read", params)["result"] == ("sent", owner)
+    artifact = {**params, "ref": "result"}
+    assert CoreService._domain(core, "artifacts.read", artifact)["result"] == ("artifact", owner)
+    core.authority.owner_id = "other"
+    assert CoreService._domain(core, "artifacts.read", params)["error"]["code"] == "unauthorized"
+
+
+def test_search_scope_is_an_optional_array():
+    assert validate_params("search.query", {"query": "text", "conversation_ids": []}) is None
+    error = validate_params("search.query", {"query": "text", "conversation_ids": "chat"})
+    assert error["error"]["code"] == "bad_request"
+
+
+def test_generate_title_requires_a_separate_explicit_action():
+    target = {"id": "chat", "expected_rev": 1, "generate_title": True}
+    assert validate_params("conversations.update", target) is None
+    for extra in ({"title": "Other"}, {"archived": False},
+                  {"generate_title": False}, {"generate_title": 1}, {"generate_title": "true"}):
+        result = validate_params("conversations.update", {**target, **extra})
+        assert result["error"]["code"] == "bad_request"
 
 
 @pytest.mark.asyncio
@@ -34,6 +67,11 @@ async def test_conversation_admission_receipt_and_transcript_survive_core_restar
                 cid = answer["result"]["conversation"]["id"]
             listing = await request(reader, writer, "conversations.list")
             assert len(listing["result"]["items"]) == 1
+            for scope, count in (([cid, "deleted"], 1), ([], 0)):
+                found = await request(reader, writer, "search.query", {
+                    "query": "visible", "conversation_ids": scope})
+                assert len(found["result"]["hits"]) == count
+                assert found["result"]["next_cursor"] is None
             snapshot = await request(
                 reader, writer, "conversation.snapshot", {"conversation_id": cid})
             assert [m["text"] for m in snapshot["result"]["messages"]["items"]] == [

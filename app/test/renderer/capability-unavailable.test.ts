@@ -26,7 +26,7 @@ function bridge() {
     usage: vi.fn(async () => refused()),
     search: vi.fn(async () => refused()),
     workList: vi.fn(async () => refused()),
-    getDraft: vi.fn(async () => ({ ok: true, result: { text: 'retained draft' } })),
+    getDraft: vi.fn(async (id: string) => ({ ok: true, result: { text: id === 'local:home:new' ? '' : 'retained draft' } })),
     onEvent: vi.fn(), onAppState: vi.fn((_listener: (state: AppState) => void) => undefined), onReceipt: vi.fn(), onReset: vi.fn(), onOpenConversation: vi.fn()
   }
 }
@@ -102,9 +102,12 @@ describe('step-1 capability refusals in mounted renderer screens', () => {
     expect(store.state.loaded).toBe(true)
     expect(store.state.activeId).toBeNull()
     expect(api.createConversation).not.toHaveBeenCalled()
-    await sidebar.root.named('New conversation').fire('click')
-    expect(api.createConversation).toHaveBeenCalledTimes(1)
-    expect(store.state.notice).toBe('Conversations are unavailable in this core.')
+    await sidebar.root.named('New chat').fire('click')
+    await flush()
+    expect(api.createConversation).not.toHaveBeenCalled()
+    expect(store.homeReady()).toBe(false)
+    expect(sidebar.root.textContent()).toContain('Conversations are unavailable in this core.')
+    expect(chat.root.textContent()).toContain('Chat is unavailable in this core.')
     expect(store.state.conversations).toEqual([])
   })
 

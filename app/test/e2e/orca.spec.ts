@@ -77,7 +77,7 @@ async function launch(scenario = 'privacy', real = false): Promise<void> {
   app = await electron.launch({ executablePath: process.env.ODIN_ORCA_ELECTRON ?? require('electron'), cwd: appDir, env,
     args: [appDir, '--force-renderer-accessibility', `--ozone-platform=${platform}`], chromiumSandbox: true })
   page = await app.firstWindow()
-  await expect(page.locator('.link.ready')).toContainText('Connected')
+  await expect(page.locator('.link.ready')).toBeVisible()
   launchEvidence = await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0]!
     window.show()
@@ -206,7 +206,7 @@ test('orca-bridge-named-message-and-native-button-role', async () => {
 
 test('orca-chat-results-attach-cancel-save-copy-report', async () => {
   await launch()
-  await activate(page.getByRole('button', { name: 'New conversation', exact: true }), /New conversation/i)
+  await activate(page.getByRole('button', { name: 'New chat', exact: true }), /New chat/i)
   const completed = speech!.mark()
   await send('file report script keyboard result\n```text\nkeyboard-code\n```')
   await expect(page.locator('.msg.assistant')).toContainText('keyboard result')
@@ -247,7 +247,7 @@ test('orca-chat-results-attach-cancel-save-copy-report', async () => {
 
 test('orca-conversation-child-modal-search', async () => {
   await launch()
-  await activate(page.getByRole('button', { name: 'New conversation', exact: true }), /New conversation/i)
+  await activate(page.getByRole('button', { name: 'New chat', exact: true }), /New chat/i)
   const opener = page.getByRole('button', { name: /Actions for/ }).last()
   let from = speech!.mark()
   await activate(opener, /Actions for/i)
@@ -292,17 +292,14 @@ test('orca-busy-steer-consumed-queued-stop-resume-unknown-no-flood', async () =>
   const consumed = speech!.mark()
   await page.keyboard.insertText('private steer content')
   await press('Enter')
-  await expect(page.locator('.steer-state')).toContainText('Odin has read it')
-  await hear(consumed, /Odin has read the steer/i)
-  const queue = page.getByRole('radio', { name: 'Queue as a follow-up' })
-  await tabTo(page.getByRole('radio', { name: 'Steer the current task' }), /Steer the current task/i, /radio button/i, /(?<!not )(?:selected|checked)/i)
+  await expect(page.locator('.steer-state')).toContainText('Added to Odin’s context')
+  await hear(consumed, /Steer added to Odin.s context/i)
+  const box = page.getByRole('textbox', { name: 'Message', exact: true })
+  await expect(box).toHaveAccessibleDescription(/Enter to steer .* Ctrl\+Enter to queue/)
+  await tabTo(box, /Message/i, /entry|text/i)
   const queued = speech!.mark()
-  await press('ArrowRight')
-  await expect(queue).toBeChecked()
-  await hear(queued, /Queue as a follow-up/i, /radio button/i, /(?<!not )(?:selected|checked)/i)
-  await tabTo(page.getByRole('textbox', { name: 'Message', exact: true }), /Message/i, /entry|text/i)
   await page.keyboard.insertText('queued keyboard follow up')
-  await press('Enter')
+  await press('Control+Enter')
   await expect(page.locator('.queued')).toBeVisible()
   await hear(queued, /1 follow-up queued/i)
   await activate(page.getByRole('button', { name: 'Stop the current task', exact: true }), /Stop the current task/i)
@@ -320,14 +317,14 @@ test('orca-busy-steer-consumed-queued-stop-resume-unknown-no-flood', async () =>
   await hear(unknown, /An action has an unknown outcome/i, /It will not be repeated/i)
   const idle = speech!.mark()
   await page.waitForTimeout(2000)
-  expect(speech!.text(idle)).not.toMatch(/Odin is working|Task completed|follow-up queued|has read the steer|unknown outcome/i)
+  expect(speech!.text(idle)).not.toMatch(/Odin is working|Task completed|follow-up queued|Steer added to|unknown outcome/i)
   const text = speech!.text(from)
-  for (const phrase of ['Odin has read the steer.', '1 follow-up queued.', 'An action has an unknown outcome.']) {
+  for (const phrase of ['Steer added to Odin’s context.', '1 follow-up queued.', 'An action has an unknown outcome.']) {
     expect(occurrences(text, phrase), `No repeated structural announcement: ${phrase}`).toBe(1)
   }
   expect(occurrences(text, 'Odin is working.')).toBeLessThanOrEqual(6)
   expect(occurrences(text, 'Task completed.')).toBeLessThanOrEqual(3)
-  const structural = speechRecords(speech!.read(from)).filter((r) => /Odin has read the steer|follow-up queued|An action has an unknown outcome/.test(r.text))
+  const structural = speechRecords(speech!.read(from)).filter((r) => /Steer added to Odin.s context|follow-up queued|An action has an unknown outcome/.test(r.text))
   expect(structural.map((r) => r.text).join('\n')).not.toContain('private steer content')
 })
 

@@ -76,7 +76,7 @@ onCoreEvent(applyStatusEvent)
 onReady(() => void refreshStatus())
 
 // Link recovery invalidates every previous provider verdict, including in-flight status reads.
-watch(() => [state.app.link, state.app.coreInstanceId, state.recoveryEpoch], () => {
+watch([() => state.app.link, () => state.app.coreInstanceId, () => state.recoveryEpoch], () => {
   latest += 1
   status.core = null
   status.coreError = ''

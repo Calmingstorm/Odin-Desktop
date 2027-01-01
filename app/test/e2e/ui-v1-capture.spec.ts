@@ -170,7 +170,7 @@ for (const variant of CAPTURE_VARIANTS as Variant[]) {
       // animation/caret options provide deterministic capture without injected CSS.
       await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'no-preference' })
       await size(application, page, variant.width, variant.height)
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click()
+      await page.getByRole('button', { name: 'New chat', exact: true }).click()
       const draft = 'UI D retained draft. Never sent.'
       const composer = page.getByRole('textbox', { name: 'Message', exact: true })
       await expect(composer).toBeVisible()

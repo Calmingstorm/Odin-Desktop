@@ -2,7 +2,7 @@
 import type { ConfigField } from '../../shared/api'
 export interface PresentedField { path: string; label: string; help: string; category: string }
 export const GENERAL_TIMEZONE: PresentedField = { path: 'timezone', label: 'Time zone', help: 'Choose the time zone used for schedules and dates.', category: 'General' }
-/** Odin 4.35.0 carry; the same switch sits in the chat page's top bar. */
+/** Global preference in General → Conversations. */
 export const GENERAL_LIVE_UPDATES: PresentedField = { path: 'live_updates', label: 'Live updates', help: 'Post short progress notes in the conversation while Odin works.', category: 'General' }
 const category = (name: string, entries: readonly (readonly [string, string, string])[]): PresentedField[] => entries.map(([path, label, help]) => ({ path, label, help, category: name }))
 /** Reviewed allowlist. Six nested model-profile facts share their one container editor. */

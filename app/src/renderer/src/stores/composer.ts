@@ -12,7 +12,7 @@ export interface ComposerAttachment {
   mime: string
   /** A blob: URL for an image or recording the window already holds. */
   previewUrl?: string
-  status: 'uploading' | 'ready' | 'failed'
+  status: 'staged' | 'uploading' | 'ready' | 'failed'
   sent: number
   ref?: string
   error?: string
@@ -76,6 +76,7 @@ async function fitting<T>(conversationId: string, items: readonly T[]): Promise<
 const gone = new Set<string>()
 
 export const composer = reactive({
+  staging: {} as Record<string, number | undefined>,
   attachments: {} as Record<string, ComposerAttachment[] | undefined>,
   drafts: {} as Record<string, string | undefined>,
   /** Conversations with a send from the box still out, whichever Composer started it. */
@@ -120,12 +121,19 @@ export function draftRevision(conversationId: string): number {
 }
 
 /** Keeps the draft in memory now and in the profile shortly after typing stops. */
-export function saveDraft(conversationId: string, text: string): void {
+export function saveDraft(conversationId: string, text: string, immediate = false): void {
   if (gone.has(conversationId)) return
   revisions.set(conversationId, draftRevision(conversationId) + 1)
   composer.drafts[conversationId] = text
   const pending = saveTimers.get(conversationId)
   if (pending) clearTimeout(pending)
+  // Main already debounces disk writes and flushes on Quit. It cannot flush a
+  // last Home edit, a handoff or a clear still waiting on a renderer timer.
+  if (conversationId === HOME_DRAFT || immediate || !text) {
+    saveTimers.delete(conversationId)
+    void odin.setDraft(conversationId, text)
+    return
+  }
   saveTimers.set(
     conversationId,
     setTimeout(() => {
@@ -133,6 +141,41 @@ export function saveDraft(conversationId: string, text: string): void {
       void odin.setDraft(conversationId, text)
     }, 300)
   )
+}
+
+/** One profile draft for Home. Attachments still need a real chat before upload. */
+export const HOME_DRAFT = 'local:home:new'
+function isHomeKey(id: string): boolean { return id === HOME_DRAFT }
+
+/** Include the picker and byte-staging delay, before anything is visible in the tray. */
+export async function stageForBox(id: string, operation: () => Promise<void>): Promise<void> {
+  composer.staging[id] = (composer.staging[id] ?? 0) + 1
+  try { await operation() }
+  catch { composer.errors = ['Could not add that attachment.'] }
+  finally {
+    const remaining = (composer.staging[id] ?? 1) - 1
+    if (remaining) composer.staging[id] = remaining
+    else delete composer.staging[id]
+  }
+}
+
+/** Move, never clone, a draft to its newly confirmed chat. Preserve the staged file handles. */
+export function adoptHomeDraft(key: string, id: string): boolean {
+  if (!isHomeKey(key) || !id || isHomeKey(id) || gone.has(id) || composer.staging[key] ||
+      composer.drafts[id] || attachmentsFor(id).length || box.owner !== key) return false
+  saveDraft(id, box.text, true)
+  saveDraft(key, '')
+  composer.attachments[id] = attachmentsFor(key)
+  delete composer.attachments[key]
+  return true
+}
+
+export async function uploadStaged(id: string): Promise<void> {
+  if (isHomeKey(id) || gone.has(id)) return
+  await Promise.all(attachmentsFor(id).filter(a => a.status === 'staged').map(a => {
+    a.status = 'uploading'
+    return upload(id, a.id)
+  }))
 }
 
 /** Files dropped on the composer or chosen in the system picker. */
@@ -227,11 +270,11 @@ function start(conversationId: string, staged: StagedAttachment, previewUrl?: st
   // Push through the reactive object, so the composer sees the new attachment.
   if (!composer.attachments[conversationId]) composer.attachments[conversationId] = []
   composer.attachments[conversationId]!.push({
-    ...staged, previewUrl, status: voice?.error ? 'failed' : 'uploading', sent: 0, addToKnowledge: false,
+    ...staged, previewUrl, status: voice?.error ? 'failed' : isHomeKey(conversationId) ? 'staged' : 'uploading', sent: 0, addToKnowledge: false,
     ...(voice ? { voiceNote: true, seconds: voice.seconds, take: voice.take } : {}),
     ...(voice?.error ? { error: voice.error, retryable: true } : {})
   })
-  if (!voice?.error) void upload(conversationId, staged.id)
+  if (!voice?.error && !isHomeKey(conversationId)) void upload(conversationId, staged.id)
 }
 
 function stamp(at: Date): string {
@@ -302,6 +345,7 @@ export async function retryVoiceNote(conversationId: string, id: string): Promis
   }
   item.id = staged.result.id
   delete item.retryable
+  if (isHomeKey(conversationId)) { item.status = 'staged'; return }
   await upload(conversationId, item.id)
 }
 

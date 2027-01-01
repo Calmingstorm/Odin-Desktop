@@ -13,7 +13,7 @@ beforeEach(async () => {
 afterEach(() => { mounted.unmount(); vi.unstubAllGlobals() })
 
 describe('composer accessibility contract', () => {
-  it('names the stopping invocation and elapsed time in both button text and accessible name', async () => {
+  it('names the stopping invocation and elapsed time in the icon tooltip and accessible name', async () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-10-05T00:01:10Z'))
@@ -26,7 +26,8 @@ describe('composer accessibility contract', () => {
       state.controls.push({ control_command_id: 'stop', kind: 'stop', conversation_id: 'c1', request_id: 'run', generation: 1, status: 'requested' })
       await flush()
       const button = mounted.root.named('Stopping… waiting for run_command to finish (1:10)')
-      expect(button.textContent()).toContain('Stopping… waiting for run_command to finish (1:10)')
+      expect(button.textContent()).toBe('')
+      expect(button.props.title).toBe('Stopping… waiting for run_command to finish (1:10)')
       expect(button.props['aria-disabled']).toBe(true)
       // aria-disabled is deliberately focusable; repeated clicks must not dispatch a second Stop.
       const stop = vi.fn()
@@ -44,7 +45,7 @@ describe('composer accessibility contract', () => {
       let reads = 0
       const focusedStop = mounted.setup.stopButton
       Object.defineProperty(doc, 'activeElement', { configurable: true, get: () => reads++ === 0 ? focusedStop : doc.body })
-      doc.querySelector = () => ({ focus })
+      Object.assign(mounted.root.find('textarea')!, { focus })
       state.views.c1!.running = null
       // Object-hosts have no browser focus manager: model body becoming active after the removal.
       await flush()

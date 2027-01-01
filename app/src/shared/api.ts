@@ -50,7 +50,7 @@ export interface CoreStatus {
   first_run?: FirstRunStatus
   webhook_ingress?: WebhookIngressStatus
   model?: { main: string; effort: string; provider: string }
-  providers?: Array<{ name: string; health: string }>
+  providers?: Array<{ name: string; health: string; unusable?: boolean }>
   limits?: { chunk_bytes: number; attachment_bytes: number; attachments_per_turn: number }
   /** The text Odin's /status shows. */
   summary?: string
@@ -65,6 +65,9 @@ export interface Measured {
 export interface UsageResult {
   period: string
   tokens: Measured
+  /** Same profile and period as tokens; older cores only report the total. */
+  input_tokens?: Measured
+  output_tokens?: Measured
   /** Tokens in Odin's context now, against the budget the core derives for the model. */
   context: { used: Measured; budget: Measured }
   quota: Array<{ account: string; window: string; used_percent: Measured; resets_at: string | null }>
@@ -93,6 +96,7 @@ export interface WorkControlParams {
   generation?: number
   conversation_id?: string
   revision?: number
+  from_panel?: true
   text?: string
 }
 
@@ -119,8 +123,13 @@ export interface WorkControlReceipt {
   jobs?: WorkJobCleanup
 }
 
+export type AgentCall = { kind: 'call'; id: string; tool: string; summary: string; arguments: string; output: string; status: string }
+export type AgentLine = { kind: 'steer' | 'parent' | 'update' | 'report' | 'result' | 'error'; text: string; at?: number | null; sequence?: number; queued?: boolean; sent_back?: true }
+export interface AgentThread { goal: string; rows: (AgentCall | AgentLine)[]; partial: boolean; preview?: string }
+
 /** Background work Odin is running or keeps: an agent, task, loop, process, schedule or workflow. */
 export interface WorkItem {
+  preview?: string
   kind: WorkKind
   id: string
   title: string
@@ -143,6 +152,8 @@ export interface WorkItem {
 export interface ToolDetail {
   tool: string
   target?: string
+  /** Inputs only, while this invocation is in flight. Never a saved result. */
+  pending?: boolean
   arguments: unknown
   previews: Array<{ label: string; text: string; truncated: boolean }>
   output: { cursor?: string; expires_at?: string }
@@ -245,7 +256,21 @@ export interface SearchResult {
   watermark: string
 }
 
-export interface AroundResult {
+export interface ActivitySteer extends RequestRef {
+  control_command_id: string
+  event_seq: number
+  created_at: string
+  text: string
+  disposition: string
+}
+
+/** Additional ordering data, never inserted into the model's message history. */
+export interface ActivityPage {
+  activity?: { positions: Record<string, number>; steers: ActivitySteer[] }
+  tools?: Record<string, ToolEntry[]>
+}
+
+export interface AroundResult extends ActivityPage {
   items: Message[]
   has_before: boolean
   has_after: boolean
@@ -305,6 +330,7 @@ export interface TerminalOutcome extends RequestRef {
 
 export interface ToolEntry {
   invocation_id: string
+  event_seq?: number
   tool: string
   target?: string
   summary: string
@@ -323,7 +349,7 @@ export interface ControlRecord {
 }
 
 /** A conversation's authoritative state, complete through `watermark` (protocol.md, Snapshots). */
-export interface ConversationSnapshot {
+export interface ConversationSnapshot extends ActivityPage {
   watermark: string
   conversation: Conversation
   messages: { items: Message[]; has_more: boolean }
@@ -1455,8 +1481,18 @@ export interface OdinImportReport {
   public_key?: string
 }
 
+export interface ViewPreferences {
+  library?: string
+  themes?: string
+  revealUpdates?: string
+  captions?: string
+  enter?: string
+}
+
 /** The API the preload bridge exposes as `window.odin`. Nothing else crosses the bridge. */
 export interface OdinApi extends ManagementApi, SettingsShapedApi {
+  readonly viewPreferences: ViewPreferences
+  setViewPreference(key: keyof ViewPreferences, value: string): Promise<Result<null>>
   /** Profile-local app preference, not a provider readiness/completion flag. */
   getSetupReminderHidden(): Promise<Result<{ hidden: boolean }>>
   setSetupReminderHidden(hidden: boolean): Promise<Result<{ hidden: boolean }>>
@@ -1484,14 +1520,15 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
     id: string
     expected_rev: number
     title?: string
+    generate_title?: true
     archived?: boolean
   }): Promise<Result<{ conversation: Conversation }>>
   deleteConversation(params: { command_id: string; id: string; expected_rev: number }): Promise<Result<{ disposition: string }>>
   resetContext(params: { command_id: string; id: string; expected_rev: number }): Promise<Result<{ conversation: Conversation }>>
   markRead(params: { id: string; through_message_id: string }): Promise<Result<{ conversation: Conversation }>>
-  search(params: { query: string; conversation_id?: string; limit?: number; cursor?: string }): Promise<Result<SearchResult>>
+  search(params: { query: string; conversation_id?: string; conversation_ids?: string[]; limit?: number; cursor?: string }): Promise<Result<SearchResult>>
   messagesAround(params: { conversation_id: string; message_id: string; before?: number; after?: number }): Promise<Result<AroundResult>>
-  listMessages(params: { conversation_id: string; before?: string; limit?: number }): Promise<Result<{ items: Message[]; has_more: boolean; watermark: string }>>
+  listMessages(params: { conversation_id: string; before?: string; limit?: number }): Promise<Result<ActivityPage & { items: Message[]; has_more: boolean; watermark: string }>>
   snapshotConversation(params: { conversation_id: string; limit?: number }): Promise<Result<ConversationSnapshot>>
   submit(params: SubmitParams): Promise<Result<{ disposition: string; request_id?: string; message_id?: string }>>
   stop(params: ControlTarget): Promise<Result<{ disposition: string }>>
@@ -1516,7 +1553,7 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
   armMicrophone(): Promise<Result<{ granted: boolean }>>
   /** The window was hidden: a recording in progress stops (the main process disarms the microphone). */
   onRecordingStop(listener: () => void): () => void
-  workList(params?: { kind?: WorkKind; conversation_id?: string }): Promise<Result<{ items: WorkItem[] }>>
+  workList(params?: { kind?: WorkKind; conversation_id?: string; agent_id?: string; previews?: boolean }): Promise<Result<{ items: WorkItem[]; thread?: AgentThread | null }>>
   workControl(params: WorkControlParams): Promise<Result<WorkControlReceipt>>
   resumeRequest(params: {
     control_command_id: string
@@ -1588,6 +1625,8 @@ export interface LateReceipt {
 }
 
 export const IPC = {
+  viewPreferences: 'odin:view-preferences:get',
+  setViewPreference: 'odin:view-preferences:set',
   getSetupReminderHidden: 'odin:setup-reminder:get',
   setSetupReminderHidden: 'odin:setup-reminder:set',
   getDesktopInfo: 'odin:get-desktop-info',

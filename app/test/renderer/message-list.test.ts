@@ -72,6 +72,7 @@ beforeEach(async () => {
       ok: true,
       result: { items: ['c1', 'c2'].map((id) => ({ ...conversation(id), activity: { running: null, queued: [] } })), watermark: '1' }
     }),
+    getDraft: async () => ({ ok: true, result: { text: '' } }),
     snapshotConversation: (params: { conversation_id: string }) =>
       params.conversation_id === 'c2' && held.has('hold-c2')
         ? new Promise((resolve) => held.set('c2', resolve))
@@ -118,6 +119,41 @@ async function searchHit(conversationId: string): Promise<void> {
 }
 
 describe('scrolling to the latest messages', () => {
+  it('lets even a short trackpad gesture win over resize before and after the first scroll event', async () => {
+    await settle()
+    scroller.scrollTop = 4500
+    scroller.fire('wheelPassive', { deltaY: -9 })
+    const writes = scroller.scrolls.length
+    scroller.scrollHeight += 15; resize(); await flush(); await settle()
+    expect(scroller.scrolls.length).toBe(writes)
+    scroller.scrollTop = 4491; scroller.fire('scrollPassive')
+    scroller.scrollHeight += 500; resize(); await flush(); await settle()
+    expect(scroller.scrollTop).toBe(4491)
+    scroller.fire('wheelPassive', { deltaY: 550 })
+    scroller.scrollTop = 5015; scroller.fire('scrollPassive')
+    scroller.scrollHeight += 20; resize(); await flush(); await settle()
+    expect(scroller.scrollTop).toBe(5035)
+  })
+
+  it('does not rewrite a settled position during resize and frame checks', async () => {
+    await settle()
+    scroller.scrollTop = 4500
+    const writes = scroller.scrolls.length
+    resize(); await flush(); await settle()
+    expect(scroller.scrolls.length).toBe(writes)
+    scroller.scrollHeight += 42; resize(); await flush(); await settle()
+    expect(scroller.scrolls.slice(writes)).toEqual([4542])
+  })
+
+  it('holds the opening of a disclosure rather than chasing the end of long tool output', async () => {
+    await settle()
+    scroller.scrollTop = 4500
+    scroller.fire('clickCapture', { target: { closest: () => ({}) } })
+    scroller.scrollHeight = 6200; resize(); await flush(); await settle()
+    scroller.scrollHeight = 8500; resize(); await flush(); await settle()
+    expect(scroller.scrollTop).toBe(4500)
+  })
+
   it('keeps reader keyboard navigation unpinned while unrelated keys do not cancel following', async () => {
     await settle()
     scroller.fire('keydown', { key: 'Shift' })
@@ -140,7 +176,9 @@ describe('scrolling to the latest messages', () => {
     expect(scroller.scrollTop).toBe(7500)
   })
 
-  it('preserves the reading anchor when older messages load and retains the exhausted-history control', async () => {
+  it.each([null, 'c1-0'])('preserves the reading anchor when older messages load with highlight %s', async highlight => {
+    store.state.highlightId = highlight
+    await flush()
     await settle()
     let land!: (answer: Result<{ items: Message[]; has_more: boolean }>) => void
     const listMessages = vi.fn(() => new Promise<Result<{ items: Message[]; has_more: boolean }>>((resolve) => { land = resolve }))
@@ -163,6 +201,25 @@ describe('scrolling to the latest messages', () => {
     expect(listMessages).toHaveBeenCalledTimes(1)
   })
 
+  it('does not rewind a reader who moved while a history page was in flight', async () => {
+    await settle()
+    let land!: (answer: Result<{ items: Message[]; has_more: boolean }>) => void
+    Object.assign(window.odin, { listMessages: () => new Promise(resolve => { land = resolve }) })
+    store.state.views.c1!.hasMore = true; await flush()
+    scroller.scrollTop = 0
+    let top = 72
+    Object.assign(scroller, { getBoundingClientRect: () => ({ top: 0 }) })
+    const content = mounted.root.findAll(n => n.props.class === 'message-content')[0]!
+    Object.assign(content, { querySelector: () => ({ isConnected: true, getBoundingClientRect: () => ({ top: top - scroller.scrollTop }) }) })
+    const loading = mounted.root.named('Load older messages').fire('click'); await flush()
+    scroller.scrollTop = 180
+    top += 750
+    scroller.scrollHeight += 1000 // 750 prepended, 250 appended
+    land({ ok: true, result: { items: [message('earlier')], has_more: false } })
+    await loading; await flush(); await settle()
+    expect(scroller.scrollTop).toBe(930)
+  })
+
   it('shows local unknown receipts, detailed active steers, unresolved effects and queued follow-ups', async () => {
     const view = store.state.views.c1!
     view.running = { request_id: 'active', generation: 1, started_at: '2026-10-05T00:00:00Z' }
@@ -173,10 +230,22 @@ describe('scrolling to the latest messages', () => {
     store.state.controls.push({ control_command_id: 'active-stop', kind: 'stop', conversation_id: 'c1', request_id: 'active', generation: 1, status: 'unknown' })
     await flush()
     expect(mounted.root.textContent()).toContain('1 follow-up queued')
-    expect(mounted.root.textContent()).toContain('Odin has read it: Receipt detail')
+    expect(mounted.root.textContent()).not.toContain('Added to Odin’s context')
+    expect(mounted.root.textContent()).toContain('Steer consumed')
     expect(mounted.root.textContent()).toContain('waiting for Odin to read it: Receipt detail')
+    const { activePersonality } = await import('../../src/renderer/src/assistant-name')
+    activePersonality.value = { preset: 'custom', custom_name: 'Freya', presets: {} } as NonNullable<typeof activePersonality.value>
+    await flush()
+    expect(mounted.root.textContent()).toContain('waiting for Freya to read it: Receipt detail')
+    const pending = mounted.root.findAll(node => String(node.props.class).includes('awaiting-steer'))
+    expect(pending).toHaveLength(1)
+    expect(pending[0]!.textContent()).toContain('Steer queued')
+    expect(mounted.root.findAll(node => node.props.class === 'orbit')).toHaveLength(1)
     expect(mounted.root.textContent()).toContain('outcome unknown; it will not be sent again: Receipt detail')
-    expect(mounted.root.textContent()).toContain('2 actions with an unknown outcome. They will not be repeated.')
+    const review = scroller.find('details')!
+    expect(review.props.open).toBeFalsy()
+    expect(review.find('summary')?.textContent()).toBe('Earlier work · 2 unconfirmed actions')
+    expect(review.find('p')?.textContent()).toContain('These actions won’t repeat automatically. Check before trying again.')
     expect(mounted.root.findAll((node) => node.props['aria-label'] === 'Control receipts')[0]!.textContent()).toContain('Stopoutcome unknown; it will not be sent again')
     await settle()
   })
@@ -312,7 +381,40 @@ describe('scrolling to the latest messages', () => {
     expect(scroller.scrollTop).toBe(7500)
   })
 
-  it('shows Stop and Steer only for the live request and generation, then removes both when it ends', async () => {
+  it('places admitted steers in event order, interleaves hidden updates and restores the same sequence after a snapshot', async () => {
+    const { chatTimeline } = await import('../../src/renderer/src/chat-timeline')
+    const view = store.state.views.c1!
+    view.messages = []
+    const at = '2026-10-05T00:00:00Z'
+    const emit = (seq: number, type: string, extra = {}) => store.applyEvent({ seq, cursor: String(seq), type, at,
+      entity: { kind: 'request', id: 'r' }, payload: { conversation_id: 'c1', request_id: 'r', generation: 1, ...extra } })
+    const call = (id: string) => ({ invocation_id: id, tool: 'run_command', summary: 'Run checks' })
+    const steer = { kind: 'steer', control_command_id: 's' }
+    emit(2, 'request.started')
+    emit(3, 'tool.started', call('one'))
+    emit(4, 'message.committed', { message: { ...message('update'), role: 'update', request_id: 'r' } })
+    emit(5, 'tool.started', call('two'))
+    emit(6, 'control.receipt', { ...steer, disposition: 'queued', text: 'Also check backups' })
+    emit(7, 'tool.started', call('three'))
+    emit(8, 'control.receipt', { ...steer, disposition: 'consumed' })
+    emit(9, 'tool.settled', { invocation_id: 'one', outcome: 'success' })
+    await flush()
+    expect(mounted.root.textContent()).toContain('2 receipts')
+    expect(mounted.root.textContent()).toContain('Also check backups')
+    expect(mounted.root.textContent()).not.toContain('update')
+    emit(10, 'message.committed', { message: { ...message('answer'), request_id: 'r' } })
+    emit(11, 'request.completed')
+    await flush()
+    const rendered = mounted.root.textContent()
+    expect(rendered).toMatch(/2 receipts.*Also check backups.*1 receipts.*answer/)
+    expect(rendered.match(/Also check backups/g)).toHaveLength(1)
+    const rows = chatTimeline(view.messages, { activity: view.activity, tools: view.tools })
+    expect(rows.map((r) => r.kind === 'activity' ? r.items.map((item) => item.kind === 'call' ? item.call.invocation_id : item.message.id) : r.kind))
+      .toEqual([['one', 'update', 'two'], 'steer', ['three'], 'message'])
+    await settle()
+  })
+
+  it('shows Stop only for the live generation without adding a read receipt under a consumed steer', async () => {
     const view = store.state.views.c1!
     view.running = { request_id: 'ended', generation: 1, started_at: '2026-10-05T00:00:00Z' }
     view.controls.stop = { control_command_id: 'stop', kind: 'stop', request_id: 'ended', generation: 1, status: 'confirmed' }
@@ -320,12 +422,12 @@ describe('scrolling to the latest messages', () => {
     store.state.controls.push({ control_command_id: 'wrong-generation', kind: 'stop', conversation_id: 'c1', request_id: 'ended', generation: 2, status: 'unknown' })
     await flush()
     expect(mounted.root.textContent()).toContain('confirmed by Odin')
-    expect(mounted.root.textContent()).toContain('Odin has read it')
+    expect(mounted.root.textContent()).not.toContain('Added to Odin’s context')
     expect(mounted.root.textContent()).not.toContain('outcome unknown; it will not be sent again')
     view.running = null
     await flush()
     expect(mounted.root.textContent()).not.toContain('confirmed by Odin')
-    expect(mounted.root.textContent()).not.toContain('Odin has read it')
+    expect(mounted.root.textContent()).not.toContain('Added to Odin’s context')
     // Local command history is retained for late receipts/idempotency, but not displayed as chat history.
     expect(store.state.controls).toHaveLength(1)
     await settle()
@@ -337,7 +439,7 @@ describe('scrolling to the latest messages', () => {
     await store.openLatest('c1'); await flush()
     expect(store.state.views.c1!.controls).toEqual({})
     expect(mounted.root.textContent()).not.toContain('confirmed by Odin')
-    expect(mounted.root.textContent()).not.toContain('Odin has read it')
+    expect(mounted.root.textContent()).not.toContain('Added to Odin’s context')
     await settle()
   })
 
@@ -361,7 +463,9 @@ describe('scrolling to the latest messages', () => {
     const acknowledgeEffects = vi.fn(() => new Promise((resolve) => { answer = resolve }))
     Object.assign(window.odin, { acknowledgeEffects })
     await flush()
-    expect(mounted.root.textContent()).toContain('1 action with an unknown outcome. It will not be repeated.')
+    expect(scroller.find('summary')?.textContent()).toContain('1 unconfirmed action')
+    expect(scroller.find('details')?.props.open).toBeFalsy()
+    expect(scroller.textContent()).toContain('Changes may already have happened')
     const pending = mounted.root.button('Dismiss').fire('click')
     await flush()
     expect(mounted.root.button('Dismissing…').props.disabled).toBe(true)
@@ -374,7 +478,7 @@ describe('scrolling to the latest messages', () => {
     store.applyEvent({ seq: 2, cursor: '2', type: 'effects.resolved', entity: { kind: 'request', id: 'unknown' },
       at: '2026-10-05T00:00:00Z', payload: { conversation_id: 'c1', request_id: 'unknown', generation: 1, remaining: 0 } })
     await flush()
-    expect(mounted.root.textContent()).not.toContain('1 action with an unknown outcome')
+    expect(scroller.find('details')).toBeUndefined()
   })
   it('counts down only the live request generation, speaks once and restores normal work at the deadline', async () => {
     vi.useFakeTimers()
@@ -720,5 +824,68 @@ describe('day dividers (1.0.5 L3)', () => {
     const nodes = scroller.findAll((node) => node.tag === 'article' || node.props.class === 'day-divider')
     expect(nodes.map((node) => (node.tag === 'article' ? node.textContent() : 'day'))).toEqual(
       ['day', 'evening', 'late', 'day', 'morning'])
+  })
+})
+describe('what stands beside the messages', () => {
+  const request = (id: string, role: Message['role'] = 'assistant'): Message => ({ ...message(id), role, request_id: 'turn-1' })
+
+  it('puts the agents a task started above its first answer, once', async () => {
+    const { work } = await import('../../src/renderer/src/stores/work')
+    const agent = (id: string, conversation_id = 'c1', turn_id = 'turn-1') => ({ kind: 'agent', id, title: `Agent ${id}`, state: 'running', conversation_id, detail: { turn_id } })
+    store.state.views.c1!.messages = [request('ask', 'user'), request('first'), request('second')]
+    work.items = [agent('a'), agent('b'), agent('elsewhere', 'c2'), agent('loose', 'c1', ''), { ...agent('task'), kind: 'task' }] as never
+    await flush()
+    const rows = scroller.findAll((node) => node.tag === 'article' || node.props.class === 'agent-shortcut')
+    expect(rows.map((node) => node.tag === 'article' ? node.textContent() : 'agents')).toEqual(['ask', 'agents', 'first', 'second'])
+    expect(rows[1]!.textContent()).toContain('2 agents')
+    work.items = []
+  })
+
+  it('offers another try when a chat could not be read', async () => {
+    const { odin } = window as unknown as { odin: { snapshotConversation: unknown } }
+    const good = odin.snapshotConversation
+    odin.snapshotConversation = async () => ({ ok: false, error: { code: 'internal', message: 'The database is busy.', disposition: 'not_dispatched' } })
+    await store.select('c2'); await flush()
+    expect(mounted.root.textContent()).toContain("Couldn't load from Odin: The database is busy.")
+    odin.snapshotConversation = good
+    mounted.root.button('Retry').fire('click'); await flush()
+    expect(mounted.root.textContent()).toContain('c2-49')
+    expect(mounted.root.textContent()).not.toContain("Couldn't load")
+  })
+
+  it('leads from a continued thread back to where it began', async () => {
+    Object.assign(store.state.conversations.find((c) => c.id === 'c1')!, { inherited_from: { conversation_id: 'c2', title: 'The first talk' } }); await flush()
+    expect(mounted.root.textContent()).toContain('A thread continued from “The first talk”.')
+    await mounted.root.button('Open the original').fire('click'); await flush()
+    expect(store.state.activeId).toBe('c2')
+  })
+
+  it('falls back to the person mark on every kind of row when your picture cannot be read', async () => {
+    const { displayProfile } = await import('../../src/renderer/src/stores/display-profile')
+    const view = store.state.views.c1!, picture = 'data:image/png;base64,bWluZQ=='
+    store.state.pending = [{ client_submission_id: 'p', conversation_id: 'c1', text: 'On its way', status: 'sending' }]
+    store.applyEvent({ seq: 2, cursor: '2', type: 'request.started', at: '2026-10-05T00:00:00Z', entity: { kind: 'request', id: 'r' }, payload: { conversation_id: 'c1', request_id: 'r', generation: 1 } })
+    store.applyEvent({ seq: 3, cursor: '3', type: 'control.receipt', at: '2026-10-05T00:00:01Z', entity: { kind: 'request', id: 'r' },
+      payload: { conversation_id: 'c1', request_id: 'r', generation: 1, kind: 'steer', control_command_id: 's', disposition: 'queued', text: 'Also check backups' } })
+    displayProfile.user = picture; await flush()
+    const avatars = () => scroller.findAll((node) => node.props.class === 'avatar-picture')
+    expect(view.running?.request_id).toBe('r')
+    expect(avatars()).toHaveLength(2) // the steer and the message on its way
+    avatars()[1]!.fire('error'); await flush()
+    expect(avatars()).toHaveLength(0)
+    displayProfile.user = `${picture}=`; await flush()
+    avatars()[0]!.fire('error'); await flush()
+    expect(avatars()).toHaveLength(0)
+    displayProfile.user = null
+  })
+
+  it('stops counting a finished scroll as the reader\'s', async () => {
+    await settle()
+    scroller.fire('wheelPassive', { deltaY: -900 })
+    scroller.scrollTop = 1000; scroller.fire('scrollPassive')
+    scroller.fire('scrollend')
+    scroller.scrollTop = 4500; scroller.fire('scrollPassive') // the browser moved it: no wish to follow again
+    scroller.scrollHeight += 300; resize(); await flush(); await settle()
+    expect(scroller.scrollTop).toBe(4500)
   })
 })

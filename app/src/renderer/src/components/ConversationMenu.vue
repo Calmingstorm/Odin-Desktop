@@ -4,6 +4,7 @@ import type { Conversation } from '../../../shared/api'
 import { ask } from '../dialog'
 import { deleteConversation, isMuted, renameConversation, resetContext, setArchived, setMuted, startThread } from '../store'
 import { menuKey } from '../conversation-menu-keys'
+import { library, moveChat, togglePin } from '../library'
 
 const props = defineProps<{ conversation: Conversation; top: number; left: number; id?: string }>()
 const MENU_WIDTH = 200
@@ -93,10 +94,16 @@ async function remove(): Promise<void> {
     <div class="menu-backdrop" @click="emit('close')" />
     <div :id="id" ref="menu" class="menu" role="menu" :aria-label="`Actions for ${conversation.title}`" :style="position" @keydown="onKey">
       <button role="menuitem" tabindex="-1" @click="rename">Rename…</button>
+      <button v-if="conversation.title === 'New chat' || conversation.title === 'Chat'" role="menuitem" tabindex="-1" @click="emit('close'); renameConversation(conversation.id, null)">Generate title</button>
       <button role="menuitem" tabindex="-1" @click="thread">New thread from here</button>
       <button role="menuitem" tabindex="-1" @click="mute">{{ isMuted(conversation.id) ? 'Unmute notifications' : 'Mute notifications' }}</button>
       <button role="menuitem" tabindex="-1" @click="archive">{{ conversation.archived ? 'Unarchive' : 'Archive' }}</button>
       <button role="menuitem" tabindex="-1" @click="reset">Reset context…</button>
+      <template v-if="!conversation.archived">
+        <button role="menuitem" tabindex="-1" @click="emit('close'); togglePin(conversation.id)">{{ library.pins.includes(conversation.id) ? 'Unpin' : 'Pin chat' }}</button>
+        <button v-if="library.membership[conversation.id]" role="menuitem" tabindex="-1" @click="emit('close'); moveChat(conversation.id)">Move to Recent</button>
+        <button v-for="folder in library.folders" :key="folder.id" role="menuitem" tabindex="-1" @click="emit('close'); moveChat(conversation.id, folder.id)">Move to {{ folder.name }}</button>
+      </template>
       <button role="menuitem" tabindex="-1" class="danger-item" @click="remove">Delete…</button>
     </div>
   </Teleport>

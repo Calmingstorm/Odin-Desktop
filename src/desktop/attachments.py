@@ -365,6 +365,46 @@ class AttachmentService:
                                bool(row["add_to_knowledge"])))
             return result
 
+    def read_sent_image(self, ref: str, offset: int, length: int, *, owner: str,
+                        conversation_id: str | None = None) -> dict:
+        """Owner's sent images only. Recheck adoption and transcript on every bounded page."""
+        from .artifacts import ResultReadError
+
+        if (type(offset) is not int or offset < 0 or type(length) is not int
+                or not 1 <= length <= self.chunk_bytes):
+            raise ResultReadError('bad_request', 'Invalid image byte range')
+        missing = ResultReadError('not_found', 'Image is unavailable')
+        if (not owner or type(ref) is not str or not re.fullmatch(r'a_[0-9a-f]{32}', ref)
+                or offset > 20 * 1024 * 1024):
+            raise missing
+        with self.store.transaction() as db:
+            row = db.execute("""SELECT u.upload_id,u.size,u.mime,u.conversation_id
+                FROM desktop_uploads u
+                JOIN desktop_attachment_adoptions a ON a.ref=u.ref
+                JOIN desktop_requests r ON r.request_id=a.request_id AND r.message_id=a.message_id
+                    AND r.conversation_id=u.conversation_id
+                JOIN desktop_messages m ON m.message_id=a.message_id AND m.role='user'
+                    AND m.conversation_id=u.conversation_id
+                WHERE u.ref=? AND r.owner=? AND u.state='committed' AND u.received=u.size
+                AND (? IS NULL OR u.conversation_id=?) LIMIT 1""",
+                (ref, owner, conversation_id, conversation_id)).fetchone()
+            if (not row or row['mime'].lower() not in {
+                    'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/bmp',
+                    'image/avif', 'image/apng'} or not 0 < row['size'] <= 20 * 1024 * 1024):
+                raise missing
+            if offset > row['size']:
+                raise ResultReadError('bad_request', 'Invalid image byte offset')
+            end = min(offset + length, row['size'])
+            chunks = db.execute("""SELECT offset,data FROM desktop_upload_chunks
+                WHERE upload_id=? AND offset<? AND offset+length(data)>? ORDER BY offset""",
+                (row['upload_id'], end, offset))
+            data = b''.join(part['data'][max(0, offset-part['offset']):end-part['offset']]
+                            for part in chunks)
+            if len(data) != end - offset:
+                raise missing
+            return {'data_b64': base64.b64encode(data).decode('ascii'),
+                    'size': row['size'], 'eof': end == row['size']}
+
     def expire(self) -> int:
         with self.store.transaction() as connection:
             rows = connection.execute("""SELECT u.* FROM desktop_uploads u

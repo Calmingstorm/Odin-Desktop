@@ -112,11 +112,13 @@ describe('broker against the fixture core', () => {
     const command = uuid()
     const steer = await broker.request('control.steer', { control_command_id: command, conversation_id: cid, request_id: sent.result.request_id, generation: 1, text: 'use the other host' }, command)
     expect(steer).toMatchObject({ ok: true, result: { disposition: 'queued' } })
-    await waitFor(() => events.some((e) => e.type === 'control.receipt' && e.payload.control_command_id === command))
+    await waitFor(() => events.some((e) => e.type === 'control.receipt' && e.payload.control_command_id === command && e.payload.disposition === 'consumed'))
     const stop = uuid()
     await broker.request('control.stop', { control_command_id: stop, conversation_id: cid, request_id: sent.result.request_id, generation: 1 }, stop)
-    const receipt = events.find((e) => e.type === 'control.receipt' && e.payload.control_command_id === command)
-    expect(receipt?.payload).toMatchObject({ kind: 'steer', disposition: 'consumed' })
+    const receipts = events.filter((e) => e.type === 'control.receipt' && e.payload.control_command_id === command)
+    expect(receipts.map((e) => e.payload.disposition)).toEqual(['queued', 'consumed'])
+    expect(receipts[0]!.payload).toMatchObject({ kind: 'steer', text: 'use the other host' })
+    expect(receipts[1]!.payload).not.toHaveProperty('text')
   })
 
   it('catches up after a dropped connection without duplicating events', async () => {
@@ -523,6 +525,14 @@ describe('fixture core conversation management (minor 3)', () => {
     const found = result<{ hits: Array<{ message_id: string; snippet: string }> }>(await broker.request('search.query', { query: 'HARBOUR' }))
     expect(found.hits.length).toBe(2) // the user's message and the echoed reply
     expect(found.hits[0]!.snippet.toLowerCase()).toContain('harbour')
+    for (const conversation_ids of [[], [thread.id, 'c_missing']]) {
+      expect(result(await broker.request('search.query', { query: 'harbour', conversation_ids })))
+        .toMatchObject({ hits: [], next_cursor: null })
+    }
+    expect(result(await broker.request('search.query', { query: 'harbour', conversation_ids: [conv.id], limit: 1 })))
+      .toMatchObject({ hits: [found.hits[0]], next_cursor: '1' })
+    expect(await broker.request('search.query', { query: 'harbour', conversation_ids: [0] }))
+      .toMatchObject({ ok: false, error: { code: 'bad_request' } })
     expect(await broker.request('search.query', { query: '   ' })).toMatchObject({ ok: false, error: { code: 'bad_request' } })
     // No character cap: a long query is searched, and only a request too big for one frame is refused, by name.
     expect(await broker.request('search.query', { query: 'harbour '.repeat(25_001) })).toMatchObject({ ok: true })

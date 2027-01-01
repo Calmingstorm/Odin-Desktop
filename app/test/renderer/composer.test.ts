@@ -86,6 +86,31 @@ beforeEach(async () => {
 })
 
 describe('composer attachments', () => {
+  it('saves Home text but holds files for a real chat, then clears the saved first message', async ({ onTestFinished }) => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const key = 'local:home:new'
+    await composer.showDraft(key, () => true)
+    composer.edit('review the screenshot')
+    await composer.addFiles(key, [file('a.png', 10, 'image/png')])
+    await vi.advanceTimersByTimeAsync(500)
+    expect(bridge.uploads).toHaveLength(0)
+    expect(composer.readyAttachments(key)).toBeNull()
+    expect(bridge.calls.setDraft).toEqual([[key, 'review the screenshot']])
+    expect(composer.adoptHomeDraft(key, 'c2')).toBe(true)
+    expect(bridge.calls.setDraft.at(-1)).toEqual([key, ''])
+    await composer.showDraft('c2', () => true)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(bridge.calls.setDraft.slice(-2)).toEqual([['c2', 'review the screenshot'], [key, '']])
+    expect(composer.box.text).toBe('review the screenshot')
+    expect(composer.attachmentsFor(key)).toHaveLength(0)
+    const sending = composer.uploadStaged('c2')
+    expect(bridge.uploads).toHaveLength(1)
+    bridge.uploads[0]!.resolve(uploaded('a.png'))
+    await sending
+    expect(composer.readyAttachments('c2')).toEqual([{ ref: 'ref-a.png', add_to_knowledge: false }])
+    composer.removeSent('c2', ['id-a.png'])
+  })
   it('uploads as soon as files are added, shows progress, and holds sending until every upload is done', async () => {
     await composer.addFiles('c1', [file('a.txt', 10), file('b.txt', 20)])
     expect(bridge.uploads.map((u) => u.id)).toEqual(['id-a.txt', 'id-b.txt'])
@@ -373,5 +398,25 @@ describe('review round 3: a paste that fails part-way gives its places back', ()
     await composer.addPasted('c1', [image('c.png'), image('d.png')])
     expect(composer.attachmentsFor('c1').map((a) => a.name)).toEqual(['c.png', 'd.png'])
   })
-})
+  it('says so when the picker fails or refuses, and is ready again at once', async () => {
+    await composer.stageForBox('c1', async () => {
+      expect(composer.composer.staging.c1).toBe(1)
+      throw new Error('the window closed')
+    })
+    expect(composer.composer.errors).toEqual(['Could not add that attachment.'])
+    expect(composer.composer.staging).toEqual({})
+    Object.assign(bridge.api, { pickFiles: async () => ({ ok: false, error: { code: 'internal', message: 'The file picker could not open.' } }) })
+    await composer.pickFiles('c1')
+    expect(composer.composer.errors).toEqual(['The file picker could not open.'])
+    expect(composer.attachmentsFor('c1')).toEqual([])
+  })
 
+  it('never puts a start page draft over words that wait in the chat', () => {
+    composer.box.owner = composer.HOME_DRAFT
+    composer.box.text = 'from the start page'
+    composer.composer.drafts.c1 = 'already here'
+    expect(composer.adoptHomeDraft(composer.HOME_DRAFT, 'c1')).toBe(false)
+    expect(composer.composer.drafts.c1).toBe('already here')
+    expect(composer.box.text).toBe('from the start page')
+  })
+})

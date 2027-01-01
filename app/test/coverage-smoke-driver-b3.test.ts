@@ -12,9 +12,11 @@ const CONFIG_FAILURE = "I couldn't complete that because of a problem with my co
 
 const ports = vi.hoisted(() => ({ files: new Map<string, string | Buffer>(), read: vi.fn(), write: vi.fn(), exists: vi.fn(), link: vi.fn(), open: vi.fn(), save: vi.fn() }))
 vi.mock('node:fs', () => ({ readFileSync: ports.read, writeFileSync: ports.write, existsSync: ports.exists, readlinkSync: ports.link }))
+// Match the inert port's Unix paths even when running this unit test on Windows.
+vi.mock('node:path', async (original) => (await original<typeof import('node:path')>()).posix)
 vi.mock('electron', () => ({ dialog: { showOpenDialog: ports.open, showSaveDialog: ports.save } }))
 const root = '/tmp/odrc-inert-driver', out = root + '/result.png'
-const sections = ['General', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy']
+const sections = ['General', 'Themes', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy']
 const missing = 'No LLM provider available. Please try again later.'
 const submission = 'real-core smoke unavailable provider check'
 const skillCode = 'inert constant fixture, never evaluated'
@@ -40,7 +42,7 @@ beforeEach(() => {
   vi.stubEnv('ODIN_SMOKE_WORK_PROOF', '0'); vi.stubEnv('ODIN_SMOKE_PROVIDER_BASE_URL', '')
   vi.stubEnv('ODIN_SMOKE_SKILL_FIXTURE', root + '/skill'); vi.stubEnv('ODIN_SMOKE_MCP_FIXTURE', root + '/mcp')
   vi.stubEnv('ODIN_DESKTOP_ENGINE_PYTHON', '/inert/python'); vi.stubEnv('ODIN_SMOKE_EXPECT_VERSION', '0.1.0.dev1')
-  vi.spyOn(process, 'getuid').mockReturnValue(1000)
+  if (process.getuid) vi.spyOn(process, 'getuid').mockReturnValue(1000)
   vi.spyOn(process, 'stdout', 'get').mockReturnValue({ write: vi.fn() } as any)
   vi.spyOn(process, 'argv', 'get').mockReturnValue(['node', '--smoke-test'])
   ports.link.mockReturnValue('private')
@@ -64,7 +66,9 @@ function fixture(provider = false, seeded = false, fault = '') {
     ports.files.set(root + '/work-proof.json', JSON.stringify({ conversation_id: 'c_chat', report_id: 'report', recovery_id: 'recovery' }))
     for (const name of ['background', 'report']) ports.files.set(root + '/' + name + '-effects', 'one\n')
   }
-  let section = '', input = '', search = '', mode = 'normal', dialogKind = '', title = 'Chat', panelText = '', setupNote = ''
+  // `title` names the open chat. Empty is the start page, where a profile without a chat begins.
+  let section = '', input = '', search = '', dialogKind = '', title = provider || seeded ? 'Chat' : '', panelText = '', setupNote = '', steered = ''
+  let searching = false
   let compat = false, modelConfigured = false, resumePending = provider, attached = false, compatibleSetupOpen = false
   let skill = false, skillRuns = 0, mcp = false, mcpEnabled = false, revision = 0
   let outputPages = 0, reportPage = 0, cancelled = false, ingressEnabled = false, secret = '', sourceSecret = ''
@@ -74,7 +78,7 @@ function fixture(provider = false, seeded = false, fault = '') {
   let running: any = null, queued: any[] = []
   const messages: any[] = provider ? [{ id: 'm_seed', role: 'user', text: 'Preserved request', request_id: 'r_seed' }] : []
   const recent: any[] = [], histories: any[] = [], webhookMessages: any[] = [], clicks: string[] = [], operations: any[] = [], journal = new Map<string, any>()
-  const conversations = [{ id: 'c_chat', title: 'Chat' }]
+  const conversations = provider || seeded ? [{ id: 'c_chat', title: 'Chat' }] : []
   const advancedPaths = ADVANCED_FIELDS.map(({ path }) => path)
   const advancedObservations: Array<{ kind: string; values: string[] }> = []
   const schema = () => ({ revision: String(revision), fields: [
@@ -100,14 +104,15 @@ function fixture(provider = false, seeded = false, fault = '') {
   const event = (type: string, payload: any) => core.emit('event', { type, payload })
   const complete = (request: any, outcome = 'completed') => { recent.push({ ...request, outcome, unknown_effects: 0 }); running = null }
   const reply = (request: any, text: string, role = 'assistant', extras = {}) => messages.push({ id: 'm_' + (++nextId).toString(16), role, text, request_id: fault === 'wrong-reply-owner' && role === 'assistant' ? 'r_wrong' : request.request_id, ...extras })
-  const submit = () => {
+  const submit = (ctrlKey = false) => {
+    const mode = running ? (ctrlKey ? 'queue' : 'steer') : 'normal'
     operations.push(['submit', input, mode]); const value = input; input = ''
     if (value === '/status' || value === '/usage') { panelText = value === '/status' ? '0.1.0.dev1' : '0 measured tokens'; return }
     if (resumePending && value === 'continue') {
       resumePending = false; const request = { request_id: 'r_seed', generation: 2, conversation_id: 'c_chat' }
       event('request.started', request); complete(request); return
     }
-    if (mode === 'steer') { operations.push(['steer', running.request_id, value]); return }
+    if (mode === 'steer') { operations.push(['steer', running.request_id, value]); steered = value; return }
     // Codex with no account: the real box keeps the message after checking with the core.
     const setup: any = status().first_run
     if (mode !== 'queue' && !value.startsWith('[hold-') && ['fresh', 'incomplete'].includes(setup.state) && setup.provider === 'codex' && setup.credential_present === false) {
@@ -144,7 +149,12 @@ function fixture(provider = false, seeded = false, fault = '') {
       case 'audit.query': return ok([])
       case 'logs.search': return ok({ entries: [], count: 0 })
       case 'turn_state.list': return ok({ availability: 'available' })
-      case 'conversations.list': return ok({ items: conversations })
+      case 'conversations.list': return ok({ items: [...conversations] })
+      case 'conversations.create': {
+        expect(params.command_id).toBeTruthy()
+        const conversation = { id: 'c_new', title: params.title }; conversations.push(conversation)
+        return ok({ conversation })
+      }
       case 'submission.send': {
         // A direct submission reaches the core even with no provider, and fails visibly.
         const request = { request_id: 'r_' + (++nextId).toString(16), generation: 1, conversation_id: params.conversation_id }
@@ -226,8 +236,7 @@ function fixture(provider = false, seeded = false, fault = '') {
   const text = (selector: string): string => {
     if (selector === 'Advanced settings') return 'Advanced settings'
     if (['Save listener setup', 'Save trigger source and secret', 'Clear per-trigger secret'].includes(selector)) return selector
-    if (selector === '.status') return [fault === 'disconnected-status' ? 'Disconnected' : 'Connected', 'Status', 'Usage',
-      fault === 'missing-provider-failure' ? '' : 'codex unavailable', fault === 'routine-provider-badge' ? 'ollama disabled' : '',
+    if (selector === '.status') return ['Status', 'Usage', fault === 'missing-provider-failure' ? 'Connected' : 'Codex unavailable', fault === 'routine-provider-badge' ? 'ollama disabled' : '',
       fault === 'old-status-version' ? '0.1.0.dev1' : ''].filter(Boolean).join(' ')
     if (selector === 'Status' || selector === 'Usage') return selector
     if (selector === '.conv.active .conv-title' || selector === '.conv-title') return title
@@ -235,10 +244,12 @@ function fixture(provider = false, seeded = false, fault = '') {
     if (selector === '.message-scroll .msg.notice .body') return missing
     if (selector === '.message-scroll .outcome') return 'The task failed.'
     if (selector === '[data-testid="composer-setup-note"]') return setupNote
-    if (selector === '.message-scroll') return messages.length ? messages.map(m => m.text).join('\n') + ' waiting for Odin' : seeded && title === 'Chat' ? 'Harmless catch-up notice Due: yesterday late by 1 Omitted slots: 1' : 'Ask Odin anything.'
+    if (selector === '.steer-message .steer-text') return steered
+    if (selector === '.steer-message .steer-state') return 'waiting for Odin to read it'
+    if (selector === '.studio') return 'Light palettes Odin selected Design a theme'
+    if (selector === '.message-scroll') return messages.length ? messages.map(m => m.text).join('\n') : seeded && title === 'Chat' ? 'Harmless catch-up notice Due: yesterday late by 1 Omitted slots: 1' : 'Ask Odin anything.'
     if (selector === '.composer .panel-text') return panelText
     if (selector === '.report-body') return reportPage ? 'no rerun' : 'produced once'
-    if (selector === '.rail-link') return 'Connected'
     if (selector === '.work-panel') return seeded ? 'Harmless completed task The outcome is not confirmed. ' + (cancelled ? 'Stopped' : '') : 'No work'
     if (selector === `.work-panel .work-state.cancelled[id$="-${encodeURIComponent('task:w_1')}-state"]`) return cancelled ? 'Stopped' : ''
     if (selector === '.tool-output pre') return fullOutput()
@@ -246,7 +257,7 @@ function fixture(provider = false, seeded = false, fault = '') {
     if (selector === '.tool-output button') return outputPages > 1 ? 'All output loaded' : 'Load more'
     if (selector === '.msg-attachments') return 'smoke-upload.txt'
     if (selector === '.msg .file-card') return 'Saved contract.txt.'
-    if (selector === '.search-panel .search-note') return messages.length ? '1 results.' : 'No matches.'
+    if (selector === '.search-panel .search-note') return messages.length ? '1 message result.' : 'No matches.'
     if (selector === '.search-hits .hit-snippet') return submission
     if (selector === '.codex-accounts') return seeded ? 'No accounts. Add an account to use Codex.' : 'keyring unavailable'
     if (selector === '.skill-editor .manage-json') return 'harmless constant'
@@ -282,9 +293,12 @@ function fixture(provider = false, seeded = false, fault = '') {
   }
   const absent = new Set(['.sidebar-notice', '#conversation-search-error', '.working, .msg.pending', '.message-scroll .msg.assistant', '.account', '.settings-body .warn', '.settings-body [role=alert]', '.settings-body .account', '.settings-body .work-item, .settings-body .account', 'section[aria-label="Computer use"] .manage-name, section[aria-label="Computer use"] .manage-actions', 'section[aria-label="Running work"] .work-item', 'section[aria-label="OpenRouter models"] li', 'ul[aria-label="Learned entries"] button[aria-label^="Edit learned entry"]'])
   function size(selector: string): number {
+    if (selector === '.search-panel') return searching ? 1 : 0
     if (absent.has(selector)) return 0
     if (selector.endsWith(' .capability-unavailable')) return selector.startsWith('section[aria-label="Computer use"]') ? 1 : 0
+    if (selector === '.link.ready') return fault === 'disconnected-status' ? 0 : 1
     if (selector === '.conv-row') return conversations.length
+    if (selector === '.conv.active') return title ? 1 : 0
     if (selector === '.msg') return seeded ? 2 : messages.length
     // While the box holds a message, nothing new is committed to the transcript.
     if (selector === '.message-scroll .msg.user') return setupNote ? 0 : 1
@@ -320,18 +334,21 @@ function fixture(provider = false, seeded = false, fault = '') {
       get disabled() { return selector === '.composer button[type=submit]' ? !input : selector === 'Status' && fault === 'disabled-status-report' }, complete: true, naturalWidth: 1,
       classList: { contains: () => false }, getAttribute: () => 'false', append: () => {},
       closest: (selector: string) => selector === 'details' ? { open: false } : null,
-      dispatchEvent: (e: any) => { if (e.type === 'submit' && selector === '.composer form') submit() },
+      dispatchEvent: (e: any) => {
+        if (e.type === 'submit' && selector === '.composer form') submit()
+        if (e.type === 'keydown' && e.key === 'Enter' && selector === '.composer textarea') submit(e.ctrlKey)
+      },
       click: async () => {
         clicks.push(selector)
+        if (selector === '.conv-search') searching = true
+        if (selector === '.search-hits .hit' || selector === 'button[aria-label="Close search"]') searching = false
         if (selector === 'Status' || selector === 'Usage') operations.push(['report', selector])
         if ((selector === 'Status' || selector === 'Usage') && fault !== `inert-${selector.toLowerCase()}-report`) panelText = selector === 'Status' ? '0.1.0.dev1' : '0 measured tokens'
         if (selector === '.composer .panel button') panelText = ''
         if (selector === 'button[title="Settings (Ctrl+,)"]') section ||= 'General'
-        else if (selector.includes('New conversation')) { conversations.push({ id: 'c_new', title: 'New chat' }); title = 'New chat' }
+        else if (selector === 'button.new-conversation') title = ''
         else if (selector === '.composer button[type=submit]') submit()
         else if (selector === '.composer button.danger') { const stopped = running; operations.push(['stop', stopped.request_id]); complete(stopped, 'cancelled'); event('request.cancelled', stopped) }
-        else if (selector.includes('input[value="queue"]')) mode = 'queue'
-        else if (selector.includes('input[value="steer"]')) mode = 'steer'
         else if (selector === '.tool-output button') outputPages++
         else if (selector === '.report-nav button:nth-of-type(2)') reportPage++
         else if (selector.includes('Attach files')) { const choice = await dialog.showOpenDialog({}); expect(choice.filePaths).toEqual([root + '/smoke-upload.txt']); attached = true }
@@ -339,7 +356,7 @@ function fixture(provider = false, seeded = false, fault = '') {
         else if (selector === '.menu button:nth-child(5)') dialogKind = 'reset'
         else if (selector === '.menu button:first-child') dialogKind = 'rename'
         else if (selector === '.dialog button[type=submit]') { if (dialogKind === 'reset') messages.push({ id: 'reset', role: 'notice', text: 'Model context reset.' }); else title = node('.dialog input').value }
-        else if (selector.startsWith('.settings-nav-item:nth-of-type')) section = sections[Number(selector.match(/\((\d+)\)/)![1]) - 2]!
+        else if (selector.startsWith('.settings-nav-item:nth-of-type')) section = sections[Number(selector.match(/\((\d+)\)/)![1]) - 1]!
         else if (selector === '[data-testid="configure-compat"]') compatibleSetupOpen = !compatibleSetupOpen
         else if (selector === '.settings-subnav button:nth-of-type(3)' && section === 'Data and privacy') section = 'Usage, logs and audit'
         else if (selector === 'Advanced settings' && section === 'General') section = 'Advanced settings'
@@ -358,7 +375,10 @@ function fixture(provider = false, seeded = false, fault = '') {
     querySelectorAll: (selector: string): any[] => {
       if (selector === 'section[aria-label="Built-in tools"] .manage-row') return [{ querySelector: (selector: string) => selector === '.manage-name' ? { textContent: 'run_command' } : fault === 'invented-tool-measurement' ? { textContent: 'Cost: not reported. Risk: not reported.' } : null }]
       if (selector === '.status [role="status"]') return fault === 'usage-refusal' ? [{ textContent: 'Usage is unavailable' }] : []
-      if (selector === '.status button') return ['Status', 'Usage'].filter(label => !(fault === 'missing-usage-report' && label === 'Usage')).map(node)
+      if (selector === '.chat-status .report-actions button') return ['Status', 'Usage'].filter(label => !(fault === 'missing-usage-report' && label === 'Usage')).map(label => {
+        const button = node(label)
+        return { ...button, textContent: label === 'Usage' ? 'Full /usage report' : label }
+      })
       if (selector === '.settings-body .settings-section') return section === 'General' && fault !== 'missing-about' ? [{
         querySelector: (selector: string) => selector === 'h3' ? { textContent: 'About' } : null,
         querySelectorAll: (selector: string) => selector === '.settings-row' ? [
@@ -367,6 +387,7 @@ function fixture(provider = false, seeded = false, fault = '') {
         ].map(row => ({ querySelector: (selector: string) => ({ textContent: selector === '.settings-row-label' ? row.label : row.value }) })) : []
       }] : []
       if (selector === '.settings-nav-item') return sections.map(label => ({ innerText: label }))
+      if (selector === '.conv-row .conv') return conversations.map(row => ({ textContent: row.title, click: () => { clicks.push(selector); title = row.title } }))
       if (selector === '.settings-body :is(input, select, textarea, output, div)[id^="settings-curated-"]:not([id^="settings-curated-record-"])') {
         const paths = section === 'Advanced settings' ? advancedPaths.filter(path => !(fault === 'missing-advanced-owner' && path === advancedPaths[0])) : []
         advancedObservations.push({ kind: 'owners', values: paths })
@@ -395,7 +416,8 @@ function fixture(provider = false, seeded = false, fault = '') {
     expect(gesture).toBe(true)
     // Run exactly the expression emitted by the driver, against only inert DOM
     // and named-bridge ports. Unknown reads/methods fail rather than rubber-stamp.
-    return new AsyncFunction('document', 'window', 'Event', 'return (' + script + ')')(document, window, class { constructor(public type: string, public options: any) {} })
+    class FixtureEvent { constructor(public type: string, options: object) { Object.assign(this, options) } }
+    return new AsyncFunction('document', 'window', 'Event', 'KeyboardEvent', 'return (' + script + ')')(document, window, FixtureEvent, FixtureEvent)
   }) } }
   return { core, win, operations, clicks, messages, recent, journal, advancedObservations, get skillRuns() { return skillRuns }, get mcp() { return mcp }, get sourceSecret() { return sourceSecret }, get outputPages() { return outputPages } }
 }
@@ -422,7 +444,7 @@ describe('real-core driver with entirely inert stateful ports', () => {
     expect(evidence.reads['conversation.snapshot'].recent[0]).toMatchObject({ outcome: 'failed', unknown_effects: 0 })
     expect(f.operations.filter(op => op[0] === 'submit').map(op => op[1])).toEqual(['/status', '/usage', submission])
     expect(f.operations.filter(op => op[0] === 'report')).toEqual([['report', 'Status'], ['report', 'Usage']])
-    expect(evidence.screens.find((screen: any) => screen.screen.endsWith(' / Status')).text).toBe('Connected Status Usage codex unavailable')
+    expect(evidence.screens.find((screen: any) => screen.screen.endsWith(' / Status')).text).toBe('Status Usage Codex unavailable')
     expect(f.skillRuns).toBe(2); expect(f.mcp).toBe(false)
     expect(evidence.screens.at(-1).screen).toContain('Search / committed transcript')
     expect(evidence.screens.map((screen: any) => screen.screen)).toEqual(expect.arrayContaining([

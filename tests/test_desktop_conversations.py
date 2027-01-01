@@ -48,6 +48,68 @@ def test_two_conversations_revisioned_update_and_durable_replay(graph):
     assert conversations.get(first["id"])["title"] == "Changed"
 
 
+@pytest.mark.parametrize("default", ["Chat", "New chat"])
+def test_first_local_user_commit_titles_once_in_the_same_revision(graph, default):
+    _, events, conversations, transcript = graph
+    cid = conversations.create(default)["conversation"]["id"]
+    first = transcript.commit(cid, "assistant", "Preliminary response")
+    conversations.mark_read(cid, first["id"])
+    before = conversations.get(cid)
+    assert before["title"] == default
+    cursor = events.high
+    text = "Could you please   explain the difference between local and remote backups?"
+    message = transcript.commit(cid, "user", text, id="first")
+    after = conversations.get(cid)
+    assert after["title"] == "Explain the difference between local and remote"
+    assert after["rev"] == before["rev"] + 1
+    assert transcript.commit(cid, "user", text, id="first") == message
+    tail = events.between(cursor)
+    assert [item["type"] for item in tail] == ["message.committed", "conversation.updated"]
+    assert tail[-1]["payload"]["conversation"] == after
+    conversations.update(cid, after["rev"], title="New chat")
+    transcript.commit(cid, "user", "Plan my next trip")
+    assert conversations.get(cid)["title"] == "New chat"
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Check the logs\nrm -rf /tmp/foo", "Check the logs"),
+    ("Please run docker ps", "Run docker ps"),
+    ("My password is something", "Private message"),
+    ("Explain my API key", "Explain my API key"),
+    ("Read https://example.com/private", "Read example.com"),
+    ("Check my inbox. My token is hidden", "Check my inbox"),
+])
+def test_first_topic_sets_a_short_title_once(graph, text, expected):
+    _, _, conversations, transcript = graph
+    cid = conversations.create()["conversation"]["id"]
+    transcript.commit(cid, "user", text)
+    transcript.commit(cid, "user", "Help me plan the release")
+    assert conversations.get(cid)["title"] == expected
+
+
+def test_title_generation_cannot_be_combined_with_a_rename(graph):
+    _, _, conversations, transcript = graph
+    cid = conversations.create()["conversation"]["id"]
+    with pytest.raises(ConversationError, match="separate action"):
+        conversations.update(cid, 1, title="Other", generate_title=True)
+    transcript.commit(cid, "user", "Compare notes", request_id="first")
+    page = transcript.handle("messages.list", {"conversation_id": cid, "limit": 1})
+    assert page["items"][0]["text"] == "Compare notes" and "activity" not in page
+    assert conversations.get(cid)["title"] == "Compare notes"
+
+
+def test_never_retitle_a_legacy_record_custom_chat_or_manual_default(graph):
+    _, _, conversations, transcript = graph
+    custom = conversations.create("Project")["conversation"]
+    manual = conversations.create()["conversation"]
+    manual = conversations.update(manual["id"], 1, title="New chat")["conversation"]
+    legacy = conversations.create()["conversation"]
+    conversations._write(legacy)  # Simulate the old JSON record without private metadata.
+    for record in (custom, manual, legacy):
+        transcript.commit(record["id"], "user", "Help me plan the release")
+        assert conversations.get(record["id"])["title"] == record["title"]
+
+
 def test_child_cutoff_immutable_labeled_context_survives_parent_delete(graph):
     _, _, conversations, transcript = graph
     parent = conversations.create("Original")["conversation"]["id"]

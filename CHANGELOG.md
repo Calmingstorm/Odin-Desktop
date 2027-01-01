@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.15.0]
+
+**A new look, with themes, folders, a start page and agents you can follow.** Linux, Windows and macOS. Designed and
+built by [Uncraftbar](https://github.com/Uncraftbar).
+
+- **New look.** One sidebar holds your chats, folders, Work and Settings. Steps stay folded above the answer, and you
+  pick the model at the message box. Odin starts in grey and lilac. To get the colors of 1.14 back, choose
+  **Raven Regrets** in Settings → Themes.
+- **Themes.** Choose from six light and six dark palettes, or design your own: colors, fonts, text size, spacing and
+  reading width, with a preview and a contrast check.
+- **Start page.** New replies wait under **While you were away**. With nothing new, the app opens on your latest
+  chat. Before, it opened the chat you hadn't used for the longest time.
+- **Folders and pins.** Sort chats into colored folders, pin the important ones and search inside one folder. A closed
+  folder shows unread replies and running work.
+- **Titles.** Odin names a new chat after its first topic, on your computer and without an extra model request.
+  Passwords and keys it recognizes stay out of the title. **⋯ → Generate title** names older chats called
+  "New chat".
+- **Steps.** Steps of the same kind are grouped, and each one says which computer it ran on if Odin can use more than
+  one. Open a step for its input and output.
+- **Agents.** **Work → Agents** lists agents under the chat that started them. Open one to read its task, steps and
+  answer, to steer it or to stop it. An answer Odin sent back for more work is marked.
+- **Reading.** Code has line numbers, wrapping and a large view. Tables can be copied, and pictures open in a viewer
+  with zoom. **Usage** shows your limits, tokens and context in one place.
+- **Faster start.** A profile with a long history could take many seconds to open, or minutes on some PCs. In our
+  test with 6,000 stored events the start went from 9.2 to 2.2 seconds.
+- **Unsent messages.** A first message you typed in a new chat is still there after a restart.
+- **Warnings.** When something needs attention, the top bar says what instead of "Connected". After you acknowledged
+  an unfinished clean-up, the model button and other warnings were missing until the next answer. They now stay.
+- **Small windows.** The chat list makes room while Work is open. In a narrow window Work covers the chat until you
+  close it.
+- **Live updates.** The switch is now only in Settings → General, no longer in the top bar.
+- **Import from Odin.** It now stands apart from the sign-in buttons and says what it always did: your ChatGPT login
+  isn't copied.
+
 ## [1.14.1]
 
 **Fewer retries for answers about recent events, and better summaries of long chats with models that think before

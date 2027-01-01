@@ -45,7 +45,7 @@ it.each([
   const entry = { invocation_id: 'read', tool: 'email_read', summary: 'Read mail', outcome: 'success' }
   const { root, unmount } = mount(ToolActivity, { entries: [entry], requestId: 'request' })
   try {
-    await root.named('1 tool call: Tool activity').fire('click')
+    await root.findAll(node => node.props.class === 'tools-toggle')[0]!.fire('click')
     await flush()
     await root.findAll(node => node.props.class === 'tool-row')[0]!.fire('click')
     await flush()

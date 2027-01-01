@@ -23,6 +23,11 @@ it('scopes stable width, scrollbar allocation, list padding, form labels/footer 
   expect(css).toContain('.settings-subnav button[aria-current=page]')
   expect(css).toContain('.settings-form label:not(.toggle-inline):not(.settings-row-label)')
 })
+it('reveals sent times with the message toolbar and keeps steer times visible', () => {
+  const css = readFileSync(new URL('../../src/renderer/src/styles.css', import.meta.url), 'utf8')
+  expect(css).toContain(':is(:hover,:focus-within) > .meta { top: 100%')
+  expect(css).not.toMatch(/\.msg\.user > \.meta time[^{]*\{[^}]*clip-path: inset/)
+})
 it('exposes section actions beside heading', async () => {
   const Section = (await import('../../src/renderer/src/components/settings/SettingsSection.vue')).default
   const { h } = await import('vue')

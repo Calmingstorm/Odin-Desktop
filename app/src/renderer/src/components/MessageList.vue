@@ -5,6 +5,10 @@ import { useStoppingLabel } from '../stopping-label'
 import { retryLabel, useRetryClock } from '../retry-wait'
 import { unavailableText } from '../capability'
 import { chatAnnouncement, type ChatAnnouncementState } from '../chat-announcements'
+import { chatTimeline } from '../chat-timeline'
+import { workingCaption } from '../activity-preferences'
+import WelcomeMark from './WelcomeMark.vue'
+import WorkingOrbit from './WorkingOrbit.vue'
 import { assistantName } from '../assistant-name'
 import { dayLabel, sameDay } from '../format'
 import { loadDisplayProfile, pictureFailed, userName, userPicture } from '../stores/display-profile'
@@ -12,6 +16,10 @@ import { loadPersonality } from '../stores/state'
 import Message from './Message.vue'
 import ResumeBanner from './ResumeBanner.vue'
 import ToolActivity from './ToolActivity.vue'
+import AgentShortcut from './AgentShortcut.vue'
+import { turnOf } from '../agents'
+import { work } from '../stores/work'
+import type { WorkItem } from '../../../shared/api'
 import Icon from './Icon.vue'
 
 const scroller = ref<HTMLElement | null>(null)
@@ -19,6 +27,8 @@ const content = ref<HTMLElement | null>(null)
 const view = computed(() => (state.activeId ? state.views[state.activeId] : undefined))
 const messages = computed(() => view.value?.messages ?? [])
 const running = computed(() => view.value?.running ?? null)
+// A little flavour per turn, not a claim about progress. Stable on reconnect.
+const caption = computed(() => workingCaption(running.value?.request_id ?? ''))
 const queuedCount = computed(() => view.value?.queued.length ?? 0)
 const pending = computed(() => state.pending.filter((p) => p.conversation_id === state.activeId))
 const loadError = computed(() => loadFailure())
@@ -32,16 +42,31 @@ const { stopping, label: stoppingLabel } = useStoppingLabel()
 const retryAt = computed(() => stopping.value ? null : running.value?.retry_at)
 const remaining = useRetryClock(() => [retryAt.value])
 const retrySeconds = computed(() => remaining(retryAt.value))
-/** A failure or stop need not produce an assistant reply. Its tool receipts must remain inspectable. */
-const terminalTools = computed(() => {
-  const v = view.value
-  if (!v) return []
-  const withReply = new Set(v.messages.filter((m) => m.role === 'assistant').map((m) => m.request_id))
-  return Object.entries(v.tools).filter(([id, entries]) =>
-    entries.length && id !== v.running?.request_id && !v.queued.some((q) => q.request_id === id) && !withReply.has(id)
-  )
+const shown = computed(() => jump.value?.items ?? messages.value)
+const timeline = computed(() => jump.value ? chatTimeline(shown.value, jump.value)
+  : chatTimeline(shown.value, view.value ?? {}, running.value?.request_id, steers.value))
+// Anchor once per visible turn, above the first tool group or assistant reply.
+// Live requests can acquire an agent before either exists.
+const agentTurns = computed(() => {
+  const turns = new Map<string, WorkItem[]>()
+  const anchors = new Map<string, string>()
+  if (!jump.value) for (const item of work.items) {
+    if (item.kind !== 'agent' || item.conversation_id !== state.activeId) continue
+    const turn = turnOf(item)
+    if (!turn) continue
+    if (!turns.has(turn)) turns.set(turn, [])
+    turns.get(turn)!.push(item)
+  }
+  const anchored = new Set<string>()
+  for (const row of timeline.value) {
+    const id = row.kind === 'activity' ? row.requestId : row.kind === 'message' && row.message.role === 'assistant' ? row.message.request_id : null
+    if (id && turns.has(id) && !anchored.has(id)) { anchored.add(id); anchors.set(row.key, id) }
+  }
+  const live = running.value?.request_id
+  if (live && turns.has(live) && !anchored.has(live)) anchors.set('live', live)
+  return { turns, anchors }
 })
-/** Controls belong only to the running binding, not to the chat transcript. */
+/** Stop receipts belong only to the running binding, not to the chat transcript. */
 const controlReceipts = computed(() => {
   const v = view.value
   if (!v?.running) return []
@@ -117,7 +142,7 @@ const unresolvedLines = computed(() =>
     const acknowledgement = state.activeId ? effectAcknowledgement(state.activeId, outcome) : undefined
     return {
       key: `${outcome.request_id}:${outcome.generation}`, outcome, conversationId: state.activeId,
-      text: `A task from ${time(outcome.at)} has ${outcome.unknown_effects} action${outcome.unknown_effects === 1 ? '' : 's'} with an unknown outcome. ${outcome.unknown_effects === 1 ? 'It' : 'They'} will not be repeated.`,
+      text: `${dayLabel(outcome.at)}, ${time(outcome.at)} · ${outcome.unknown_effects} unconfirmed action${outcome.unknown_effects === 1 ? '' : 's'}`,
       busy: Boolean(acknowledgement && acknowledgement.status !== 'failed'),
       label: acknowledgement?.status === 'sending' ? 'Dismissing…' : acknowledgement && acknowledgement.status !== 'failed' ? 'Waiting for confirmation' : 'Dismiss',
       error: acknowledgement?.error
@@ -125,19 +150,38 @@ const unresolvedLines = computed(() =>
   })
 )
 
-const steerText = (name = assistantName()): Record<string, string> => ({
+const historyRows = computed(() => [null, ...timeline.value])
+// Anchor each notice once, just after the last visible row for that request. Older,
+// paged-out requests go together at the history boundary, not under every new reply.
+const reviews = computed(() => {
+  const groups = new Map<number, { count: number; lines: typeof unresolvedLines.value }>()
+  if (jump.value || !unresolvedLines.value.length) return groups
+  const positions = new Map<string, number>()
+  timeline.value.forEach((row, i) => {
+    const id = row.kind === 'message' ? row.message.request_id : row.kind === 'activity' ? row.requestId : null
+    if (id) positions.set(id, i)
+  })
+  for (const line of unresolvedLines.value) {
+    const i = positions.get(line.outcome.request_id) ?? -1
+    const group = groups.get(i) ?? { count: 0, lines: [] as typeof unresolvedLines.value }
+    group.count += line.outcome.unknown_effects
+    group.lines.push(line)
+    groups.set(i, group)
+  }
+  return groups
+})
+const steerText: Record<string, string> = {
   sending: 'sending…',
   'awaiting-receipt': 'sent, waiting for confirmation',
   unknown: 'outcome unknown; it will not be sent again',
-  queued: `waiting for ${name} to read it`,
-  consumed: `${name} has read it`,
+  get queued() { return `waiting for ${assistantName()} to read it` },
   closed: 'not used: the task ended first',
   stale_binding: 'not used: a different task was running',
   'not-delivered': 'not delivered'
-})
+}
 
 function steerState(item: SteerLine): string {
-  const text = steerText()[item.status] ?? item.status
+  const text = steerText[item.status] ?? item.status
   return item.detail ? `${text}: ${item.detail}` : text
 }
 
@@ -145,36 +189,66 @@ function steerState(item: SteerLine): string {
 let scrollRun = 0
 // Bottom-following is reader intent, not a fresh distance check after an image has already grown.
 let pinned = true
-let writtenTop: number | null = null
 let readerScrolling = false
 let contentObserver: ResizeObserver | null = null
 
+// scrollTop can be fractional; the two height measurements are rounded.
+function atEnd(el: HTMLElement): boolean {
+  return el.scrollHeight - el.clientHeight - el.scrollTop <= 1
+}
+
 function takeScroll(): void {
   scrollRun += 1
-  // Input cancels an in-flight placement; only an actual scroll changes follow intent.
-  // Downward wheel at the bottom and clicks on message controls may not scroll at all.
-  writtenTop = null
+  // Cancel pending placements without unpinning for clicks or a downward
+  // wheel at the bottom. Neither necessarily produces a scroll event.
   readerScrolling = true
 }
 
+function onWheel(event: WheelEvent): void {
+  if (!event.deltaY || event.ctrlKey) return
+  takeScroll()
+  // The wheel event can precede the first native scroll frame. Don't let a
+  // simultaneous resize steal that gesture, even if it's a tiny trackpad delta.
+  const el = scroller.value
+  const nested = (event.target as Element)?.closest?.('pre, textarea, [role="region"]')
+  if (event.deltaY < 0 && !event.shiftKey && el && el.scrollTop > 0 && !nested?.scrollTop) {
+    pinned = false
+  }
+}
+
+function inspectHistory(event: MouseEvent): void {
+  // Expanding a disclosure is a request to read *here*, not to see the last
+  // line of a potentially very long tool result. Copy and other clicks still follow.
+  const target = (event.target as Element)?.closest?.('.tools [aria-expanded], .effect-review > summary')
+  if (!target || !scroller.value) return
+  takeScroll()
+  pinned = false
+  const run = scrollRun
+  requestAnimationFrame(() => {
+    if (run === scrollRun && scroller.value && !state.highlightId && !jump.value) pinned = atEnd(scroller.value)
+  })
+}
+
 function onHistoryKey(event: KeyboardEvent): void {
+  if ((event.target as Element)?.closest?.('pre, textarea, input, [role="region"]')) return
   if (event.key === 'End') {
     // End at an already settled bottom produces no scroll event, but still means follow the latest.
     void scrollToEnd()
   } else if (['Home', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', ' '].includes(event.key)) {
     takeScroll()
+    if (['Home', 'PageUp', 'ArrowUp'].includes(event.key) && scroller.value?.scrollTop) pinned = false
   }
 }
 
 function onScroll(): void {
   const el = scroller.value
-  if (!el || !readerScrolling || el.scrollTop === writtenTop) return
+  if (!el || !readerScrolling) return
   // Browser layout/clamping scroll events are not reader intent. Only input can relinquish the pin.
   scrollRun += 1
-  pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-  if (pinned) readerScrolling = false
-  writtenTop = null
+  pinned = atEnd(el)
 }
+
+function onScrollEnd(): void { readerScrolling = false }
 
 function canFollow(): boolean {
   return pinned && !state.highlightId && !jump.value && !historyPaging.value
@@ -187,17 +261,15 @@ onMounted(() => { loadPersonality().catch(() => undefined); void loadDisplayProf
 onMounted(() => {
   if (typeof ResizeObserver === 'undefined') return
   contentObserver = new ResizeObserver(() => {
-    // Covers image decoding, file/report cards, tool expansion and late fonts/layout, even after the initial scroll.
-    if (canFollow()) void scrollToEnd()
+    // Image decoding, report cards and late fonts. Never write an unchanged
+    // scrollTop: even a no-op assignment can interrupt native wheel momentum.
+    if (canFollow() && scroller.value && !atEnd(scroller.value)) void scrollToEnd()
   })
   if (content.value) contentObserver.observe(content.value)
   if (scroller.value) contentObserver.observe(scroller.value)
 })
 
-/**
- * Scrolls to the latest message. Messages skipped while off screen (content-visibility) have estimated heights that
- * settle as they render, so the end moves; keep going, a frame at a time, until it stays put.
- */
+/** Follow initial layout until it settles. A reader gesture cancels pending frames. */
 async function scrollToEnd(): Promise<void> {
   const run = ++scrollRun
   pinned = true
@@ -208,12 +280,10 @@ async function scrollToEnd(): Promise<void> {
   let height = -1
   let steady = 0
   for (let frame = 0; frame < 60 && run === scrollRun; frame++) {
-    el.scrollTop = el.scrollHeight
-    writtenTop = el.scrollTop
+    if (!atEnd(el)) el.scrollTop = el.scrollHeight
     await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
-    const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 2
-    // Done once the end hasn't moved for three frames: the messages scrolled into view have rendered.
-    steady = atEnd && el.scrollHeight === height ? steady + 1 : 0
+    if (run !== scrollRun) return
+    steady = atEnd(el) && el.scrollHeight === height ? steady + 1 : 0
     if (steady >= 3) return
     height = el.scrollHeight
   }
@@ -225,8 +295,7 @@ watch(
     const el = scroller.value
     const switched = next[4] !== previous?.[4]
     const focusedHistory = Boolean(el?.contains?.(document.activeElement))
-    const nearEnd = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 80
-    if (!state.highlightId && !historyPaging.value && (switched || (pinned && !focusedHistory && nearEnd))) void scrollToEnd()
+    if (!state.highlightId && !historyPaging.value && (switched || (canFollow() && !focusedHistory && (!el || atEnd(el))))) void scrollToEnd()
   }
 )
 
@@ -255,10 +324,7 @@ watch(
     const place = (): void => target.scrollIntoView({ block: start ? 'start' : 'center' })
     place()
     if (!view || !('isConnected' in target)) return
-    // Its place settles over a few frames. A message that never rendered here, and the ones around it, have only
-    // estimated heights until they are brought into view, and estimated blocks become real as they render, so the
-    // message moves; in a hidden window that waits until it is shown. Keep it where it was placed (a tall one at its
-    // start) until it stays put, as the scroll to the end does, unless the view changes hands meanwhile.
+    // Allow late layout (images, fonts, a newly opened disclosure) to settle without overriding reader input.
     const offset = (): number | null => typeof target.getBoundingClientRect === 'function' && typeof view.getBoundingClientRect === 'function'
       ? target.getBoundingClientRect().top - view.getBoundingClientRect().top
       : null
@@ -306,12 +372,20 @@ async function older(): Promise<void> {
   pinned = false
   historyPaging.value = true
   olderUsed.value = true
-  const beforeHeight = el.scrollHeight
-  const beforeTop = el.scrollTop
-  await loadOlder(id)
-  await nextTick()
-  if (state.activeId === id && scroller.value === el) el.scrollTop = beforeTop + el.scrollHeight - beforeHeight
-  historyPaging.value = false
+  const highlight = state.highlightId
+  // Measure only what was inserted above the old first row. Live replies below
+  // it and reader movement during the fetch must not count towards the shift.
+  const anchor = content.value?.querySelector?.<HTMLElement>(':scope > :is(.msg, .activity-turn)')
+  const offset = () => anchor ? anchor.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop : el.scrollHeight
+  const before = offset()
+  try {
+    await loadOlder(id)
+    await nextTick()
+    if (state.activeId === id && scroller.value === el && !jump.value && state.highlightId === highlight && (!anchor || anchor.isConnected)) {
+      const shift = offset() - before
+      if (shift) el.scrollTop += shift
+    }
+  } finally { historyPaging.value = false }
 }
 
 
@@ -319,56 +393,76 @@ async function older(): Promise<void> {
 
 <template>
   <p class="chat-announcement" role="status" aria-live="polite" aria-atomic="true">{{ announcement }}</p>
-  <section id="conversation-history" ref="scroller" class="message-scroll" tabindex="0" aria-label="Conversation history" @scroll.passive="onScroll" @wheel.passive="takeScroll" @keydown="onHistoryKey" @pointerdown="takeScroll">
+  <section id="conversation-history" ref="scroller" class="message-scroll" :class="{ paging: historyPaging }" tabindex="0" aria-label="Conversation history"
+    @scroll.passive="onScroll" @scrollend="onScrollEnd" @wheel.passive="onWheel" @keydown="onHistoryKey" @pointerdown="takeScroll" @click.capture="inspectHistory">
     <div ref="content" class="message-content">
     <p v-if="chatUnavailable()" class="empty" role="status">{{ unavailableText('Chat') }}</p>
     <div v-else-if="!view?.hasData && loadError" class="empty" role="alert">
       <p>Couldn't load from Odin: {{ loadError }}</p>
       <button class="ghost" @click="retry">Retry</button>
     </div>
+    <p v-else-if="state.homeDraft && !state.activeId" class="welcome">
+      <WelcomeMark />What are we working on?
+      <span class="sr-only">Ask {{ assistantName() }} anything.</span>
+    </p>
     <p v-else-if="!view?.hasData" class="empty" role="status">{{ state.app.link === 'ready' ? 'Loading…' : 'Connecting to Odin…' }}</p>
-    <template v-else-if="jump">
-      <div class="jump-banner" role="status">
+    <template v-else>
+      <div v-if="jump" class="jump-banner" role="status">
         <span>Showing messages around a search result.</span>
         <button class="ghost" @click="backToLatest">Back to latest</button>
       </div>
-      <p v-if="jump.hasBefore" class="jump-edge">Earlier messages aren't shown here.</p>
-      <template v-for="(m, index) in jump.items" :key="m.id">
-        <p v-if="newDay(jump.items, index)" class="day-divider" role="separator" :aria-label="dayLabel(m.created_at)"><span>{{ dayLabel(m.created_at) }}</span></p>
-        <Message
-          :message="m"
-          :conversation-id="jump.conversationId"
-          :tools="m.request_id ? view.tools[m.request_id] : undefined"
-          :highlight="m.id === state.highlightId"
-          :audio="state.audio[m.id]"
-        />
-      </template>
-      <p v-if="jump.hasAfter" class="jump-edge">Later messages aren't shown here.</p>
-    </template>
-    <template v-else>
-      <p v-if="conversation?.inherited_from" class="inherited">
+      <p v-if="jump?.hasBefore" class="jump-edge">Earlier messages aren't shown here.</p>
+      <p v-if="!jump && conversation?.inherited_from" class="inherited">
         A thread continued from “{{ conversation.inherited_from.title }}”. {{ assistantName() }} carries that conversation's context into
         this one.
         <button class="ghost" @click="select(conversation.inherited_from.conversation_id)">Open the original</button>
       </p>
-      <p v-if="view.status === 'loading'" class="history-loading" role="status">Refreshing conversation. The displayed history remains available.</p>
-      <div v-if="view.hasMore || olderUsed" class="older">
+      <p v-if="!jump && view.status === 'loading'" class="history-loading" role="status">Refreshing conversation. The displayed history remains available.</p>
+      <div v-if="!jump && (view.hasMore || olderUsed)" class="older">
         <button class="ghost" :aria-disabled="view.loadingOlder || !view.hasMore" :aria-label="view.loadingOlder ? 'Loading… older messages' : view.hasMore ? 'Load older messages' : 'All older messages loaded'" @click="older">
           {{ view.loadingOlder ? 'Loading…' : view.hasMore ? 'Load older messages' : 'All older messages loaded' }}
         </button>
       </div>
-      <p v-if="!messages.length && !pending.length && !running" class="empty">Ask {{ assistantName() }} anything.</p>
-      <template v-for="(m, index) in messages" :key="m.id">
-        <p v-if="newDay(messages, index)" class="day-divider" role="separator" :aria-label="dayLabel(m.created_at)"><span>{{ dayLabel(m.created_at) }}</span></p>
-        <Message
-          :message="m"
-          :conversation-id="state.activeId ?? ''"
-          :tools="m.request_id ? view.tools[m.request_id] : undefined"
-          :highlight="m.id === state.highlightId"
-          :audio="state.audio[m.id]"
-          actions
-        />
+      <p v-if="!jump && !timeline.length && !pending.length && !running && !conversation?.inherited_from" class="welcome">
+        <WelcomeMark />What are we working on?
+        <span class="sr-only">Ask {{ assistantName() }} anything.</span>
+      </p>
+      <template v-for="(row, index) in historyRows" :key="row?.key ?? 'older-review'">
+        <AgentShortcut v-if="row && agentTurns.anchors.has(row.key)" :turn="agentTurns.anchors.get(row.key)!"
+          :agents="agentTurns.turns.get(agentTurns.anchors.get(row.key)!)!" />
+        <template v-if="row?.kind === 'message'">
+          <p v-if="newDay(shown, row.index)" class="day-divider" role="separator" :aria-label="dayLabel(row.message.created_at)"><span>{{ dayLabel(row.message.created_at) }}</span></p>
+          <Message :message="row.message" :conversation-id="state.activeId ?? ''" :highlight="row.message.id === state.highlightId"
+            :audio="state.audio[row.message.id]" :actions="!jump" />
+        </template>
+        <article v-else-if="row?.kind === 'steer'" class="msg user steer-message" :class="{ 'awaiting-steer': ['sending', 'awaiting-receipt', 'queued'].includes(row.steer.status) }" aria-label="Steering message">
+          <span :class="['avatar', { picture: userPicture() }]" aria-hidden="true">
+            <img v-if="userPicture()" class="avatar-picture" :src="userPicture()!" width="36" height="36" alt="" @error="pictureFailed(userPicture()!)" />
+            <Icon v-else name="person" :size="18" />
+          </span>
+          <div class="meta">
+            <span class="who">{{ userName() }}</span>
+            <time v-if="row.steer.sentAt" :datetime="row.steer.sentAt">{{ time(row.steer.sentAt) }}</time>
+            <span v-if="row.steer.status !== 'consumed'" class="steer-state">{{ steerState(row.steer) }}</span>
+          </div>
+          <div class="body plain steer-text">{{ row.steer.text ?? 'Steer' }}</div>
+        </article>
+        <div v-else-if="row" class="activity-turn">
+          <ToolActivity :entries="row.entries" :items="row.items" :request-id="row.requestId" :conversation-id="state.activeId ?? ''"
+            :highlight-id="state.highlightId" :live="row.requestId === running?.request_id" />
+        </div>
+        <details v-if="reviews.has(index - 1)" :key="`review:${state.activeId}`" class="effect-review">
+          <summary>{{ row ? '' : 'Earlier work · ' }}{{ reviews.get(index - 1)?.count }} unconfirmed {{ reviews.get(index - 1)?.count === 1 ? 'action' : 'actions' }}</summary>
+          <p>{{ assistantName() }} couldn’t confirm the result. Changes may already have happened. These actions won’t repeat automatically. Check before trying again.</p>
+          <div v-for="line in reviews.get(index - 1)?.lines" :key="line.key" class="review-line">
+            <span>{{ line.text }}</span>
+            <button type="button" class="ghost" :disabled="line.busy" @click="line.conversationId && acknowledgeEffects(line.conversationId, line.outcome)">{{ line.label }}</button>
+            <p v-if="line.error" class="notice error" role="status">{{ line.error }}</p>
+          </div>
+        </details>
       </template>
+      <p v-if="jump?.hasAfter" class="jump-edge">Later messages aren't shown here.</p>
+      <template v-if="!jump">
       <article v-for="p in pending" :key="p.client_submission_id" class="msg user pending">
         <span :class="['avatar', { picture: userPicture() }]" aria-hidden="true">
           <img v-if="userPicture()" class="avatar-picture" :src="userPicture()!" width="36" height="36" alt="" @error="pictureFailed(userPicture()!)" />
@@ -382,19 +476,17 @@ async function older(): Promise<void> {
         </div>
         <div class="body plain">{{ p.text }}</div>
       </article>
+      <AgentShortcut v-if="running && agentTurns.anchors.has('live')" :turn="running.request_id" :agents="agentTurns.turns.get(running.request_id)!" />
       <div v-if="running" class="working">
-        <ToolActivity :entries="view.tools[running.request_id] ?? []" :request-id="running.request_id" live />
-        <ul v-if="steers.length" class="steers" aria-label="Steering for this task">
-          <li v-for="s in steers" :key="s.control_command_id" :class="['steer', s.status]">
-            <span class="steer-text">{{ s.text ?? 'Steer' }}</span>
-            <span class="steer-state">{{ steerState(s) }}</span>
-          </li>
-        </ul>
         <div class="working-line">
           <span v-if="retrySeconds" class="retry-wait" role="timer" aria-live="off">{{ retryLabel(retrySeconds) }}</span>
           <template v-else>
-            <span class="spinner" aria-hidden="true" />
-            <span>{{ stopping ? stoppingLabel : `${assistantName()} is working…` }}</span>
+            <WorkingOrbit :key="running.request_id" />
+            <span v-if="stopping">{{ stoppingLabel }}</span>
+            <template v-else>
+              <span class="sr-only">{{ assistantName() }} is working…</span>
+              <span v-if="caption" aria-hidden="true" class="working-caption">{{ caption }}</span>
+            </template>
           </template>
           <span v-if="queuedCount" class="queued">{{ queuedCount }} follow-up{{ queuedCount === 1 ? '' : 's' }} queued</span>
         </div>
@@ -403,18 +495,11 @@ async function older(): Promise<void> {
       <ul v-if="controlReceipts.length" class="steers control-receipts" aria-label="Control receipts">
         <li v-for="c in controlReceipts" :key="c.control_command_id" class="steer">
           <span class="steer-text">{{ c.kind === 'stop' ? 'Stop' : 'Steer' }}</span>
-          <span class="steer-state">{{ (c.kind === 'stop' ? stopText() : steerText())[c.status] ?? c.status }}</span>
+          <span class="steer-state">{{ stopText()[c.status] ?? c.status }}</span>
         </li>
       </ul>
-      <div v-for="[requestId, entries] in terminalTools" :key="requestId" class="terminal-tools">
-        <ToolActivity :entries="entries" :request-id="requestId" />
-      </div>
       <ResumeBanner v-if="state.activeId" :conversation-id="state.activeId" />
-      <div v-for="line in unresolvedLines" :key="line.key" class="outcome unresolved">
-        <span>{{ line.text }}</span>
-        <button class="ghost" :disabled="line.busy" @click="line.conversationId && acknowledgeEffects(line.conversationId, line.outcome)">{{ line.label }}</button>
-        <p v-if="line.error" class="notice error" role="status">{{ line.error }}</p>
-      </div>
+      </template>
     </template>
     </div>
   </section>
@@ -422,8 +507,21 @@ async function older(): Promise<void> {
 
 <style scoped>
 .chat-announcement { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.message-scroll { overflow-anchor: none; }
+/* Keep the visible text anchored when an image above it decodes. Only explicit
+   prepends do their own adjustment, including when scrollTop is exactly zero. */
+.message-scroll.paging, .older, .history-loading { overflow-anchor: none; }
 .message-content { display: flow-root; }
+.effect-review { color: var(--muted); font-size: 13px; margin: 6px 0 12px; }
+.effect-review summary { cursor: pointer; width: fit-content; padding: 4px 0; }
+.effect-review summary:hover, .effect-review[open] summary { color: var(--fg); }
+.effect-review p { line-height: 1.5; margin: 5px 0; max-width: 62ch; }
+.review-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.review-line button { font-size: inherit; padding: 4px 8px; }
+.msg.user.awaiting-steer > .body {
+  background: color-mix(in srgb, var(--bubble) 50%, transparent); color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+.working-caption { min-width: 0; overflow-wrap: anywhere; }
 .retry-wait { color: var(--gold-text); font-variant-numeric: tabular-nums; }
 .message-scroll:focus-visible, button:focus-visible { outline: 2px solid var(--accent, #91baff); outline-offset: -3px; }
 button[aria-disabled="true"] { opacity: .65; }

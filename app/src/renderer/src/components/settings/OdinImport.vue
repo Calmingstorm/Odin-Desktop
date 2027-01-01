@@ -153,7 +153,7 @@ defineExpose({ open })
       <h3>Import from Odin</h3>
 
       <template v-if="step === 'connect'">
-        <p class="panel-hint">Odin Desktop reads what your Odin has through Odin's API. Nothing in Odin changes.</p>
+        <p class="panel-hint">Odin Desktop reads what your Odin has through Odin's API. Nothing in Odin changes, and your ChatGPT login isn't copied.</p>
         <fieldset :disabled="busy">
           <label class="field-input">Odin's address <input v-model="form.url" type="url" autocomplete="off" placeholder="http://localhost:3002" /></label>
           <label class="field-input">

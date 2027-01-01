@@ -226,6 +226,11 @@
         "missing": 0,
         "total": 19
       },
+      "app/src/main/view-preferences.ts": {
+        "covered": 7,
+        "missing": 0,
+        "total": 7
+      },
       "app/src/main/window-state.ts": {
         "covered": 86,
         "missing": 2,
@@ -250,6 +255,16 @@
         "covered": 32,
         "missing": 0,
         "total": 32
+      },
+      "app/src/renderer/src/activity-preferences.ts": {
+        "covered": 10,
+        "missing": 0,
+        "total": 10
+      },
+      "app/src/renderer/src/agents.ts": {
+        "covered": 40,
+        "missing": 0,
+        "total": 40
       },
       "app/src/renderer/src/artifacts.ts": {
         "covered": 57,
@@ -276,6 +291,11 @@
         "missing": 0,
         "total": 11
       },
+      "app/src/renderer/src/chat-timeline.ts": {
+        "covered": 36,
+        "missing": 0,
+        "total": 36
+      },
       "app/src/renderer/src/code-copy.ts": {
         "covered": 6,
         "missing": 0,
@@ -291,6 +311,21 @@
         "missing": 0,
         "total": 68
       },
+      "app/src/renderer/src/components/AgentMark.vue": {
+        "covered": 13,
+        "missing": 0,
+        "total": 13
+      },
+      "app/src/renderer/src/components/AgentShortcut.vue": {
+        "covered": 5,
+        "missing": 0,
+        "total": 5
+      },
+      "app/src/renderer/src/components/AgentThread.vue": {
+        "covered": 80,
+        "missing": 0,
+        "total": 80
+      },
       "app/src/renderer/src/components/ArtifactAudio.vue": {
         "total": 33,
         "covered": 33,
@@ -305,6 +340,11 @@
         "covered": 19,
         "missing": 0,
         "total": 19
+      },
+      "app/src/renderer/src/components/AwayList.vue": {
+        "covered": 36,
+        "missing": 0,
+        "total": 36
       },
       "app/src/renderer/src/components/ChatStatus.vue": {
         "covered": 15,
@@ -371,15 +411,20 @@
         "missing": 0,
         "total": 58
       },
+      "app/src/renderer/src/components/HeaderPopover.vue": {
+        "covered": 19,
+        "missing": 0,
+        "total": 19
+      },
       "app/src/renderer/src/components/Icon.vue": {
         "covered": 7,
         "missing": 0,
         "total": 7
       },
-      "app/src/renderer/src/components/IconRail.vue": {
-        "covered": 10,
-        "missing": 2,
-        "total": 12
+      "app/src/renderer/src/components/ImageViewer.vue": {
+        "covered": 51,
+        "missing": 0,
+        "total": 51
       },
       "app/src/renderer/src/components/KnowledgeDetails.vue": {
         "covered": 124,
@@ -411,6 +456,11 @@
         "missing": 12,
         "total": 128
       },
+      "app/src/renderer/src/components/ProviderMark.vue": {
+        "covered": 2,
+        "missing": 0,
+        "total": 2
+      },
       "app/src/renderer/src/components/RecordDetails.vue": {
         "covered": 83,
         "missing": 1,
@@ -441,6 +491,11 @@
         "missing": 2,
         "total": 45
       },
+      "app/src/renderer/src/components/Sidebar.vue": {
+        "covered": 11,
+        "missing": 0,
+        "total": 11
+      },
       "app/src/renderer/src/components/StatusBar.vue": {
         "covered": 8,
         "missing": 1,
@@ -461,6 +516,11 @@
         "missing": 6,
         "total": 152
       },
+      "app/src/renderer/src/components/WelcomeMark.vue": {
+        "covered": 4,
+        "missing": 0,
+        "total": 4
+      },
       "app/src/renderer/src/components/WorkList.vue": {
         "covered": 60,
         "missing": 1,
@@ -470,6 +530,11 @@
         "covered": 14,
         "missing": 1,
         "total": 15
+      },
+      "app/src/renderer/src/components/WorkingOrbit.vue": {
+        "covered": 1,
+        "missing": 0,
+        "total": 1
       },
       "app/src/renderer/src/components/settings/AccountMoreMenu.vue": {
         "covered": 40,
@@ -526,6 +591,11 @@
         "missing": 0,
         "total": 47
       },
+      "app/src/renderer/src/composer-shortcuts.ts": {
+        "covered": 6,
+        "missing": 0,
+        "total": 6
+      },
       "app/src/renderer/src/conversation-menu-keys.ts": {
         "covered": 7,
         "missing": 0,
@@ -540,6 +610,11 @@
         "covered": 15,
         "missing": 0,
         "total": 15
+      },
+      "app/src/renderer/src/library.ts": {
+        "covered": 27,
+        "missing": 0,
+        "total": 27
       },
       "app/src/renderer/src/main.ts": {
         "covered": 1,
@@ -691,10 +766,30 @@
         "missing": 1,
         "total": 87
       },
+      "app/src/renderer/src/themes.ts": {
+        "covered": 60,
+        "missing": 0,
+        "total": 60
+      },
+      "app/src/renderer/src/tool-groups.ts": {
+        "covered": 56,
+        "missing": 0,
+        "total": 56
+      },
+      "app/src/renderer/src/tool-label.ts": {
+        "covered": 5,
+        "missing": 0,
+        "total": 5
+      },
       "app/src/renderer/src/tool-output.ts": {
         "covered": 12,
         "missing": 0,
         "total": 12
+      },
+      "app/src/renderer/src/view-preferences.ts": {
+        "covered": 26,
+        "missing": 0,
+        "total": 26
       },
       "app/src/renderer/src/views/Settings.vue": {
         "covered": 36,
@@ -745,6 +840,11 @@
         "covered": 91,
         "missing": 4,
         "total": 95
+      },
+      "app/src/renderer/src/views/settings/Themes.vue": {
+        "covered": 85,
+        "missing": 0,
+        "total": 85
       },
       "app/src/renderer/src/views/settings/Tools.vue": {
         "covered": 95,
@@ -1475,6 +1575,11 @@
         "missing": 0,
         "total": 0
       },
+      "src/desktop/agent_thread.py": {
+        "covered": 120,
+        "missing": 0,
+        "total": 120
+      },
       "src/desktop/artifacts.py": {
         "covered": 116,
         "missing": 18,
@@ -1789,6 +1894,11 @@
         "covered": 115,
         "missing": 3,
         "total": 118
+      },
+      "src/desktop/tool_activity.py": {
+        "covered": 42,
+        "missing": 0,
+        "total": 42
       },
       "src/desktop/tool_catalog.py": {
         "covered": 11,
@@ -3229,22 +3339,30 @@
     "app/src/main/session-logout.ts",
     "app/src/main/shutdown.ts",
     "app/src/main/tray.ts",
+    "app/src/main/view-preferences.ts",
     "app/src/main/window-state.ts",
     "app/src/main/windows-session.ts",
     "app/src/main/windows-smoke.ts",
     "app/src/preload/index.ts",
     "app/src/renderer/src/App.vue",
+    "app/src/renderer/src/activity-preferences.ts",
+    "app/src/renderer/src/agents.ts",
     "app/src/renderer/src/artifacts.ts",
     "app/src/renderer/src/assistant-name.ts",
     "app/src/renderer/src/bridge.ts",
     "app/src/renderer/src/capability.ts",
     "app/src/renderer/src/chat-announcements.ts",
+    "app/src/renderer/src/chat-timeline.ts",
     "app/src/renderer/src/code-copy.ts",
     "app/src/renderer/src/commands.ts",
     "app/src/renderer/src/components/AgentCandidates.vue",
+    "app/src/renderer/src/components/AgentMark.vue",
+    "app/src/renderer/src/components/AgentShortcut.vue",
+    "app/src/renderer/src/components/AgentThread.vue",
     "app/src/renderer/src/components/ArtifactAudio.vue",
     "app/src/renderer/src/components/AttachmentTray.vue",
     "app/src/renderer/src/components/AvatarPicker.vue",
+    "app/src/renderer/src/components/AwayList.vue",
     "app/src/renderer/src/components/ChatStatus.vue",
     "app/src/renderer/src/components/CleanupNotice.vue",
     "app/src/renderer/src/components/CodexAccounts.vue",
@@ -3258,8 +3376,9 @@
     "app/src/renderer/src/components/FileCard.vue",
     "app/src/renderer/src/components/FirstRunBanner.vue",
     "app/src/renderer/src/components/HeaderModelSwitcher.vue",
+    "app/src/renderer/src/components/HeaderPopover.vue",
     "app/src/renderer/src/components/Icon.vue",
-    "app/src/renderer/src/components/IconRail.vue",
+    "app/src/renderer/src/components/ImageViewer.vue",
     "app/src/renderer/src/components/KnowledgeDetails.vue",
     "app/src/renderer/src/components/LiveUpdatesSwitch.vue",
     "app/src/renderer/src/components/Message.vue",
@@ -3267,18 +3386,22 @@
     "app/src/renderer/src/components/ObservabilityDetails.vue",
     "app/src/renderer/src/components/OpenRouterAdmin.vue",
     "app/src/renderer/src/components/OutboundWebhooks.vue",
+    "app/src/renderer/src/components/ProviderMark.vue",
     "app/src/renderer/src/components/RecordDetails.vue",
     "app/src/renderer/src/components/ReleaseNotice.vue",
     "app/src/renderer/src/components/ReportViewer.vue",
     "app/src/renderer/src/components/ResumeBanner.vue",
     "app/src/renderer/src/components/SchemaForm.vue",
     "app/src/renderer/src/components/SearchPanel.vue",
+    "app/src/renderer/src/components/Sidebar.vue",
     "app/src/renderer/src/components/StatusBar.vue",
     "app/src/renderer/src/components/ToolActivity.vue",
     "app/src/renderer/src/components/TrajectoryDetails.vue",
     "app/src/renderer/src/components/WebhookIngress.vue",
+    "app/src/renderer/src/components/WelcomeMark.vue",
     "app/src/renderer/src/components/WorkList.vue",
     "app/src/renderer/src/components/WorkPanel.vue",
+    "app/src/renderer/src/components/WorkingOrbit.vue",
     "app/src/renderer/src/components/settings/AccountMoreMenu.vue",
     "app/src/renderer/src/components/settings/ContextUse.vue",
     "app/src/renderer/src/components/settings/McpMoreMenu.vue",
@@ -3290,9 +3413,11 @@
     "app/src/renderer/src/components/settings/SettingsSwitch.vue",
     "app/src/renderer/src/components/settings/StructuredSetting.vue",
     "app/src/renderer/src/composer-geometry.ts",
+    "app/src/renderer/src/composer-shortcuts.ts",
     "app/src/renderer/src/conversation-menu-keys.ts",
     "app/src/renderer/src/dialog.ts",
     "app/src/renderer/src/format.ts",
+    "app/src/renderer/src/library.ts",
     "app/src/renderer/src/live-updates.ts",
     "app/src/renderer/src/main.ts",
     "app/src/renderer/src/markdown.ts",
@@ -3325,7 +3450,11 @@
     "app/src/renderer/src/stores/state.ts",
     "app/src/renderer/src/stores/status.ts",
     "app/src/renderer/src/stores/work.ts",
+    "app/src/renderer/src/themes.ts",
+    "app/src/renderer/src/tool-groups.ts",
+    "app/src/renderer/src/tool-label.ts",
     "app/src/renderer/src/tool-output.ts",
+    "app/src/renderer/src/view-preferences.ts",
     "app/src/renderer/src/views/Settings.vue",
     "app/src/renderer/src/views/settings/Advanced.vue",
     "app/src/renderer/src/views/settings/DataPrivacy.vue",
@@ -3336,6 +3465,7 @@
     "app/src/renderer/src/views/settings/Records.vue",
     "app/src/renderer/src/views/settings/Skills.vue",
     "app/src/renderer/src/views/settings/State.vue",
+    "app/src/renderer/src/views/settings/Themes.vue",
     "app/src/renderer/src/views/settings/Tools.vue",
     "app/src/renderer/src/views/settings/Work.vue",
     "app/src/renderer/src/work-accessibility.ts",
@@ -3346,6 +3476,7 @@
     "src/config/collection_text.py",
     "src/config/env_text.py",
     "src/desktop/__init__.py",
+    "src/desktop/agent_thread.py",
     "src/desktop/artifacts.py",
     "src/desktop/attachments.py",
     "src/desktop/audio_intake.py",
@@ -3451,6 +3582,7 @@
     "src/desktop/ssh_pool.py",
     "src/desktop/ssh_sockets.py",
     "src/desktop/state.py",
+    "src/desktop/tool_activity.py",
     "src/desktop/tool_catalog.py",
     "src/desktop/tool_details.py",
     "src/desktop/trajectories.py",

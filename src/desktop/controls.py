@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 
 from ..discord.channel_state import STEER_MESSAGE_MAX_CHARS, STEER_MESSAGES_PER_TURN
 from ..discord.turn_resume import TurnResumeManager
+from ..llm.secret_scrubber import scrub_output_secrets
 from ..turn_state.store import TurnKey, TurnStatus
 from .commands import JournalStorageError, canonical_json, response_error
 
@@ -234,6 +235,9 @@ class ControlService:
                 payload = {key: params[key] for key in (
                     "conversation_id", "request_id", "generation", "control_command_id")}
                 payload.update(kind=row["kind"], disposition=disposition)
+                if row["kind"] == "steer" and disposition == "queued":
+                    # The accepted, bounded directive, never the unbounded idempotency binding.
+                    payload["text"] = scrub_output_secrets(params["text"][:STEER_MESSAGE_MAX_CHARS])
                 self.events.append("control.receipt",
                                    {"kind": "control", "id": params["control_command_id"]}, payload)
 

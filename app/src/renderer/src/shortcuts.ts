@@ -7,6 +7,15 @@ export function commandKey(event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey'>, ma
   return event.ctrlKey || (mac && event.metaKey)
 }
 
+/**
+ * Whether the event opens the chat search: Ctrl+K or Ctrl+Shift+F, on a Mac ⌘K or ⇧⌘F. Ctrl+K alone stays with the Mac,
+ * where it deletes to the end of the line in every text field.
+ */
+export function searchKey(event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'shiftKey' | 'key'>, mac = onMac): boolean {
+  const key = event.key.toLowerCase()
+  return (key === 'f' && event.shiftKey && commandKey(event, mac)) || (key === 'k' && (mac ? event.metaKey : event.ctrlKey))
+}
+
 /** A shortcut as the platform writes it: "⌘," or "⇧⌘F" on a Mac, "Ctrl+," or "Ctrl+Shift+F" elsewhere. */
 export function shortcutLabel(key: string, { shift = false }: { shift?: boolean } = {}, mac = onMac): string {
   return mac ? `${shift ? '⇧' : ''}⌘${key}` : `Ctrl+${shift ? 'Shift+' : ''}${key}`

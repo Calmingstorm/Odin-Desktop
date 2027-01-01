@@ -1,5 +1,4 @@
-// Odin 4.35.0 carry: a live-update note's compact line, and the chat header's live-updates switch (the same
-// `live_updates` setting as Settings -> General), on the real components and stores with a fake bridge.
+// Progress notes and the Settings → General switch on real components and stores with a fake bridge.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConfigField, ConfigMeta, Result } from '../../src/shared/api'
 import { flush, mount, type Host } from './component-host'
@@ -62,8 +61,8 @@ async function header(): Promise<Host> {
   return result.root
 }
 
-describe('the live-updates switches', () => {
-  it.each(['chat', 'general'])('uses the new revision on the first click after a Tools change in %s', async (destination) => {
+describe('the live-updates preference', () => {
+  it('uses the new revision on the first click after returning to General from Tools', async () => {
     const { state, applyEvent } = await import('../../src/renderer/src/store')
     const { loadSettings } = await import('../../src/renderer/src/stores/settings')
     const { setToolEnabled } = await import('../../src/renderer/src/stores/management')
@@ -79,11 +78,8 @@ describe('the live-updates switches', () => {
       return { ok: true, result: { tools: [], global_enabled: true, disabled_count: 1 } }
     } })
     await setToolEnabled('parse_time', false)
-    state.view = destination === 'chat' ? 'chat' : 'settings'
     state.settingsSection = 'general'
-    const component = destination === 'chat'
-      ? (await import('../../src/renderer/src/components/LiveUpdatesSwitch.vue')).default
-      : (await import('../../src/renderer/src/views/settings/General.vue')).default
+    const component = (await import('../../src/renderer/src/views/settings/General.vue')).default
     const view = mount(component)
     mounted.push(view)
     await flush()
@@ -212,6 +208,61 @@ describe('the live-updates switches', () => {
 })
 
 describe('a live-update note', () => {
+  it('supports a fixed caption, stable selection and a star with no visual caption', async () => {
+    Object.assign(window.odin, { setViewPreference: vi.fn(async () => ({ ok: true, result: {} })) })
+    const { workingCaption, saveCaptions } = await import('../../src/renderer/src/activity-preferences')
+    expect(await saveCaptions('My line')).toBe(true)
+    expect(workingCaption('r1')).toBe('My line')
+    await saveCaptions('First\nSecond')
+    expect(['First', 'Second']).toContain(workingCaption('r1'))
+    expect(workingCaption('r1')).toBe(workingCaption('r1'))
+    await saveCaptions('  \n ')
+    expect(workingCaption('r1')).toBe('')
+  })
+  it('folds a live preview back into the same disclosure when the request ends', async () => {
+    const { defineComponent, h, ref } = await import('vue')
+    const component = (await import('../../src/renderer/src/components/ToolActivity.vue')).default
+    const message = { id: 'm2', role: 'update' as const, request_id: 'r', text: 'Reading the logs', created_at: '2026-12-14T19:00:00Z' }
+    const running = ref(true)
+    const view = mount(defineComponent({ setup: () => () => h(component, {
+      entries: [], items: [{ kind: 'update' as const, message }], requestId: 'r', conversationId: 'c1', live: running.value
+    }) }))
+    mounted.push(view)
+    expect(view.root.find('article')?.props.id).toBe('m-m2')
+    expect(view.root.find('ul')).toBeUndefined()
+    running.value = false
+    await flush()
+    expect(view.root.find('article')).toBeUndefined()
+    view.root.find('button')!.fire('click'); await flush()
+    expect(view.root.find('ul')?.find('article')?.props.id).toBe('m-m2')
+  })
+
+  it('previews notes only during the turn, without duplicating them in the opened list', async () => {
+    const component = (await import('../../src/renderer/src/components/ToolActivity.vue')).default
+    const message = { id: 'm1', role: 'update', request_id: 'r', text: 'Checking files', created_at: '2026-12-14T19:00:00Z' }
+    const entries = ['a', 'b'].map((invocation_id) => ({ invocation_id, tool: 'read_file', summary: 'Read a file' }))
+    const items = [{ kind: 'call', call: entries[0] }, { kind: 'update', message }, { kind: 'call', call: entries[1] }]
+    for (const live of [true, false]) {
+      const view = mount(component, { entries, items, live, requestId: 'r', conversationId: 'c1' })
+      mounted.push(view)
+      expect(view.root.findAll(n => n.tag === 'article')).toHaveLength(live ? 1 : 0)
+      view.root.find('button')!.fire('click'); await flush()
+      expect(view.root.findAll(n => n.tag === 'article')).toHaveLength(1)
+      expect(view.root.findAll((n) => n.tag === 'li').map((n) => n.props.class)).toEqual([
+        live ? 'tool running' : 'tool stopped', 'activity-update', live ? 'tool running' : 'tool stopped'
+      ])
+      view.root.find('button')!.fire('click'); await flush()
+      expect(view.root.findAll(n => n.tag === 'article')).toHaveLength(live ? 1 : 0)
+      const { revealUpdates } = await import('../../src/renderer/src/activity-preferences')
+      revealUpdates.value = false; await flush()
+      expect(view.root.find('article')).toBeUndefined()
+      revealUpdates.value = true; await flush()
+    }
+    const hit = mount(component, { entries, items, requestId: 'r', conversationId: 'c1', highlightId: 'm1' })
+    mounted.push(hit); await flush()
+    expect(hit.root.find('article')?.props.id).toBe('m-m1')
+  })
+
   it('is one compact line with its text and time, no bubble or actions', async () => {
     const Message = (await import('../../src/renderer/src/components/Message.vue')).default
     const result = mount(Message, {
@@ -223,6 +274,8 @@ describe('a live-update note', () => {
     await flush()
     const article = result.root.find('article')!
     expect(String(article.props.class)).toContain('msg-update')
+    expect(article.find('time')).toBeDefined()
+    expect(article.textContent()).not.toContain('Odin update')
     expect(article.props['aria-label']).toMatch(/update message at/)
     // The body is v-html (rendered markdown), so its text is the element's innerHTML here.
     const body = result.root.findAll((host) => String(host.props.class ?? '').includes('update-body'))

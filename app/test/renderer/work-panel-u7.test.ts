@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Result, WorkControlReceipt, WorkItem } from '../../src/shared/api'
 import { flush, mount, type Host, type Mounted } from './component-host'
 
+// The object renderer has no browser DOM for sanitizing result markdown.
+vi.mock('../../src/renderer/src/markdown', () => ({ renderMarkdown: (text: string) => text }))
+
 let view: Mounted | undefined
 let workStore: typeof import('../../src/renderer/src/stores/work')
 let store: typeof import('../../src/renderer/src/store')
@@ -63,7 +66,7 @@ describe('U7: clean Work cards', () => {
     await workStore.loadWork()
     await render()
     const text = row().textContent()
-    for (const expected of ['Agent', 'Inspect disks', 'Running', `Started Today ${localTime(started)}`, 'Result: All disks have room.', 'Cancel', 'Steer', 'Open conversation Disk chat']) expect(text).toContain(expected)
+    for (const expected of ['Agent', 'Inspect disks', 'Running', `Started Today ${localTime(started)}`, 'Result: All disks have room.', 'Cancel', 'Steer', 'Open parent chat Disk chat']) expect(text).toContain(expected)
     for (const forbidden of ['Revision', '71', '91', '73', 'run_binding', 'Run binding', 'Settlement', 'Resource release', 'Not reported', 'None reported', 'manager_task_finished', 'unproven', 'public-binding', 'manager-binding', 'run-binding', 'immutable-generation', 'hidden-', started.toISOString()]) expect(text).not.toContain(forbidden)
     expect(view!.root.textContent()).not.toContain('reported by the core')
     expect(view!.root.findAll((node) => node.tag === 'dl')).toHaveLength(0)
@@ -105,7 +108,7 @@ describe('U7: clean Work cards', () => {
     }
   })
 
-  it('renders identical clean cards and steer help through the panel and Settings Work', async () => {
+  it('keeps clean non-agent cards in Other work and gives agents their own inline thread', async () => {
     Object.assign(window.odin, { schedulesList: vi.fn(async () => ({ ok: true, result: [] })) })
     listed = [agent(), ...(['task', 'loop', 'process', 'workflow'] as const).map((kind) => agent({
       kind, id: `${kind}-binding`, title: `${kind} report`, state: kind === 'process' ? 'exited' : 'completed', actions: [],
@@ -120,19 +123,49 @@ describe('U7: clean Work cards', () => {
     for (const component of [Panel, SettingsWork]) {
       view = mount(component)
       await flush()
+      if (component === Panel) {
+        expect(view.root.textContent()).not.toContain('task report')
+        view.root.named('Expand panel').fire('click'); await flush()
+        expect(workStore.work.wide).toBe(true)
+        view.root.named('Restore panel').fire('click'); await flush()
+        expect(workStore.work.wide).toBe(false)
+        const calls = vi.mocked(window.odin.workList).mock.calls.length
+        await vi.advanceTimersByTimeAsync(1500)
+        expect(window.odin.workList).toHaveBeenCalledTimes(calls + 1)
+        const inspect = view.root.findAll(n => n.props.class === 'agent-row')[0]!
+        expect(inspect.props['aria-label']).toBeUndefined()
+        expect(inspect.props['aria-describedby']).toBeUndefined()
+        expect(inspect.textContent()).toMatch(/^Inspect disks.*Running.*· Inspect agent$/)
+        await inspect.fire('click')
+        await flush()
+        expect(view.root.textContent()).toContain('Parent chat · Disk chat')
+        expect(view.root.find('textarea')?.props['aria-label']).toBe('Steer agent: Inspect disks')
+        panelHelp = 'The agent reads this at its next step.'
+        expect(view.root.textContent()).toContain(panelHelp)
+        const back = view.root.named('Back to agents')
+        expect(back.textContent().trim()).toBe('Back to agents')
+        expect(view.root.named('Stop agent: Inspect disks').textContent().trim()).toBe('Stop agent')
+        await back.fire('click')
+        await flush()
+        await view.root.findAll(node => node.tag === 'button' && node.textContent().startsWith('Other work'))[0]!.fire('click')
+        await flush()
+      }
       const cards = view.root.findAll((node) => node.tag === 'article').map((card) => card.textContent()).sort()
-      expect(cards).toHaveLength(5)
+      expect(cards).toHaveLength(component === Panel ? 4 : 5)
       for (const text of cards) expect(text).not.toMatch(/Settlement|Resource release|run_binding|hidden-owner|unproven/)
       if (component === Panel) {
-        expect(view.root.textContent()).toContain('started from your chats.')
+        expect(view.root.textContent()).not.toContain('Inspect disks')
         panelCards = cards
-      } else expect(cards).toEqual(panelCards)
-      await view.root.named('Steer agent: Inspect disks').fire('click')
-      await flush()
-      const help = row().findAll((node) => String(node.props.id).endsWith('-steer-help'))[0]!.textContent()
-      expect(help).toBe('The agent reads this at its next step.')
-      if (component === Panel) panelHelp = help
-      else expect(help).toBe(panelHelp)
+        await view.root.findAll(node => node.tag === 'button' && node.textContent().startsWith('Agents'))[0]!.fire('click')
+        await flush()
+        expect(view.root.findAll(n => n.props.class === 'agent-row')).toHaveLength(1)
+      } else {
+        expect(cards.filter(text => !text.includes('Inspect disks'))).toEqual(panelCards)
+        await view.root.named('Steer agent: Inspect disks').fire('click')
+        await flush()
+        const help = row().findAll((node) => String(node.props.id).endsWith('-steer-help'))[0]!.textContent()
+        expect(help).toBe(panelHelp)
+      }
       view.unmount()
       view = undefined
     }
@@ -254,9 +287,72 @@ describe('U7: existing actions remain bound and safe', () => {
     expect(row().textContent()).toContain("Steer queued; the agent hasn't read it yet. (sequence 5)")
   })
 
+  it('marks only returned updates, names remaining work and opens the parent from an agent thread', async () => {
+    listed = [agent({ state: 'completed', actions: ['stop'] })]
+    const rows = [
+      { kind: 'update', text: 'Reading disks.' },
+      { kind: 'update', text: 'First attempt.', sent_back: true },
+      { kind: 'result', text: 'All checked.' }
+    ]
+    Object.assign(window.odin, { workList: async () => ({ ok: true, result: { items: listed, thread: { goal: '', rows, partial: false } } }) })
+    await workStore.loadWork()
+    Object.assign(workStore.work, { open: true, selected: listed[0]!.id })
+    view = mount((await import('../../src/renderer/src/components/WorkPanel.vue')).default)
+    await flush()
+    const articles = view.root.findAll(node => node.tag === 'article').map(node => node.textContent())
+    expect(articles[0]).not.toContain('Sent back')
+    expect(articles[1]).toContain('Sent back for more work')
+    expect(articles[1]).toContain('First attempt.')
+    expect(articles[1]).not.toContain('Final result')
+    expect(articles[2]).toContain('Final result')
+    expect(articles[2]).not.toContain('Sent back')
+    expect(view.root.named('Stop remaining work: Inspect disks').textContent().trim()).toBe('Stop remaining work')
+    const stopping = view.root.named('Stop remaining work: Inspect disks').fire('click')
+    expect(controls[0]).toMatchObject({ action: 'stop', id: 'public-binding' })
+    land!({ ok: false, error: { code: 'unavailable', message: 'Unavailable' } })
+    await stopping
+    const parent = view.root.button('Parent chat · Disk chat')
+    const focus = vi.fn()
+    Object.assign(document, { activeElement: parent, getElementById: vi.fn(() => ({ focus })) })
+    const opening = parent.fire('click', { currentTarget: parent })
+    expect(store.state.activeId).toBe('chat-binding')
+    snapshotLand!({ ok: true, result: { conversation: store.state.conversations[0], watermark: '0', messages: { items: [], has_more: false }, running: null, queued: [], recent: [], unresolved: [], tools: {}, controls: [] } })
+    await opening
+    expect(workStore.work.open).toBe(false)
+    expect(document.getElementById).toHaveBeenCalledWith('conversation-history')
+    expect(focus).toHaveBeenCalledOnce()
+  })
+
+  it('wraps Tab within modal Work and closes straight from a thread with no available parent', async () => {
+    store.state.conversations = []
+    Object.assign(workStore.work, { open: true, selected: listed[0]!.id })
+    view = mount((await import('../../src/renderer/src/components/WorkPanel.vue')).default, { modal: true })
+    await flush()
+    expect(view.root.textContent()).toContain('Parent chat unavailable')
+    expect(view.root.findAll(node => node.tag === 'button' && node.textContent().includes('Parent chat'))).toHaveLength(0)
+    const panel = view.root.find('section')!
+    const first = Object.assign(view.root.named('Back to agents'), { focus: vi.fn(), getClientRects: () => [1] })
+    const last = Object.assign(view.root.named('Send steer to agent: Inspect disks'), { focus: vi.fn(), getClientRects: () => [1] })
+    Object.assign(panel, { querySelectorAll: () => [first, last, { getClientRects: () => [] }] })
+    for (const shiftKey of [true, false]) {
+      Object.assign(document, { activeElement: shiftKey ? first : last })
+      const preventDefault = vi.fn()
+      panel.fire('keydown', { key: 'Tab', shiftKey, preventDefault })
+      expect(preventDefault).toHaveBeenCalledOnce()
+      expect((shiftKey ? last : first).focus).toHaveBeenCalledOnce()
+    }
+    Object.assign(document, { activeElement: document.body })
+    const focus = vi.fn()
+    Object.assign(document, { querySelector: vi.fn(() => ({ focus })) })
+    panel.fire('keydown', { key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn() })
+    await flush()
+    expect(workStore.work.open).toBe(false)
+    expect(focus).toHaveBeenCalled()
+  })
+
   it('opens the associated conversation and only moves focus if the initiating action still owns it', async () => {
     await render()
-    const button = view!.root.named('Open conversation Disk chat for agent: Inspect disks')
+    const button = view!.root.named('Open parent chat Disk chat for agent: Inspect disks')
     const focus = vi.fn()
     Object.assign(document, { activeElement: button, getElementById: vi.fn(() => ({ focus })) })
     workStore.work.open = true
@@ -316,7 +412,7 @@ describe('U7: existing actions remain bound and safe', () => {
 
   it('does not steal focus when someone leaves while the conversation loads', async () => {
     await render()
-    const button = view!.root.named('Open conversation Disk chat for agent: Inspect disks')
+    const button = view!.root.named('Open parent chat Disk chat for agent: Inspect disks')
     Object.assign(document, { activeElement: button })
     workStore.work.open = true
     const opening = button.fire('click', { currentTarget: button })

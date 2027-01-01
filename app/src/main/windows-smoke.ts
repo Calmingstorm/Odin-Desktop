@@ -85,18 +85,27 @@ export async function windowsRealCoreSmoke(win: BrowserWindow, broker: Broker, r
     await until(async () => broker.linkState === 'ready' && !win.webContents.isLoading() && await run<boolean>('Boolean(window.odin)'),
       'the sealed session and the renderer', 90_000)
     evidence.session = { link: broker.linkState, coreInstance: broker.coreInstanceId, corePid: corePid() }
+    const topic = 'Compare ChatGPT and Codex on Windows 11'
+    const checkTitle = async (): Promise<void> => {
+      await until(async () => (await text('.conv.active .conv-title')).trim() === topic, 'the automatic sidebar title')
+      assert.equal((await text('.topbar h1')).trim(), topic)
+    }
     if (phase === 'first') {
       await configureCannedProvider(broker, env.ODIN_SMOKE_PROVIDER_BASE_URL ?? '')
-      await until(async () => (await text('.rail-link')).includes('Connected'), 'the connection indicator')
-      if (await run<number>('document.querySelectorAll(".conv-row").length') === 0) await click('button[title="New conversation"]')
-      await until(() => run('document.querySelectorAll(".conv-row").length === 1 && !document.querySelector(".composer textarea")?.disabled'),
-        'a conversation')
+      await until(() => run<boolean>('Boolean(document.querySelector(".link.ready"))'), 'the connection indicator')
+      await click('button.new-conversation')
+      await until(() => run('document.querySelector(".composer textarea")?.disabled === false'), 'the Home composer')
+      assert.equal(await run<number>('document.querySelectorAll(".conv-row").length'), 0)
+      const prompt = 'Please compare ChatGPT and Codex on Windows 11'
+      await send(prompt)
+      await checkTitle()
       const listed = await bridge<{ ok: boolean; result: { items: Array<{ id: string }> } }>('listConversations')
       assert(listed.ok)
+      assert.equal(listed.result.items.length, 1)
       const cid = listed.result.items[0]!.id
       evidence.conversation = cid
-      await send('[reply] windows smoke')
-      evidence.reply = (await reply(cid, '[reply] windows smoke')).text
+      evidence.reply = (await reply(cid, prompt)).text
+      await until(() => run('!document.querySelector(".conv.active .busy-dot")'), 'the first turn finishing')
       await send('[tool] windows smoke')
       evidence.toolReply = (await reply(cid, '[tool] windows smoke')).text
       const marker = win32.join(root, 'tool-marker.txt')
@@ -107,7 +116,8 @@ export async function windowsRealCoreSmoke(win: BrowserWindow, broker: Broker, r
       evidence.draft = 'typed, not sent'
     } else {
       await until(() => run('document.querySelectorAll(".conv-row").length === 1'), 'the conversation after the relaunch')
-      await click('.conv-row')
+      await click('.conv-row .conv')
+      await checkTitle()
       await until(() => run('document.querySelector(".composer textarea")?.value === "windows smoke draft"'), 'the draft after the relaunch')
       const listed = await bridge<{ ok: boolean; result: { items: Array<{ id: string }> } }>('listConversations')
       assert(listed.ok)

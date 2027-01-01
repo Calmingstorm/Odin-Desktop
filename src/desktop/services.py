@@ -60,6 +60,23 @@ class DesktopChannelState(ChannelStateRegistry):
         return event
 
 
+class _DesktopToolRunner(ToolLoopRunner):
+    """Lend the desktop detail reader this call's inputs only for its lifetime.
+
+    The runner's actual post-permission tool_start event enables the read.
+    Admission, cancellation, dispatch and settlement all remain in Odin.
+    """
+
+    async def _run_one_tool(self, st, block):
+        details = getattr(self._delivery, "tool_details", None)
+        context = getattr(getattr(st, "message", None), "request_context", None)
+        if (details is None or context is None or not isinstance(block.id, str)
+                or not block.id or getattr(block, "parse_error", None)):
+            return await super()._run_one_tool(st, block)
+        with details.track(context, block):
+            return await super()._run_one_tool(st, block)
+
+
 class _ReadyPolicy(BuiltinToolPolicy):
     """Use actual owners and the same live switches at offer and dispatch."""
 
@@ -1143,7 +1160,7 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
         compression_stats=compression_stats, outbound_webhook_dispatcher=outbound)
     d.native_owners = owners
     engine = EngineServices(d, None)
-    runner = ToolLoopRunner(ToolLoopDeps(get_config=get_config,
+    runner = _DesktopToolRunner(ToolLoopDeps(get_config=get_config,
         get_default_system_prompt=lambda: prompt.default_prompt, get_context_compressor=lambda: compression,
         get_compression_stats=lambda: compression_stats,
         llm_gateway=gateway, prompt_builder=prompt, tool_catalog=catalog, channel_state=state,

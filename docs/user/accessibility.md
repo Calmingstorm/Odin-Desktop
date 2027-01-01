@@ -15,7 +15,7 @@ destructive action. View shortcuts do not act behind an open confirmation.
 | Enter in Message | Send or run the selected slash command; not during IME composition. |
 | Shift+Enter | Insert a newline. |
 | Ctrl+. (⌘. on macOS) in Message | Ask the current request to stop; completed effects remain. |
-| Ctrl+Shift+F (⇧⌘F on macOS) | Show/hide conversation search. |
+| Ctrl+K or Ctrl+Shift+F (⌘K or ⇧⌘F on macOS) | Show/hide conversation search. |
 | Ctrl+, (⌘, on macOS) | Open Settings, or return to chat. |
 | Ctrl+W (⌘W on macOS) | Close/hide the window, not stop Odin. |
 | Ctrl+Q (⌘Q on macOS) | Exit Odin, including without a tray. |
@@ -28,13 +28,13 @@ The next Tab can leave Message.
 
 ## Common tasks
 
-1. Tab to **Settings** and press Enter. Navigate among the nine curated sections;
+1. Tab to **Settings** and press Enter. Navigate among the ten curated sections;
    **Back to chat** returns to chat. **Advanced settings** is a secondary button
    in **General → Support and advanced**, not a primary navigation entry.
    In **Models and providers**, Tab through **Model** and supported **Reasoning
    effort**, then use the group's **Save** or **Cancel** for unsaved changes.
    Changing a model selection, pressing Enter in it or leaving it is not a save.
-2. Tab to **New conversation**, activate it and move to **Message**. Type a request and send
+2. Tab to **New chat**, activate it and move to **Message**. Type a request and send
    with Enter, or use Shift+Enter for more lines. Message starts at one line,
    grows to eight visible lines (less in a short/high-zoom view), then scrolls
    internally. Its short hint and errors are linked to the field; growing does
@@ -52,7 +52,8 @@ The next Tab can leave Message.
 8. Reopen Odin from the launcher after Close, then use Ctrl+Q to Exit.
 
 Use the Work column and report controls described in
-[Background work](background-work.md). A service refusal is not an empty list
+[Background work](background-work.md). In a narrow window Work opens as a dialog:
+Tab stays inside and Escape closes it. A service refusal is not an empty list
 or proof a task completed.
 
 Provider **Configure** buttons report whether their setup is expanded and work

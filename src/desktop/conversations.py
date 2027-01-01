@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 from uuid import uuid4
 
+from ..llm.secret_scrubber import iter_secret_spans
 from .commands import JournalStore, canonical_json, response_error
 from .events import EventJournal
 
@@ -21,6 +24,132 @@ DOMAIN_SCHEMA = {
 
 def now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+_DEFAULT_TITLES = {"Chat", "New chat"}
+_TITLE_LIMIT = 48
+_MARKERS = re.compile(r"^(?:(?:\d+[.)]|[-*]|#{1,6})\s+|>\s*)+")
+_GREETING = re.compile(
+    r"^(?:(?:hi|hey|hello|hallo|moin|servus|odin|good (?:morning|afternoon|evening)|"
+    r"guten (?:morgen|tag|abend)|thanks|thank you|danke|vielen dank)(?:[\s,.!?:;]+|$))+", re.I)
+_REQUEST = re.compile(
+    r"^(?:(?:please|bitte|(?:can|could|would) you|(?:kannst|könntest) du(?: mir)?|"
+    r"help me(?: with)?)[ ,:]+|"
+    # "Question: ..." and "Bug: ..." name no topic by themselves.
+    r"(?:(?:quick|short|another|one more|kurze|noch eine) )?(?:question|bug(?: report)?|issue|"
+    r"problem|idea|task|todo|feature request|note|reminder|follow-?up|code|frage|fehler|aufgabe|"
+    r"idee|notiz)(?::|,| [-–]) +)+", re.I)
+_LINK = re.compile(
+    r"(?:\b(?:[a-z][a-z0-9+.-]{0,24}://|www\.)|(?<![\w:/])//|"
+    r"(?<![\w./-])(?:[\w-]{1,63}\.)+[a-z]{2,63}(?::\d+)?[/?#])\S+", re.I)
+# Remove the entire key, including punctuation not covered by older sk- formats.
+_KEY = re.compile(r"\b(?:sk-|github_pat_|glpat-)[a-zA-Z0-9_-]{16,}")
+# Prose disclosures and short codes aren't necessarily structured credentials.
+_DISCLOSURE = re.compile(
+    r"\b(?:bearer |verify \d{4,}|\d{4,} code\b|"
+    r"(?P<label>(?:\w{1,64}_)?(?:password|passwd|pwd|passphrase|passwort|kennwort|api[ _-]?key|"
+    r"secret|token|authorization|pin|otp|code))\b)", re.I)
+_PREDICATE = re.compile(
+    r"(?: (?:for|on|in|für) .{1,96}?)? (?:is|ist) +([^ ]+)", re.I)
+_PROSE = set(
+    "wrong not expired invalid slow missing too still gone lost broken incorrect weak strong "
+    "falsch nicht abgelaufen ungültig langsam zu noch weg verloren kaputt schwach stark".split())
+
+
+def _before_disclosure(line: str) -> str:
+    for match in _DISCLOSURE.finditer(line):
+        label = match['label']
+        if label and not line.startswith('--', max(0, match.start() - 2)):
+            end = match.end()
+            if predicate := _PREDICATE.match(line, end):
+                if predicate[1].rstrip('.,!?:;').casefold() in _PROSE:
+                    continue
+            elif assignment := re.compile(r' *[:=] *([^ ]*)').match(line, end):
+                if label.casefold() == 'code' and not any(c.isdigit() for c in assignment[1]):
+                    continue
+            elif word := re.compile(r' +([^ ]+)').match(line, end):
+                value = word[1].rstrip('.,!?:;')
+                if value.isalpha() and not any(c.isupper() for c in value[1:]):
+                    continue
+            else:
+                continue
+        return line[:match.start()].strip(' ,-')
+    return line
+_LOG = re.compile(
+    r"^(?:Traceback \(|\[?\d{4}-\d\d-\d\d[T ]|\[?\d\d:\d\d:\d\d|"
+    r"\[?(?:DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL|CRITICAL)\b[:\] ]|\w+Error:)")
+_CODE = re.compile(
+    r"^(?:```|~~~|\$ |#!|[\[{]|(?:def|class|import|from \S+ import|const|let|function) \w|"
+    r"\w+(?:\.\w+)*\(|\w+ *=|-----BEGIN )")
+_TRAILING = set(
+    "a an the and or but that to for of with from in at by on my your & "
+    "der die das den dem des ein eine und oder mit für auf von zu im am dass".split())
+
+
+def _site(match: re.Match) -> str:
+    link = match.group()
+    try:
+        host = urlsplit(link if link.startswith("//") or "://" in link else "//" + link).hostname
+    except ValueError:  # Even a malformed link must not prevent a message commit.
+        return "link"
+    return (host or "link").removeprefix("www.").rstrip(".,!;)")
+
+
+def _title_phrase(subject: str, *, starts_with_site: bool) -> str:
+    # Preserve dots inside filenames, hostnames and version numbers.
+    subject = re.split(r"[.!?:;](?: |$)| (?:and|&) tell me\b", subject, maxsplit=1, flags=re.I)[0]
+    subject = re.sub(r" (?:please|bitte)$", "", subject, flags=re.I)
+    if len(subject) > _TITLE_LIMIT:
+        # Keep paired comparisons ("between X and Y") together.
+        boundary = r", | (?:that|but|dass|aber) "
+        if not re.search(r"\b(?:between|zwischen)\b", subject, re.I):
+            boundary += r"| (?:and|und|&) "
+        subject = re.split(boundary, subject, maxsplit=1, flags=re.I)[0]
+    if len(subject) > _TITLE_LIMIT:
+        subject = subject[:_TITLE_LIMIT + 1].rpartition(" ")[0]
+        # Drop a partial qualifier rather than ending on e.g. "on the remote".
+        subject = re.sub(r" (?:on|in|at|with|for|auf|mit) (?:the |a |my )?\S+$", "", subject,
+                         flags=re.I)
+    words = subject.strip(" ,-–").split()
+    while words and words[-1].casefold() in _TRAILING:
+        words.pop()
+    title = " ".join(words).rstrip(",")
+    if not title:
+        return "Pasted text"
+    return title if starts_with_site else title[:1].upper() + title[1:]
+
+
+def _short_title(text: str) -> str | None:
+    """Choose the first topic, leaving greetings and textless uploads pending."""
+    fallback = "Pasted text" if text.strip() else None
+    for raw in text.splitlines():
+        topic = _MARKERS.sub("", raw.strip())
+        line = _GREETING.sub("", topic)
+        if not line and topic:
+            fallback = None
+            continue
+        if _LOG.match(line):
+            return "Pasted log"
+        if _CODE.match(line):
+            return "Pasted code"
+        if not any(char.isalpha() for char in line):
+            continue
+        # Remove whole links' private parts first, then scrub before cutting a key
+        # in half or losing the quotes around a credential value.
+        starts_with_site = _LINK.match(_REQUEST.sub("", line)) is not None
+        line = _KEY.sub(" ", _LINK.sub(_site, line))
+        pieces, cursor = [], 0
+        for start, end in iter_secret_spans(line):
+            pieces.append(line[cursor:start])
+            cursor = end
+        pieces.append(line[cursor:])
+        line = " ".join(re.sub(r'[()“”"\x00-\x1f]', ' ', " ".join(pieces)).split())
+        line = _before_disclosure(line)
+        subject = _REQUEST.sub("", line) or line
+        if not subject or subject.lower() in {"my", "mein", "your"}:
+            return "Private message"
+        return _title_phrase(subject, starts_with_site=starts_with_site)
+    return fallback
 
 
 class ConversationError(ValueError):
@@ -103,21 +232,37 @@ class ConversationStore:
             raise ConversationError("not_found", "Conversation not found")
         return row
 
+    def _record(self, id: str) -> dict:
+        return json.loads(self._row(id)["record"])
+
+    @staticmethod
+    def _public(record: dict) -> dict:
+        return {key: value for key, value in record.items() if key != "_title_pending"}
+
     def get(self, id: str) -> dict:
         with domain_transaction(self.store):
-            return json.loads(self._row(id)["record"])
+            return self._public(self._record(id))
 
     def _write(self, record: dict) -> None:
         self.store.connection.execute("UPDATE desktop_conversations SET record=? WHERE id=?",
                                       (canonical_json(record), record["id"]))
 
-    def _changed(self, record: dict) -> None:
+    def _changed(self, record: dict, *, user_text: str | None = None) -> dict:
+        if user_text is not None and record.get("_title_pending"):
+            # Older versions preserve unknown fields when renaming a chat.
+            if record["title"] not in _DEFAULT_TITLES:
+                record.pop("_title_pending")
+            elif title := _short_title(user_text):
+                record.pop("_title_pending")
+                record["title"] = title
         record["rev"] += 1
         record["updated_at"] = now()
         self._write(record)
+        public = self._public(record)
         self.events.append("conversation.updated",
                            {"kind": "conversation", "id": record["id"], "rev": record["rev"]},
-                           {"conversation": record})
+                           {"conversation": public})
+        return public
 
     def state(self, id: str) -> dict:
         empty = {"running": None, "queued": [], "recent": [], "unresolved": [],
@@ -139,7 +284,7 @@ class ConversationStore:
 
     def list(self) -> dict:
         with domain_transaction(self.store) as db:
-            records = [json.loads(row[0]) for row in db.execute(
+            records = [self._public(json.loads(row[0])) for row in db.execute(
                 "SELECT record FROM desktop_conversations")]
             records.sort(key=lambda item: (item["updated_at"], item["id"]))
             return {"items": [{**item, "activity": self.activity(self.state(item["id"]))}
@@ -180,8 +325,13 @@ class ConversationStore:
             record = {"id": "c_" + uuid4().hex, "title": title,
                       "rev": 1, "parent_id": parent_id, "inherited_from": origin,
                       "updated_at": now(), "unread": 0, "archived": False}
+            # Only newly created defaults opt in. Never infer eligibility from a legacy
+            # title or a manual rename back to the default.
+            if title in _DEFAULT_TITLES:
+                record["_title_pending"] = True
             db.execute("INSERT INTO desktop_conversations(id,record) VALUES (?,?)",
                        (record["id"], canonical_json(record)))
+            record = self._public(record)
             for ordinal, message in enumerate(inherited):
                 frozen = {key: message[key] for key in
                           ("id", "role", "text", "created_at", "attachments", "artifacts")
@@ -198,25 +348,42 @@ class ConversationStore:
     def _revision(self, id: str, expected_rev: int) -> dict:
         if type(expected_rev) is not int or expected_rev < 1:
             raise ConversationError("bad_request", "Invalid or missing parameter: expected_rev")
-        record = self.get(id)
+        record = self._record(id)
         if expected_rev != record["rev"]:
             raise ConversationError("stale_binding", "Conversation changed since it was read",
                                     "stale_binding")
         return record
 
+    def _opening_title(self, id: str) -> str:
+        rows = self.store.connection.execute(
+            "SELECT text FROM desktop_messages WHERE conversation_id=? AND role='user' "
+            "ORDER BY position", (id,))
+        title = next(filter(None, (_short_title(row[0]) for row in rows)), None)
+        if not title or title in _DEFAULT_TITLES:
+            raise ConversationError("bad_request", "Couldn't suggest a safe title from the "
+                                    "opening message. Use Rename to choose one.")
+        return title
+
     def update(self, id: str, expected_rev: int, **changes) -> dict:
+        if "generate_title" in changes and (
+                changes["generate_title"] is not True or len(changes) != 1):
+            raise ConversationError("bad_request", "Generate title must be a separate action")
         if "title" in changes:
             changes["title"] = self._title(changes["title"], None)
         if "archived" in changes and type(changes["archived"]) is not bool:
             raise ConversationError("bad_request", "Invalid parameter: archived")
         with domain_transaction(self.store):
             record = self._revision(id, expected_rev)
+            if "generate_title" in changes:
+                if record["title"] not in _DEFAULT_TITLES:
+                    raise ConversationError("bad_request", "This conversation already has a title")
+                changes["title"] = self._opening_title(id)
             if "title" in changes:
+                record.pop("_title_pending", None)
                 record["title"] = changes["title"]
             if "archived" in changes:
                 record["archived"] = changes["archived"]
-            self._changed(record)
-            return {"conversation": record}
+            return {"conversation": self._changed(record)}
 
     def _idle(self, id: str) -> None:
         state = self.state(id)
@@ -250,7 +417,7 @@ class ConversationStore:
 
     def mark_read(self, id: str, through_message_id: str) -> dict:
         with domain_transaction(self.store) as db:
-            record = self.get(id)
+            record = self._record(id)
             if self.transcript is None:
                 raise RuntimeError("Transcript service is not connected")
             position = self.transcript.position(id, through_message_id)
@@ -259,8 +426,7 @@ class ConversationStore:
             record["unread"] = db.execute("""SELECT COUNT(*) FROM desktop_messages
                 WHERE conversation_id=? AND position>? AND role='assistant'""",
                                           (id, read)).fetchone()[0]
-            self._changed(record)
-            return {"conversation": record}
+            return {"conversation": self._changed(record)}
 
     def handle(self, method: str, params: dict) -> dict:
         if type(params) is not dict:
@@ -269,7 +435,8 @@ class ConversationStore:
             return self.list()
         fields = {
             "conversations.create": (self.create, ("title", "parent_id", "from_message_id"), ()),
-            "conversations.update": (self.update, ("id", "expected_rev", "title", "archived"),
+            "conversations.update": (self.update,
+                                     ("id", "expected_rev", "title", "archived", "generate_title"),
                                      ("id", "expected_rev")),
             "conversations.delete": (self.delete, ("id", "expected_rev"), ("id", "expected_rev")),
             "conversations.reset_context": (self.reset_context, ("id", "expected_rev"),

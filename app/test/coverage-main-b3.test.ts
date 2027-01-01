@@ -8,7 +8,7 @@ const m = vi.hoisted(() => ({
   app: null as any, windows: [] as any[], brokers: [] as any[], supervisors: [] as any[], trays: [] as any[],
   journal: null as any, deps: null as any, ready: Promise.resolve() as Promise<void>,
   packaged: false, lock: true, trayAvailable: true, trayDetection: null as Promise<boolean> | null,
-  initialLink: 'ready', read: vi.fn(), write: vi.fn(),
+  initialLink: 'ready', read: vi.fn(), write: vi.fn(), rename: vi.fn(), appStatePath: '/mock/app.json',
   coreCommand: vi.fn(), guardian: null as any, acquire: vi.fn(), admit: vi.fn(), inspect: vi.fn(),
   StartRefused: class extends Error {},
   security: { registerAppScheme: vi.fn(), installGuards: vi.fn(), serveAppScheme: vi.fn(), hardenedWebPreferences: vi.fn(() => ({ sandbox: true })) },
@@ -60,12 +60,13 @@ vi.mock('electron', () => ({
   dialog: { showErrorBox: m.errorBox, showOpenDialog: m.pick, showSaveDialog: m.save }, Notification: class {},
   systemPreferences: { getMediaAccessStatus: m.mediaStatus, askForMediaAccess: m.mediaAsk }
 }))
-vi.mock('node:fs', () => ({ readFileSync: m.read, writeFileSync: m.write, mkdirSync: vi.fn(), readlinkSync: () => 'isolated-pid-ns' }))
+vi.mock('node:fs', () => ({ readFileSync: m.read, writeFileSync: m.write, renameSync: m.rename, rmSync: vi.fn(),
+  mkdirSync: vi.fn(), readlinkSync: () => 'isolated-pid-ns' }))
 vi.mock('../src/main/security', () => m.security)
 vi.mock('../src/main/core-command', () => ({ coreCommand: m.coreCommand }))
 vi.mock('../src/main/paths', () => ({
   profilePaths: () => ({ profileId: 'fixture', configDir: '/mock/config', dataDir: '/mock/data',
-    cacheDir: '/mock/cache', logDir: '/mock/log', appStatePath: '/mock/app.json', socketPath: '/mock/socket', tokenPath: '/mock/token' }),
+    cacheDir: '/mock/cache', logDir: '/mock/log', appStatePath: m.appStatePath, socketPath: '/mock/socket', tokenPath: '/mock/token' }),
   ensureProfileDirs: vi.fn(), ensureToken: vi.fn()
 }))
 vi.mock('../src/main/package-ownership', () => ({ acquirePackagedApp: m.acquire, admitPackagedApp: m.admit,
@@ -125,6 +126,7 @@ beforeEach(() => {
   m.windows.length = 0; m.brokers.length = 0; m.supervisors.length = 0; m.trays.length = 0;
   m.packaged = false; m.lock = true; m.trayAvailable = true; m.trayDetection = null;
   m.initialLink = 'ready'; m.ready = Promise.resolve(); m.deps = null;
+  m.appStatePath = '/mock/app.json'
   m.app = Object.assign(new EventEmitter(), {
     isPackaged: false, requestSingleInstanceLock: vi.fn(() => m.lock), quit: vi.fn(), exit: vi.fn(),
     whenReady: vi.fn(() => m.ready), getAppPath: () => '/mock/app', getVersion: () => '0.1.0', getPath: () => '/mock/downloads',
@@ -619,12 +621,47 @@ describe('inert main-process lifecycle wiring', () => {
     m.read.mockReturnValue(content); const { win, deps } = await boot();
     expect(win.options.width).toBe(1180); expect(deps.getSetupReminderHidden()).toBe(false);
   })
+  it.each(['work', 'home'])('loads and saves only the %s profile, including across a pending resize', async (profile) => {
+    const path = `/mock/${profile}/app-state.json`
+    m.appStatePath = path
+    m.read.mockImplementation((file: string) => JSON.stringify({
+      viewPreferences: { themes: file === path ? profile : 'wrong profile', library: 'old' }, extraFutureField: true
+    }))
+    const { win, deps } = await boot()
+    const snapshot = (sender = win.webContents, senderFrame = win.webContents.mainFrame) => {
+      const event = { sender, senderFrame, returnValue: undefined }
+      m.ipc.emit(IPC.viewPreferences, event)
+      return event.returnValue
+    }
+    expect(snapshot()).toEqual({ themes: profile, library: 'old' })
+    expect(snapshot({})).toEqual({})
+    expect(snapshot(win.webContents, { ...win.webContents.mainFrame, routingId: 4 })).toEqual({})
+    win.webContents.mainFrame.url = 'https://example.test/'
+    expect(snapshot()).toEqual({})
+    win.webContents.mainFrame.url = 'app://odin/index.html'
+
+    win.setBounds({ x: 80, width: 900 })
+    deps.setViewPreference('library', 'new')
+    deps.setViewPreference('enter', 'queue')
+    const latest = { themes: profile, library: 'new', enter: 'queue' }
+    expect(snapshot()).toEqual(latest)
+    m.rename.mockImplementationOnce(() => { throw new Error('failed replacement') })
+    expect(() => deps.setViewPreference('themes', 'not saved')).toThrow('could not be persisted')
+    expect(snapshot()).toEqual(latest)
+    m.write.mockClear(); m.rename.mockClear()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(m.write).toHaveBeenCalledExactlyOnceWith(`${path}.tmp`, expect.any(String), { mode: 0o600, flag: 'wx' })
+    expect(m.write).toHaveBeenCalledBefore(m.rename)
+    expect(m.rename).toHaveBeenCalledExactlyOnceWith(`${path}.tmp`, path)
+    expect(JSON.parse(m.write.mock.calls[0]![1])).toMatchObject({ viewPreferences: latest,
+      extraFutureField: true, windowState: { normalBounds: { x: 80, width: 900 } } })
+  })
   it('one latest-state writer preserves dismissal, geometry, preferences and unknown fields', async () => {
     m.read.mockReturnValue(JSON.stringify({ setupReminderHidden: true, appearance: 'dark', extraFutureField: { value: 1 } }));
     const { win, deps } = await boot(); expect(deps.getSetupReminderHidden()).toBe(true);
     win.setBounds({ x: 100, width: 900 }); deps.setNotifications({ previews: false }); deps.setAppearance('light');
     deps.setSetupReminderHidden(false); win.emit('close', prevent());
-    const saved = JSON.parse(m.write.mock.calls.filter(([path]) => path === '/mock/app.json').at(-1)![1]);
+    const saved = JSON.parse(m.write.mock.calls.filter(([path]) => path === '/mock/app.json.tmp').at(-1)![1]);
     expect(saved).toMatchObject({ setupReminderHidden: false, appearance: 'light', notifications: { previews: false },
       extraFutureField: { value: 1 }, windowState: { normalBounds: { x: 100, width: 900 } } });
     m.write.mockImplementation(() => { throw new Error('disk full') });

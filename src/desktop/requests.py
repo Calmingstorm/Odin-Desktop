@@ -654,7 +654,7 @@ class RequestService:
                                (row["request_id"], row["generation"]) not in acknowledged],
                 "tools": self._snapshot_tools(conversation_id, tables), "controls": controls}
 
-    def _snapshot_tools(self, conversation_id, tables):
+    def _snapshot_tools(self, conversation_id, tables, shown=None):
         # The durable publication outbox survives event retention and sink ACKs.
         # Pair by invocation identity, not tool name or completion order.
         if "desktop_delivery_outbox" not in tables:
@@ -664,11 +664,15 @@ class RequestService:
                 JOIN desktop_requests r ON r.request_id=o.request_id
                 AND r.conversation_id=o.conversation_id
                 WHERE o.conversation_id=? AND o.kind IN ('tool.started','tool.settled')
-                ORDER BY o.event_seq""", (conversation_id,)):
+                AND (? IS NULL OR o.request_id IN (SELECT value FROM json_each(?)))
+                ORDER BY o.event_seq""", (conversation_id, None if shown is None else 1,
+                                         json.dumps(list(shown or ())))):
             frame = json.loads(row[0])
             payload = frame["payload"]
             rid, invocation = payload["request_id"], payload["invocation_id"]
             item = tools.setdefault(rid, {}).setdefault(invocation, {"invocation_id": invocation})
+            if frame["type"] == "tool.started":
+                item["event_seq"] = frame["seq"]
             item.update({key: payload[key] for key in
                          ("tool", "target", "summary", "outcome", "exit_code", "duration_ms")
                          if key in payload})
@@ -692,8 +696,13 @@ class RequestService:
             tool = entry.get("action")
             if not tool:
                 return
+            details = getattr(self.delivery, "tool_details", None)
+            summary, target = tool, None
+            if details:
+                executor = getattr(self.engine.deps, "tool_executor", None)
+                summary, target = details.started(context, invocation, tool, executor)
             self.delivery.tool_started(context, invocation_id=invocation, tool=tool,
-                                       summary=tool)
+                                       summary=summary, target=target)
         else:
             error = entry.get("error") or meta.get("error")
             # The durable operation state, not a prose error guess, decides

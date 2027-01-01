@@ -12,13 +12,13 @@ const mocks = vi.hoisted(() => ({
   protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
   session: { defaultSession: { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() } },
   shell: { openExternal: vi.fn() },
-  invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn(), send: vi.fn(), expose: vi.fn(),
+  invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn(), send: vi.fn(), sendSync: vi.fn(), expose: vi.fn(),
   filePath: vi.fn(), exec: vi.fn(), menus: vi.fn(), image: vi.fn(), trays: [] as any[]
 }))
 vi.mock('electron', () => ({
   app: mocks.app, protocol: mocks.protocol, session: mocks.session, shell: mocks.shell,
   contextBridge: { exposeInMainWorld: mocks.expose },
-  ipcRenderer: { invoke: mocks.invoke, on: mocks.on, removeListener: mocks.removeListener, send: mocks.send },
+  ipcRenderer: { invoke: mocks.invoke, on: mocks.on, removeListener: mocks.removeListener, send: mocks.send, sendSync: mocks.sendSync },
   webUtils: { getPathForFile: mocks.filePath },
   Menu: { buildFromTemplate: mocks.menus }, nativeImage: { createFromPath: mocks.image },
   Tray: class {
@@ -94,12 +94,19 @@ describe('Electron policy wiring without a desktop', () => {
   })
 
   it('exposes every bridge route without exposing native APIs and unsubscribes listeners', async () => {
+    mocks.sendSync.mockReturnValue({ themes: '{"selected":"custom"}' })
     await import('../src/preload/index')
     const api = mocks.expose.mock.calls[0]![1]
     const { IPC, MANAGEMENT, SETTINGS_SHAPED } = await import('../src/shared/api')
     expect(mocks.expose.mock.calls[0]![0]).toBe('odin')
     expect(api.ipcRenderer).toBeUndefined()
-    const exclude = new Set(['attachFiles', ...Object.keys(api).filter(key => key.startsWith('on'))])
+    expect(mocks.sendSync).toHaveBeenCalledExactlyOnceWith(IPC.viewPreferences)
+    expect(mocks.sendSync).toHaveBeenCalledBefore(mocks.expose)
+    expect(api.viewPreferences).toEqual({ themes: '{"selected":"custom"}' })
+    mocks.invoke.mockResolvedValueOnce({ ok: true, result: null })
+    expect(await api.setViewPreference('enter', 'queue')).toEqual({ ok: true, result: null })
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith(IPC.setViewPreference, { key: 'enter', value: 'queue' })
+    const exclude = new Set(['attachFiles', 'viewPreferences', ...Object.keys(api).filter(key => key.startsWith('on'))])
     mocks.invoke.mockResolvedValue({ ok: true, result: {} })
     await api.fetchArtifact('clip', 'audio')
     expect(mocks.invoke).toHaveBeenLastCalledWith(IPC.fetchArtifact, { ref: 'clip', preview: 'audio' })

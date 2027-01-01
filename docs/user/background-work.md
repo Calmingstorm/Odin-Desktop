@@ -7,16 +7,28 @@ conversation to inspect its current request, replies and tool activity. Use its
 **Stop**, **Steer** or **Queue** controls as described in
 [Chat and results](chat-and-results.md#steer-queue-stop-and-resume).
 
-In chat, open **Work**, then select **Refresh** to fetch the current list. The
-Work column separates **Running now**, **Scheduled** and **Finished**, with the
-kind, state, details and offered controls on each row. Empty sections are hidden.
-Paused rules stay in **Scheduled**. **Finished** is not a
-promise that resources were released or external effects were undone. Read the
-row's **Settlement**, especially any warning that release is not confirmed.
+In chat, open **Work**, then select **Refresh** to fetch the current list.
+
+- **Agents** lists agents under the conversation that started them. Choose one to
+  read its task, its steps and its answer, to steer it or to stop it. **Parent
+  chat** opens the conversation that started it. An answer marked **Sent back for
+  more work** was not accepted as finished.
+- **Other work** lists tasks, loops, workflows, processes and schedules under
+  **Running now**, **Scheduled** and **Finished**, with the kind, state, details
+  and offered controls on each row. Empty sections are hidden. Paused rules stay
+  in **Scheduled**.
+
+**Finished** is not a promise that resources were released or external effects
+were undone. Read the row's **Settlement**, especially any warning that release
+is not confirmed.
 
 **Open conversation …** returns to the work's conversation where that link is
 available. Closing the Work column does not stop anything. **Settings → Work**
 also lists schedules and running work. **Unavailable** doesn't mean the list is empty.
+
+In a smaller window the conversation list makes room while Work is open and comes
+back when you close it. In a narrow window Work covers the chat; close it or press
+**Escape** to return.
 
 | Kind | Meaning | Limit |
 |---|---|---|

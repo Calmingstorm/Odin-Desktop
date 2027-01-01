@@ -62,7 +62,9 @@ describe('Sign in from the first-run banner', () => {
     const v = await banner()
     expect(section(v)?.props['data-kind']).toBe('sign-in')
     expect(live(v).textContent()).toContain('Sign in to start chatting')
-    expect(buttons(v)).toEqual(['Sign in with ChatGPT', 'Use another provider', 'Import from Odin', 'Set up later'])
+    const actions = v.root.findAll((node) => node.props.class === 'first-run-actions')[0]!
+    expect(actions.findAll((node) => node.tag === 'button').map((node) => node.textContent().trim()))
+      .toEqual(['Sign in with ChatGPT', 'Use another provider', 'Set up later'])
     // The banner is no longer one live region: only its status part is.
     expect(section(v)?.props.role).toBeUndefined()
   })
@@ -119,12 +121,21 @@ describe('Sign in from the first-run banner', () => {
     expect(message.focus).not.toHaveBeenCalled()
   })
 
+  it('keeps the import from Odin apart from the ways to sign in, and says that no login is copied', async () => {
+    const v = await banner()
+    const line = v.root.findAll((node) => node.props.class === 'first-run-import')[0]!
+    expect(line.textContent().replace(/\s+/g, ' ').trim())
+      .toBe('Already use Odin? Bring over its memory, skills and settings. Your ChatGPT login isn’t copied.')
+    await become({ ...signInNeeded, provider: 'compat' as const })
+    expect(buttons(v)).not.toContain('Bring over its memory, skills and settings.')
+  })
+
   it('sends another provider and importing to their own place in Settings', async () => {
     const v = await banner()
     v.root.button('Use another provider').fire('click'); await flush()
     expect([store.state.view, store.state.settingsSection, store.state.settingsTarget]).toEqual(['settings', 'models', 'providers'])
     store.state.view = 'chat'; store.state.settingsTarget = ''; await flush()
-    v.root.button('Import from Odin').fire('click'); await flush()
+    v.root.button('Bring over its memory, skills and settings.').fire('click'); await flush()
     expect([store.state.view, store.state.settingsSection, store.state.settingsTarget]).toEqual(['settings', 'general', 'importer'])
   })
 

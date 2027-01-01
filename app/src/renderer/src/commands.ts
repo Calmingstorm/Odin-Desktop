@@ -89,7 +89,7 @@ export const COMMANDS: PaletteCommand[] = [
   {
     name: 'new',
     usage: '/new',
-    affects: 'Starts a new conversation.',
+    affects: 'Opens Home. A chat is created when you send the first message.',
     run: () => newConversation()
   },
   {

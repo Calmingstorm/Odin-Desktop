@@ -19,9 +19,11 @@ import { odin } from './bridge'
 import { images } from './artifacts'
 import { isUnavailable, resultMessage } from './capability'
 import { NAV } from './settings-form'
-import { claimSendAttempt, forgetConversation, settleHeld } from './stores/composer'
+import { claimSendAttempt, forgetConversation, HOME_DRAFT, loadDraft, settleHeld } from './stores/composer'
 import { forgetRecording } from './stores/recorder'
 import type {
+  ActivityPage,
+  ActivitySteer,
   Appearance,
   AppState,
   AudioReceipt,
@@ -78,6 +80,8 @@ export interface ControlItem {
   request_id: string
   generation: number
   text?: string
+  sentAfter?: number
+  sentAt?: string
   status: ControlStatus
   detail?: string
 }
@@ -94,6 +98,8 @@ export interface ControlProjection {
 export interface SteerLine {
   control_command_id: string
   text?: string
+  sentAfter?: number
+  sentAt?: string
   status: ControlStatus
   detail?: string
 }
@@ -117,6 +123,7 @@ export interface ConversationView {
   recent: TerminalOutcome[]
   unresolved: TerminalOutcome[]
   tools: Record<string, ToolEntry[]>
+  activity?: ActivityPage['activity']
   controls: Record<string, ControlProjection>
 }
 
@@ -141,13 +148,17 @@ export const state = reactive({
   loaded: false,
   conversations: [] as Conversation[],
   activeId: null as string | null,
+  /** The destination folder belongs to this visit, not to the saved text. */
+  homeDraft: null as { key: string; folder?: string; created?: (id: string) => void } | null,
+  listEpoch: -1,
+  startingChat: false,
   /** Bumped whenever the link is lost or the core changes. */
   recoveryEpoch: 0,
   /** Dedicated settings owners can advance the shared revision without returning a schema. */
   settingsRevision: null as string | null,
   /** Why the latest snapshot of a conversation failed, until a retry starts. */
   loadErrors: {} as Record<string, string | undefined>,
-  /** Why the current recovery couldn't load the conversation list (or create the first chat), until a retry. */
+  /** Why the current recovery couldn't load the conversation list, until a retry. */
   recoveryError: undefined as string | undefined,
   conversationsUnavailable: false,
   unavailableViews: {} as Record<string, boolean | undefined>,
@@ -166,7 +177,7 @@ export const state = reactive({
   showArchived: false,
   search: { open: false, query: '', loading: false, hits: [] as SearchHit[], nextCursor: null as string | null, error: '', unavailable: false },
   /** A window of messages around a search hit that is outside the loaded history. The live view is untouched. */
-  jump: null as { conversationId: string; messageId: string; items: Message[]; hasBefore: boolean; hasAfter: boolean } | null,
+  jump: null as (ActivityPage & { conversationId: string; messageId: string; items: Message[]; hasBefore: boolean; hasAfter: boolean }) | null,
   /** The message a jump points at, highlighted and scrolled into view. */
   highlightId: null as string | null,
   /** Output of a command such as /status, shown in the window and never sent to Odin. A core report is Odin's
@@ -174,6 +185,7 @@ export const state = reactive({
   panel: null as { title: string; text: string; report?: boolean } | null,
   /** Chat or the settings menu. */
   view: 'chat' as 'chat' | 'settings',
+  chatCovered: false,
   /** Retained section only, never a local readiness or completion flag. */
   settingsSection: 'general',
   /** Where opening Settings should land, once: Settings scrolls there, moves focus, and clears it. */
@@ -420,24 +432,16 @@ async function loadAllOnce(epoch: number): Promise<void> {
     return
   }
   applyList(listed.result.items, Number(listed.result.watermark) || 0, generation, held)
-  if (state.conversations.length === 0) {
-    const created = await conversationCommand(
-      'new',
-      (command_id) => odin.createConversation({ command_id, title: 'Chat' }),
-      (answer) => {
-        if (answer.ok) upsertConversation(answer.result.conversation)
-      }
-    )
-    if (!created?.ok) {
-      if (epoch === state.recoveryEpoch) {
-        if (created && !created.ok && isUnavailable(created.error)) state.conversationsUnavailable = true
-        else state.recoveryError = created ? errorText(created) : 'Waiting for Odin to confirm the first conversation.'
-      }
-      return
+  state.listEpoch = epoch
+  if (!state.homeDraft && !state.activeId) {
+    const draft = await loadDraft(HOME_DRAFT)
+    if (epoch !== state.recoveryEpoch) return
+    // A click during the profile read owns navigation. Never mark an unseen reply read at startup.
+    if (!state.homeDraft && !state.activeId) {
+      const chats = state.conversations.filter(c => !c.archived)
+      if (draft || !chats.length || chats.some(c => c.unread > 0)) await newConversation()
+      else state.activeId = chats.reduce((latest, c) => Date.parse(c.updated_at) > Date.parse(latest.updated_at) ? c : latest).id
     }
-  }
-  if (!state.activeId || !state.conversations.some((c) => c.id === state.activeId)) {
-    state.activeId = state.conversations[0]?.id ?? null
   }
   if (state.activeId) await loadConversation(state.activeId)
   state.loaded = true
@@ -549,6 +553,7 @@ function applySnapshot(conversationId: string, view: ConversationView, snapshot:
     return
   }
   view.messages = [...snapshot.messages.items]
+  view.activity = snapshot.activity ?? { positions: {}, steers: [] }
   view.hasMore = snapshot.messages.has_more
   const previousRunning = view.running
   const previousTools = view.tools
@@ -624,6 +629,7 @@ export async function select(conversationId: string): Promise<void> {
 
 /** Shows a conversation: a cached view at once, otherwise once its snapshot loads. */
 async function open(conversationId: string): Promise<void> {
+  state.homeDraft = null
   state.activeId = conversationId
   const view = state.views[conversationId]
   // A view from an earlier recovery is shown but must be refreshed before anything is routed to it, and so must one
@@ -663,7 +669,7 @@ const markingRead = new Map<string, boolean>()
  * shows the latest messages: not while a search result's older window is on screen. Calls during a read in flight
  * are coalesced into one more read after it.
  */
-async function markReadIfAttentive(conversationId: string): Promise<void> {
+export async function markReadIfAttentive(conversationId: string): Promise<void> {
   if (markingRead.has(conversationId)) {
     markingRead.set(conversationId, true)
     return
@@ -673,7 +679,7 @@ async function markReadIfAttentive(conversationId: string): Promise<void> {
   const last = view?.messages[view.messages.length - 1]
   if (!conversation || conversation.unread <= 0 || state.activeId !== conversationId || !last) return
   // A search jump shows older messages, or is on its way to: the latest ones aren't on screen.
-  if (state.jump?.conversationId === conversationId || jumpPending === conversationId) return
+  if (state.view !== 'chat' || state.chatCovered || state.search.open || state.jump?.conversationId === conversationId || jumpPending === conversationId) return
   if (!isAuthoritative(view) || !attentive()) return
   markingRead.set(conversationId, false)
   try {
@@ -753,15 +759,31 @@ async function refreshConversations(): Promise<void> {
   applyList(listed.result.items, Number(listed.result.watermark) || 0, generation)
 }
 
-export async function renameConversation(id: string, title: string): Promise<boolean> {
+export async function renameConversation(id: string, title: string | null): Promise<boolean> {
   const conversation = conversationById(id)
   if (!conversation) return false
+  // Only an explicit Generate title action passes null. Never send message text
+  // across the bridge: the engine can read the original even in a paged chat.
+  const change = title === null ? { generate_title: true as const } : { title }
   const answer = await conversationCommand(
     id,
-    (command_id) => odin.updateConversation({ command_id, id, expected_rev: conversation.rev, title }),
+    (command_id) => odin.updateConversation({ command_id, id, expected_rev: conversation.rev, ...change }),
     settleConversation
   )
   return Boolean(answer?.ok)
+}
+
+/** Use only the messages previewed by Home. A newer arrival must stay unread. */
+export async function markPreviewsRead(entries: { id: string; through: string }[]): Promise<void> {
+  const epoch = state.recoveryEpoch
+  for (const { id, through } of entries) {
+    if (epoch !== state.recoveryEpoch || state.app.link !== 'ready') break
+    const c = conversationById(id)
+    if (!c?.unread || c.archived) continue
+    const result = await odin.markRead({ id, through_message_id: through })
+    if (result.ok) upsertConversation(result.result.conversation)
+    else note(resultMessage(result, 'Conversations'))
+  }
 }
 
 export async function setArchived(id: string, archived: boolean): Promise<boolean> {
@@ -863,14 +885,17 @@ function removeConversation(id: string, final = true): void {
 
 /** Each search's generation: an answer to an earlier search, even for the same words, never replaces a newer one. */
 let searchGeneration = 0
+// A cursor belongs to the original set of chats, even while the sidebar changes.
+let searchScope: { conversation_ids?: string[] } = {}
 
-export async function runSearch(query: string): Promise<void> {
+export async function runSearch(query: string, conversationIds?: string[]): Promise<void> {
   const mine = ++searchGeneration
+  searchScope = conversationIds ? { conversation_ids: conversationIds } : {}
   state.search.query = query
   state.search.loading = true
   state.search.error = ''
   state.search.unavailable = false
-  const result = await odin.search({ query, limit: 20 })
+  const result = await odin.search({ query, limit: 20, ...searchScope })
   if (mine !== searchGeneration) return
   state.search.loading = false
   if (!result.ok) {
@@ -889,7 +914,7 @@ export async function moreResults(): Promise<void> {
   if (!nextCursor || state.search.loading) return
   const mine = searchGeneration
   state.search.loading = true
-  const result = await odin.search({ query, limit: 20, cursor: nextCursor })
+  const result = await odin.search({ query, limit: 20, cursor: nextCursor, ...searchScope })
   if (mine !== searchGeneration) return
   state.search.loading = false
   if (!result.ok) {
@@ -956,6 +981,8 @@ export async function jumpToMessage(conversationId: string, messageId: string): 
   state.jump = {
     conversationId,
     messageId,
+    activity: result.result.activity,
+    tools: result.result.tools,
     items: result.result.items,
     hasBefore: result.result.has_before,
     hasAfter: result.result.has_after
@@ -988,12 +1015,72 @@ export function backToLatest(): void {
   if (wasJump && wasJump === state.activeId) void markReadIfAttentive(wasJump)
 }
 
-export async function newConversation(): Promise<void> {
-  await conversationCommand(
-    'new',
-    (command_id) => odin.createConversation({ command_id, title: 'New chat' }),
-    (answer, late) => openCreated(answer, late, 'Your new conversation')
-  )
+export async function newConversation(folder?: string, created?: (id: string) => void): Promise<void> {
+  state.search.open = false
+  state.panel = null
+  if (state.homeDraft && state.homeDraft.folder === folder && !state.activeId) return
+  clearNavigation()
+  state.activeId = null
+  state.homeDraft = { key: HOME_DRAFT, folder, created }
+}
+
+export function homeReady(): boolean {
+  return !!state.homeDraft && !state.activeId && state.loaded && state.app.link === 'ready' &&
+    state.listEpoch === state.recoveryEpoch && !state.recoveryError && !state.conversationsUnavailable
+}
+
+// Reuse a confirmed creation if its snapshot failed or its receipt arrived late.
+// A late answer may update the list, but must never navigate, upload or send by itself.
+const createdForDraft = new Map<string, string>()
+export async function prepareFirstMessage(key: string, unchanged: () => boolean): Promise<string | null> {
+  const draft = state.homeDraft, nav = navigationGeneration, epoch = state.recoveryEpoch
+  const current = (): boolean => homeReady() && state.homeDraft === draft && nav === navigationGeneration &&
+    epoch === state.recoveryEpoch && state.view === 'chat' && !state.search.open && unchanged()
+  if (!draft || draft.key !== key || state.startingChat || !current()) return null
+  state.startingChat = true
+  try {
+    let id = createdForDraft.get(key)
+    if (id && (!conversationById(id) || deleted.has(id))) { createdForDraft.delete(key); id = undefined }
+    if (!id) {
+      const answer = await conversationCommand('new',
+        command_id => odin.createConversation({ command_id, title: 'New chat' }),
+        (result, late) => {
+          if (!result.ok) return note(resultMessage(result, 'Conversations'))
+          const c = result.result.conversation
+          if (deleted.has(c.id)) return
+          upsertConversation(c)
+          createdForDraft.set(key, c.id)
+          if (late) note('Chat confirmed. Your draft was not sent. Review it and press Send when ready.')
+        })
+      if (!answer?.ok) return null
+      id = createdForDraft.get(key)
+    }
+    if (!id || !current()) return null
+    await loadConversation(id)
+    if (!current()) return null
+    const view = state.views[id]
+    if (!view || !canAct(id)) {
+      note(state.loadErrors[id] || 'Could not load the new chat. Your draft is still here. Try Send again.')
+      return null
+    }
+    const confirmed = conversationById(id)
+    if (!confirmed || confirmed.archived ||
+        view.messages.length || view.running || view.queued.length || view.recent.length || view.unresolved.length) {
+      createdForDraft.delete(key)
+      note('That chat changed. Nothing was sent. Press Send to start a fresh chat.')
+      return null
+    }
+    note('')
+    return id
+  } finally { state.startingChat = false }
+}
+
+export function enterCreatedChat(key: string, id: string): void {
+  if (createdForDraft.get(key) !== id || state.homeDraft?.key !== key) return
+  createdForDraft.delete(key)
+  state.homeDraft.created?.(id)
+  clearNavigation()
+  void open(id)
 }
 
 /** Loads the page of history before the oldest message shown. */
@@ -1009,13 +1096,21 @@ export async function loadOlder(conversationId: string): Promise<void> {
   if (state.views[conversationId] !== view || view.loadToken !== loadToken || epoch !== state.recoveryEpoch) return
   if (!result.ok) return note(errorText(result))
   const known = new Set(view.messages.map((m) => m.id))
+  // An older page can overlap the newest request. Never overwrite fresher settlements.
+  for (const [id, tools] of Object.entries(result.result.tools ?? {})) view.tools[id] ??= tools
+  if (result.result.activity) {
+    const activity = view.activity ??= { positions: {}, steers: [] }
+    Object.assign(activity.positions, result.result.activity.positions)
+    const ids = new Set(activity.steers.map((s) => s.control_command_id))
+    activity.steers.unshift(...result.result.activity.steers.filter((s) => !ids.has(s.control_command_id)))
+  }
   view.messages = [...result.result.items.filter((m) => !known.has(m.id)), ...view.messages]
   view.hasMore = result.result.has_more
 }
 
 /**
  * Submits text. The core may consume a bare resume trigger instead of committing a new user message.
- * While a task runs, the composer instead steers it or queues a follow-up (explicit modes).
+ * While a task runs, the composer instead steers it or queues a follow-up.
  * Attachments go only with a message: a steer carries text alone.
  */
 /** Odin's resume command: the bare word, with only trailing `!` or `.` (turn_resume.is_resume_trigger). */
@@ -1053,7 +1148,7 @@ export async function send(
   const running = view.running
   if (running && mode === 'steer') {
     if (attachments.length) {
-      note('Attachments go with a message, not a steer. Choose Queue to send them as a follow-up.')
+      note('Attachments go with a message, not a steer. Queue them as a follow-up.')
       return false
     }
     return steer(conversationId, running, text)
@@ -1171,6 +1266,8 @@ async function steer(conversationId: string, running: RunningRequest, text: stri
     conversation_id: conversationId,
     request_id: running.request_id,
     generation: running.generation,
+    sentAfter: state.views[conversationId]?.watermark,
+    sentAt: new Date().toISOString(),
     text,
     status: 'sending'
   })
@@ -1243,9 +1340,11 @@ export function steersFor(conversationId: string, requestId: string, generation:
   const projected = state.views[conversationId]?.controls ?? {}
   const matches = (c: { kind: string; request_id: string; generation: number }): boolean =>
     c.kind === 'steer' && c.request_id === requestId && c.generation === generation
-  const lines: SteerLine[] = state.controls.filter(matches).map((c) => ({
+  const lines: SteerLine[] = state.controls.filter((c) => c.conversation_id === conversationId && matches(c)).map((c) => ({
     control_command_id: c.control_command_id,
     text: c.text,
+    sentAfter: c.sentAfter,
+    sentAt: c.sentAt,
     status: higher(c.status, projected[c.control_command_id]?.status),
     detail: c.detail
   }))
@@ -1468,6 +1567,8 @@ function applyToView(view: ConversationView, event: CoreEvent): void {
   switch (event.type) {
     case 'message.committed': {
       const message = p.message as Message
+      const activity = view.activity ??= { positions: {}, steers: [] }
+      activity.positions[message.id] = event.seq
       const index = view.messages.findIndex((m) => m.id === message.id)
       if (index >= 0) view.messages[index] = message
       else view.messages.push(message)
@@ -1501,6 +1602,7 @@ function applyToView(view: ConversationView, event: CoreEvent): void {
       if (list.some((t) => t.invocation_id === invocationId)) return
       list.push({
         invocation_id: invocationId,
+        event_seq: event.seq,
         tool: String(p.tool),
         started_at: event.at,
         // The current core's tool events omit generation; bind timing to the live request when available.
@@ -1520,6 +1622,17 @@ function applyToView(view: ConversationView, event: CoreEvent): void {
     }
     case 'control.receipt': {
       const id = String(p.control_command_id)
+      if (p.kind === 'steer') {
+        const activity = view.activity ??= { positions: {}, steers: [] }
+        const existing = activity.steers.find((s) => s.control_command_id === id && s.request_id === requestId && s.generation === generation)
+        const disposition = String(p.disposition)
+        if (existing) existing.disposition = higher(statusOf(existing.disposition), statusOf(disposition))
+        else if (disposition === 'queued' && typeof p.text === 'string') {
+          const steer: ActivitySteer = { control_command_id: id, request_id: requestId, generation, text: p.text,
+            disposition, created_at: event.at, event_seq: event.seq }
+          activity.steers.push(steer)
+        }
+      }
       const current = view.controls[id]
       if (current) advance(current, String(p.disposition))
       else {

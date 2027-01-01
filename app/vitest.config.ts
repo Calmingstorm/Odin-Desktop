@@ -8,7 +8,9 @@ type Transform = (this: unknown, code: string, id: string, options?: { ssr?: boo
  * code on a renderer of its own. In Node, Vitest would otherwise ask for server-rendering code.
  */
 function clientVue(): Plugin {
-  const plugin = vue()
+  // The object-based test host creates individual nodes. It has no DOM parser
+  // for the concatenated HTML/SVG that Vue hoists into insertStaticContent.
+  const plugin = vue({ template: { compilerOptions: { hoistStatic: false } } })
   const transform = plugin.transform as { handler: Transform }
   const handler = transform.handler
   transform.handler = function (code, id, options) {

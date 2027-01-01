@@ -11,6 +11,8 @@ import { reportPlainText } from '../shared/report-text'
 import { assertAdvancedInventory, advancedPresentation } from './advanced-capture-contract'
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+/** The link's own state. A warning takes the place of the word "Connected" in the bar. */
+const CONNECTED = 'Boolean(document.querySelector(".link.ready"))'
 interface SmokeMessage { id: string; role: string; text: string; request_id?: string; attachments?: unknown[]; artifacts?: unknown[] }
 
 // The engine's sentence for a request the provider rejects (src/error_presentation.py
@@ -440,21 +442,26 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
 
   let conversationId = ''
   if (!process.env.ODIN_SMOKE_PROVIDER_BASE_URL) {
-  await until(async () => (await text('.status')).includes('Connected') &&
-    await run<boolean>(`['Status', 'Usage'].every(label => Array.from(document.querySelectorAll('.status button')).some(e => e.textContent.trim() === label && !e.disabled))`), 'connected status bar and report actions')
+  await until(async () => await run<boolean>(CONNECTED) &&
+    await run<boolean>(`['Status', 'Full /usage report'].every(label => Array.from(document.querySelectorAll('.chat-status .report-actions button')).some(e => e.textContent.trim() === label && !e.disabled))`), 'connected status bar and report actions')
   const compactStatus = await text('.status')
   assert(!compactStatus.includes(status.version), 'engine version belongs in General About, not the compact status bar')
   for (const provider of status.providers) {
+    const badge = `${provider.name === 'compat' ? 'openai-compatible' : provider.name} ${provider.health}`
     if (['degraded', 'unavailable', 'error', 'failed'].includes(provider.health)) {
-      assert(compactStatus.includes(`${provider.name} ${provider.health}`), 'status bar must retain actionable provider failures')
-    } else assert(!compactStatus.includes(`${provider.name} ${provider.health}`), 'status bar must omit routine provider badges')
+      assert(compactStatus.toLowerCase().includes(badge), 'status bar must retain actionable provider failures')
+    } else assert(!compactStatus.toLowerCase().includes(badge), 'status bar must omit routine provider badges')
   }
   screens.push({ screen: 'Status', text: await text('.status') })
-  // The renderer creates Chat only after a successful empty list, then loads
-  // an authoritative snapshot. A missing provider does not unserve chat.
-  await until(async () => (await count('.conv-row')) === 1 && (await content('.message-scroll')).includes(seededWorkProof ? 'Harmless catch-up notice' : 'Ask Odin anything.') &&
-    await run<boolean>('document.querySelector(".composer textarea")?.disabled === false'), 'real first conversation and snapshot')
-  assert.equal(await text('.conv.active .conv-title'), 'Chat')
+  // A fresh profile opens on the start page and has no chat before its first message. A profile with a chat opens
+  // that chat from its authoritative snapshot. A missing provider does not unserve either.
+  const startPage = async (rows: number): Promise<boolean> => (await count('.conv-row')) === rows && (await count('.conv.active')) === 0 &&
+    (await content('.message-scroll')).includes('Ask Odin anything.') && await run<boolean>('document.querySelector(".composer textarea")?.disabled === false')
+  if (seededWorkProof) {
+    await until(async () => (await count('.conv-row')) === 1 && (await content('.message-scroll')).includes('Harmless catch-up notice') &&
+      await run<boolean>('document.querySelector(".composer textarea")?.disabled === false'), 'real first conversation and snapshot')
+    assert.equal(await text('.conv.active .conv-title'), 'Chat')
+  } else await until(() => startPage(0), 'start page of a fresh real profile')
   assert.equal(await count('.sidebar-notice'), 0, 'served conversations must not claim unavailable')
   if (seededWorkProof) {
     assert((await count('.msg')) > 0, 'real background publication must appear in the transcript')
@@ -466,26 +473,34 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     screens.push({ screen: 'Stored report paging and D12 catch-up notice', text: await content('.message-scroll') })
     writeFileSync(out.replace(/\.png$/i, '') + '-report.png', (await win.webContents.capturePage()).toPNG())
   } else {
-    assert.equal(await count('.msg'), 0, 'fresh real conversation must not seed fixture messages')
+    assert.equal(await count('.msg'), 0, 'a fresh real profile must not seed fixture messages')
   }
   assert(await run('document.querySelector(".composer button[type=submit]")?.disabled === true'), 'empty composer must not send')
   assert(await run(`document.querySelector(${JSON.stringify('button[aria-label="Attach files"]')})?.disabled === false`), 'served chat must offer attachments')
   const initial = await broker.request('conversations.list')
   assert(initial.ok, 'real conversation list must succeed')
   const initialItems = (initial.result as { items: Array<{ id: string; title: string }> }).items
-  assert.equal(initialItems.length, 1, 'first Chat must be persisted by the core, not a fixture row')
-  assert.equal(initialItems[0]!.title, 'Chat')
+  assert.deepEqual(initialItems.map((item) => item.title), seededWorkProof ? ['Chat'] : [], 'only the core persists a chat, and opening the app creates none')
   screens.push({ screen: 'Chat and conversations', text: await text('.main') })
-  await click('button[aria-label="New conversation"]')
-  await until(async () => (await count('.conv-row')) === 2 && (await text('.conv.active .conv-title')) === 'New chat' &&
-    (await text('.message-scroll')).includes('Ask Odin anything.') &&
+  await click('button.new-conversation')
+  await until(() => startPage(initialItems.length), 'start page of a new chat')
+  const untouched = await broker.request('conversations.list')
+  assert(untouched.ok && (untouched.result as { items: unknown[] }).items.length === initialItems.length, 'New chat creates nothing before the first message')
+  // Without a provider the window keeps a first message, so the chat comes from the core, as another client would create it.
+  const commandId = randomUUID()
+  const created = await broker.request('conversations.create', { command_id: commandId, title: 'New chat' }, commandId)
+  assert(created.ok, 'the real core creates a conversation')
+  conversationId = (created.result as { conversation: { id: string } }).conversation.id
+  await until(async () => (await count('.conv-row')) === initialItems.length + 1, 'the created conversation in the sidebar')
+  await run(`Array.from(document.querySelectorAll('.conv-row .conv')).find(row => row.textContent.includes('New chat')).click()`)
+  await until(async () => (await text('.conv.active .conv-title')) === 'New chat' && (await text('.message-scroll')).includes('Ask Odin anything.') &&
     await run<boolean>('document.querySelector(".composer textarea")?.disabled === false'), 'real new conversation and snapshot')
-  const created = await broker.request('conversations.list')
-  assert(created.ok, 'created conversations must be readable from the real core')
-  const createdItems = (created.result as { items: Array<{ id: string; title: string }> }).items
-  assert.equal(createdItems.length, 2)
-  conversationId = createdItems.find((item) => item.title === 'New chat')!.id
-  assert.notEqual(conversationId, initialItems[0]!.id)
+  const listedAfter = await broker.request('conversations.list')
+  assert(listedAfter.ok, 'created conversations must be readable from the real core')
+  const createdItems = (listedAfter.result as { items: Array<{ id: string; title: string }> }).items
+  assert.equal(createdItems.length, initialItems.length + 1)
+  assert(createdItems.some((item) => item.id === conversationId && item.title === 'New chat'))
+  assert(!initialItems.some((item) => item.id === conversationId))
   const emptySnapshot = await broker.request('conversation.snapshot', { conversation_id: conversationId })
   assert(emptySnapshot.ok, 'new conversation snapshot must be served')
   assert.deepEqual((emptySnapshot.result as { messages: { items: unknown[] } }).messages.items, [])
@@ -497,7 +512,8 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   // Both status-bar actions and slash commands remain useful without a provider.
   // Click the real retained buttons, not merely their labels.
   for (const report of ['Status', 'Usage']) {
-    await run(`(() => { const button = Array.from(document.querySelectorAll('.status button')).find(b => b.textContent.trim() === ${JSON.stringify(report)}); if (!button || button.disabled) throw new Error('Missing enabled status report action'); button.click(); })()`)
+    await click(report === 'Status' ? '.chat-status .link' : '.chat-context')
+    await run(`(() => { const button = Array.from(document.querySelectorAll('.chat-status .report-actions button')).find(b => b.textContent.trim() === ${JSON.stringify(report === 'Status' ? report : 'Full /usage report')}); if (!button || button.disabled) throw new Error('Missing enabled status report action'); button.click(); })()`)
     // The panel shows the core's report with its Markdown rendered.
     const expected = report === 'Status' ? status.version : reportPlainText((reads['usage.get'] as { summary: string }).summary)
     await until(async () => (await text('.composer .panel-text')).includes(expected), `status bar ${report} report`)
@@ -527,10 +543,10 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     }
   }
   }
-  const send = async (value: string): Promise<void> => {
+  const send = async (value: string, ctrlKey = false): Promise<void> => {
     await setInput('.composer textarea', value)
     await until(() => run('document.querySelector(".composer button[type=submit]")?.disabled === false'), 'sendable composer')
-    await run('document.querySelector(".composer form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))')
+    await run(`document.querySelector('.composer textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: ${ctrlKey}, bubbles: true, cancelable: true }))`)
     await until(() => run('document.querySelector(".composer textarea").value === ""'), 'submit admission/receipt')
   }
   const idle = (): Promise<void> => until(async () => {
@@ -563,11 +579,9 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     if (await run('Boolean(document.querySelector(".first-run button"))')) {
       await run('Array.from(document.querySelectorAll(".first-run button")).find(b => b.textContent.trim() === "Retry")?.click()')
     }
-    await until(async () => (await text('.rail-link')).includes('Connected'), 'real ready connection indicator')
-    // The renderer legitimately creates its first conversation on an empty
-    // served core. Never confuse that successful command with fixture seeding.
-    if (await run<number>('document.querySelectorAll(".conv-row").length') === 0) await click('button[title="New conversation"]')
-    await until(() => run('document.querySelectorAll(".conv-row").length === 1 && !document.querySelector(".composer textarea")?.disabled'), 'real conversation creation')
+    await until(() => run<boolean>(CONNECTED), 'real ready connection indicator')
+    // The seeded profile has one chat, and the app opens it.
+    await until(() => run('document.querySelectorAll(".conv-row").length === 1 && Boolean(document.querySelector(".conv.active")) && !document.querySelector(".composer textarea")?.disabled'), 'the seeded real conversation')
     await until(async () => !(await text('.composer')).includes('Loading this conversation'), 'snapshot catch-up')
     const conversations = await bridge<{ ok: boolean; result: { items: Array<{ id: string }> } }>('listConversations')
     assert(conversations.ok)
@@ -617,6 +631,7 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     await idle()
     await click('.tools-toggle')
     await until(() => run('Boolean(document.querySelector(".tool-row"))'), 'tool row')
+    await pause(50) // Vue drops a click from the same millisecond in which the row appeared. No person is that fast.
     await click('.tool-row')
     await until(async () => (await text('.tool-detail')).includes('preview') || await run<boolean>('Boolean(document.querySelector(".tool-output button"))'), 'real tool details')
     let pages = 0
@@ -731,12 +746,11 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     const steerTarget = await bridge<{ ok: boolean; result: { running: { request_id: string; generation: number } | null } }>('snapshotConversation', { conversation_id: cid })
     assert(steerTarget.ok && steerTarget.result.running)
     const queueStart = events.length
-    await click('.composer input[value="queue"]')
-    await send('[reply] queued smoke follow-up')
+    await send('[reply] queued smoke follow-up', true)
     await until(async () => events.slice(queueStart).some((e) => e.type === 'request.queued' && e.payload.conversation_id === cid), 'real queued follow-up')
-    await click('.composer input[value="steer"]')
     await send('smoke steering instruction')
-    await until(async () => /waiting for Odin|Odin has read|not used/.test(await text('.message-scroll')), 'Steer receipt')
+    // The steer stands in the chat as the person's own message, with its receipt until Odin reads it.
+    await until(async () => (await text('.steer-message .steer-text')) === 'smoke steering instruction' && /waiting for/i.test(await text('.steer-message .steer-state')), 'Steer receipt')
     await record('Steer receipt before release', '.message-scroll')
     assert(process.env.ODIN_SMOKE_PROVIDER_BASE_URL?.startsWith('http://127.0.0.1:'), 'loopback only')
     const released = await fetch(new URL('/release', process.env.ODIN_SMOKE_PROVIDER_BASE_URL), {
@@ -748,14 +762,14 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     evidence.steeredRequest = steerTarget.result.running
     evidence.queuedFollowup = (await snapshot()).messages.find((m) => m.text === '[reply] queued smoke follow-up')
 
-    await click('button[title="Search all conversations (Ctrl+Shift+F)"]')
+    await click('.conv-search')
     await setInput('.search-form input', 'smoke-search-needle')
     await run('document.querySelector(".search-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))')
     await until(() => run('document.querySelectorAll(".search-hits .hit").length > 0'), 'real search')
     await record('Real search', '.search-panel')
     await click('.search-hits .hit')
     await until(() => run('Boolean(document.querySelector(".msg.highlight"))'), 'jump to real message')
-    await click('button[aria-label="Close search"]')
+    await until(async () => (await count('.search-panel')) === 0, 'search dismisses after navigation')
     if (await run('Boolean(document.querySelector(".jump-banner button"))')) await click('.jump-banner button')
     await click('.conv-row .conv-more')
     await click('.menu button:nth-child(5)')
@@ -811,7 +825,7 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   // Preserve main's fresh-profile management, unavailable provider and search gates
   // before the provider-backed workflow adds real logs, messages and usage.
   async function qualifyFreshManagement(): Promise<void> {
-  await click('button[title="Search all conversations (Ctrl+Shift+F)"]')
+  await click('.conv-search')
   await run(`(() => {
     const input = document.querySelector('.search-form input');
     input.value = 'smoke query'; input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -825,9 +839,11 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   assert.deepEqual((searched.result as { hits: unknown[] }).hits, [])
   assert.equal((searched.result as { next_cursor: string | null }).next_cursor, null)
   screens.push({ screen: 'Search', text: await text('.search-panel') })
+  await click('button[aria-label="Close search"]')
   await click('.work-toggle')
   let receipt: unknown
   if (seededWorkProof) {
+    await click('.work-tabs button:last-child')
     await until(async () => (await text('.work-panel')).includes('Harmless completed task') &&
       (await text('.work-panel')).includes('The outcome is not confirmed.'), 'real Work detail and honest unconfirmed outcome')
     const work = await broker.request('work.list')
@@ -861,15 +877,16 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   await until(async () => (await run<number>('document.querySelectorAll(".settings-nav-item").length')) > 1, 'settings navigation')
   await until(async () => (await count('[id="settings-curated-timezone"]')) === 1, 'real curated time zone before enumerating all sections')
   const sections = await run<string[]>('Array.from(document.querySelectorAll(".settings-nav-item"), b => b.innerText)')
-  assert.deepEqual(sections, ['General', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy'])
+  assert.deepEqual(sections, ['General', 'Themes', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy'])
   // Data and privacy owns both previous state/records surfaces. Advanced is
-  // secondary access from General, never a tenth primary destination.
+  // secondary access from General, never another primary destination.
   const destinations = [...sections, 'Usage, logs and audit', 'Advanced settings']
   // Check unserved work owners separately from the wired Step 6A read panels.
   const servicePanels: Record<string, string[]> = {
   }
   const servedPanels: Record<string, Array<[string, RegExp]>> = {
     'Models and providers': [['.codex-accounts', seededWorkProof ? /No accounts\. Add an account to use Codex\./ : /keyring.*(?:locked|unavailable)/i]],
+    Themes: [['.studio', /(?:Dark|Light) palettes.*Odin selected.*Design a theme/s]],
     Personality: [['section[aria-label="Personality"]', /preset|personality/i]],
     Tools: [['section[aria-label="Built-in tools"]', /run_command/], ['section[aria-label="Tool timeouts"]', /Default|seconds/i]],
     Skills: [['section[aria-label="Skills"]', /New skill/]],
@@ -930,7 +947,7 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     assert.deepEqual((observations.diffs!.result as { entries: unknown[] }).entries, [])
     assert.deepEqual((observations.trajectories!.result as { files: string[] }).files, [])
     assert.deepEqual((observations.search!.result as { hits: unknown[] }).hits, [])
-    assert.equal((observations.conversations!.result as { items: unknown[] }).items.length, 2, 'only first Chat and explicitly created New chat may exist')
+    assert.equal((observations.conversations!.result as { items: unknown[] }).items.length, 1, 'only the explicitly created New chat may exist')
     for (const key of ['auditTail', 'logTail']) {
       const tail = observations[key]!.result as { lines: unknown[]; cursor: string; availability: string }
       assert.deepEqual(tail.lines, [], 'fresh records tails must not invent activity')
@@ -993,10 +1010,10 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   assert.deepEqual({ state: health.browser.state, ready: health.browser.ready, retry_available: health.browser.retry_available }, { state: 'unavailable', ready: false, retry_available: true })
   for (let i = 0; i < destinations.length; i++) {
     const destination = destinations[i]!
-    if (i < sections.length) await click(`.settings-nav-item:nth-of-type(${i + 2})`)
+    if (i < sections.length) await click(`.settings-nav-item:nth-of-type(${i + 1})`)
     else if (destination === 'Usage, logs and audit') await click('.settings-subnav button:nth-of-type(3)')
     else {
-      await click('.settings-nav-item:nth-of-type(2)')
+      await click('.settings-nav-item:nth-of-type(1)')
       await run(`(() => { const buttons = Array.from(document.querySelectorAll('.settings-body button')).filter(b => b.textContent.trim() === 'Advanced settings'); if (buttons.length !== 1 || buttons[0].disabled) throw new Error('Expected one enabled Advanced settings button'); buttons[0].click(); })()`)
       await until(async () => (await count('[id="settings-curated-logging.level"]')) === 1, 'real secondary Advanced log detail')
     }
@@ -1259,18 +1276,18 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   screens.push({ screen: 'Chat / unavailable provider', text: await text('.main') })
 
   // Search is backed by the committed transcript, including navigation to a hit.
-  assert(await run('Boolean(document.querySelector(".search-panel"))'), 'search panel remains open across settings')
+  await click('.conv-search')
   await run(`(() => {
     const input = document.querySelector('.search-form input');
     input.value = ${JSON.stringify(submissionText)}; input.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('.search-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   })()`)
-  await until(async () => (await text('.search-panel .search-note')).includes('1 results.') && (await count('.search-hits li')) === 1, 'real committed transcript search hit')
+  await until(async () => (await text('.search-panel .search-note')).includes('1 message result.') && (await count('.search-hits li')) === 1, 'real committed transcript search hit')
   assert.equal(await count('#conversation-search-error'), 0)
   assert((await text('.search-hits .hit-snippet')).includes(submissionText))
+  screens.push({ screen: 'Search / committed transcript', text: await text('.search-panel') })
   await click('.search-hits .hit')
   await until(async () => (await content('.message-scroll .msg.highlight .body')) === submissionText, 'real search hit navigation')
-  screens.push({ screen: 'Search / committed transcript', text: await text('.search-panel') })
   writeFileSync(out.replace(/\.png$/i, '') + '-chat.png', (await win.webContents.capturePage()).toPNG())
   assert.equal(broker.linkState, 'ready')
   if (seededWorkProof) assert.deepEqual(counts(), beforePaging, 'all report reads and UI navigation must not rerun a check')

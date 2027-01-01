@@ -4,13 +4,24 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from ..llm.secret_scrubber import scrub_output_secrets
+from ..storage_redaction import _scrub_tool_input_for_storage
+from ..tools.defs.computer import COMPUTER_TOOL_NAMES
+from ..tools.output_authorization import host_binding, request_host_authorizer, request_scope_id
 from ..tools.output_delivery import DeliveredOutput, render_page
 from ..tools.output_retention import BinarySnapshot, OutputStore
 from .artifacts import ArtifactStore, ResultReadError, _integer
 from .commands import JournalStore, canonical_json
+from .tool_activity import activity_label
+
+if TYPE_CHECKING:
+    from ..llm.types import ToolCall
+    from .delivery import RequestContext
 
 TOOL_DETAIL_SCHEMA = {
     "desktop_tool_details": {"request_id", "invocation_id", "owner", "conversation_id",
@@ -74,6 +85,89 @@ def _preview(delivered_output: str) -> tuple[list[dict], str | None, str | None]
     return previews, cursor, attachment_cursor
 
 
+def _process_target(context, arguments, executor):
+    action = arguments.get("action")
+    if action == "start":
+        return arguments.get("host")
+    # Subsequent actions address a process generation, not a supplied host or
+    # the current default. Don't expose another conversation's process.
+    registry = getattr(executor, "_process_registry", None)
+    pid = arguments.get("pid")
+    if not registry or action not in ("poll", "write", "kill") or type(pid) is not int:
+        return None
+    info = registry.output_info(pid, arguments.get("cursor") if action == "poll" else None)
+    if (not info or info.owner_id != context.owner_id
+            or info.origin_channel != context.conversation_id
+            or info.scope_id != request_scope_id.get()):
+        return None
+    target = executor.host_registry.get(info.host_alias or info.host, targetable_only=True)
+    return target.alias if target and host_binding(target) == info.host_binding else None
+
+
+def _activity_target(context, tool, arguments, executor):
+    """Show only known, available aliases selected by this tool's host contract."""
+    # A host filter, future schedule or arbitrary skill input is not a target.
+    if tool not in COMPUTER_TOOL_NAMES and tool not in (
+        "run_command", "run_script", "run_command_multi", "validate_action", "manage_process",
+        "read_file", "apply_patch", "http_probe", "post_file", "analyze_pdf", "analyze_image",
+        "analyze_audio",
+    ):
+        return None
+    registry = executor.host_registry
+    access = executor._host_access
+    aliases = access.get_allowed_hosts(context.owner_id) if access else registry.active_aliases()
+    allowed = request_host_authorizer.get()
+    targets = {alias: target for alias in aliases
+               if (allowed is None or allowed(alias))
+               and (target := registry.get(alias, targetable_only=True)) is not None}
+    local = [alias for alias in targets if targets[alias].local]
+    if len(local) == len(targets):
+        return None
+
+    host = arguments.get("host")
+    if tool in ("run_command", "run_script"):
+        host = host or executor._resolve_default_host(context.owner_id)
+    elif tool == "run_command_multi":
+        hosts = arguments.get("hosts")
+        if hosts in ("all", ["all"]):
+            return ", ".join(targets)
+        if not isinstance(hosts, list):
+            return None
+        selected = (h for h in hosts if isinstance(h, str) and h in targets)
+        return ", ".join(dict.fromkeys(selected)) or None
+    elif tool == "validate_action":
+        from ..tools.post_validation import parse_checks
+
+        try:
+            checks, errors = parse_checks(arguments.get("checks"))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if errors:
+            return None
+        default = (str(arguments.get("default_host") or "").strip()
+                   or executor._resolve_default_host(context.owner_id) or "localhost")
+        hosts = (check.host or default for check in checks)
+        return ", ".join(dict.fromkeys(h for h in hosts if h in targets)) or None
+    elif tool in COMPUTER_TOOL_NAMES or (tool == "http_probe" and not host):
+        # These use the local machine directly, not the command default.
+        return local[0] if len(local) == 1 else None
+    elif tool == "manage_process":
+        host = _process_target(context, arguments, executor)
+    elif tool in ("post_file", "analyze_pdf", "analyze_image", "analyze_audio"):
+        if not arguments.get("path") or any(
+                arguments.get(k) for k in ("url", "clip", "attachment")):
+            return None
+    return host if isinstance(host, str) and host in targets else None
+
+
+@dataclass
+class _LiveCall:
+    context: RequestContext
+    block: ToolCall
+    started: bool = False
+    target: str | None = None
+
+
 class ToolDetailsStore:
     def __init__(self, store: JournalStore, *, output_store: OutputStore,
                  artifacts: ArtifactStore, authorize=None, preview_chars: int = 12000) -> None:
@@ -81,6 +175,7 @@ class ToolDetailsStore:
             raise ValueError("Expected bounded preview size")
         self.store, self.output_store, self.artifacts = store, output_store, artifacts
         self.authorize, self.preview_chars = authorize, preview_chars
+        self._live: dict[tuple[str, str], _LiveCall] = {}
         with store.transaction() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS desktop_tool_details (
                 request_id TEXT NOT NULL, invocation_id TEXT NOT NULL,
@@ -91,6 +186,45 @@ class ToolDetailsStore:
 
     def _allowed(self, tool, hosts, owner):
         return bool(owner and self.authorize is not None and self.authorize(tool, hosts, owner))
+
+    @contextmanager
+    def track(self, context, block):
+        """Borrow, never persist, the running inputs. Release on cancellation and exceptions too."""
+        key = context.request_id, block.id
+        call = _LiveCall(context, block)
+        self._live[key] = call
+        try:
+            yield
+        finally:
+            if self._live.get(key) is call:
+                self._live.pop(key)
+
+    def started(self, context, invocation_id, tool, executor):
+        call = self._live.get((context.request_id, invocation_id))
+        if not call or call.context != context or call.block.name != tool:
+            return tool, None
+        arguments = call.block.input
+        if not call.started and executor is not None and isinstance(arguments, dict):
+            call.target = _activity_target(context, tool, arguments, executor)
+        call.started = True
+        summary = activity_label(tool, arguments) if isinstance(arguments, dict) else tool
+        return summary, call.target
+
+    def _live_detail(self, request_id, invocation_id, owner, conversation_id):
+        call = self._live.get((request_id, invocation_id))
+        if (not call or not call.started or call.context.owner_id != owner
+                or (conversation_id is not None and call.context.conversation_id != conversation_id)
+                or not self._allowed(call.block.name, (), owner)):
+            raise ResultReadError("not_found", "Tool detail is unavailable")
+        # Only inputs, never a provisional output or cursor. Input reads use the
+        # same per-tool privacy filter as the durable receipt.
+        tool = call.block.name
+        arguments = _scrub_tool_input_for_storage(tool, _plain(call.block.input))
+        result = {"tool": tool, "arguments": _scrub_json(arguments), "pending": True,
+                  "previews": [], "output": {}}
+        if call.target is not None:
+            result["target"] = scrub_output_secrets(call.target)
+        return result
 
     def record(self, *, request_id: str, invocation_id: str, owner: str,
                conversation_id: str, tool: str, arguments: dict,
@@ -107,9 +241,14 @@ class ToolDetailsStore:
         if (not invocation_id or not isinstance(arguments, dict)
                 or not isinstance(delivered_output, str)):
             raise ValueError("Expected an invocation receipt")
-        arguments = _plain(arguments)
         if not self._allowed(tool, hosts, owner):
             raise ResultReadError("unauthorized", "Originating output scope is not authorized")
+        # Keep the start-time selection even if the default changed mid-call.
+        call = self._live.get((request_id, invocation_id))
+        if (call and call.started and call.context.owner_id == owner
+                and call.context.conversation_id == conversation_id and call.block.name == tool):
+            target = call.target
+        arguments = _scrub_tool_input_for_storage(tool, _plain(arguments))
         previews, inferred, inferred_attachments = _preview(delivered_output)
         cursor = cursor or inferred
         attachment_cursor = attachment_cursor or inferred_attachments
@@ -154,7 +293,9 @@ class ToolDetailsStore:
             meta = db.execute("""SELECT owner,conversation_id
                 FROM desktop_tool_details
                 WHERE request_id=? AND invocation_id=?""", (request_id, invocation_id)).fetchone()
-            if (meta is None or meta["owner"] != owner
+            if meta is None:
+                return self._live_detail(request_id, invocation_id, owner, conversation_id)
+            if (meta["owner"] != owner
                     or (conversation_id is not None
                         and meta["conversation_id"] != conversation_id)):
                 raise ResultReadError("not_found", "Tool detail is unavailable")

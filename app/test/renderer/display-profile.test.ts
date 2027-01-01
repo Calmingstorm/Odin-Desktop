@@ -227,6 +227,7 @@ describe("an empty chat's pending message", () => {
       getAppState: vi.fn(async () => ({ link: 'ready', coreInstanceId: 'core-1', noTray: false, unreceipted: 0 })),
       getSettings: vi.fn(async () => ok({ autostart: false, notifications: { enabled: true } })),
       listConversations: vi.fn(async () => ok({ items: [{ ...conversation, activity: { running: null, queued: [] } }], watermark: '1' })),
+      getDraft: vi.fn(async () => ok({ text: '' })),
       snapshotConversation: vi.fn(async () => ok({ conversation, watermark: '1', messages: { items: [], has_more: false },
         running: null, queued: [], recent: [], unresolved: [], tools: {}, controls: [] })),
       markRead: vi.fn(async () => ok({ conversation })),
@@ -363,5 +364,24 @@ describe('settings for your profile and personality pictures', () => {
     await flush()
     expect(odin.removeDisplayPicture).toHaveBeenCalledExactlyOnceWith({ target: 'user' })
     expect(mounted.root.textContent()).toContain('Removed.')
+  })
+  it('shows the letter and Odin\'s own mark in the sidebar when a saved picture cannot be read', async () => {
+    const s = await store()
+    await s.loadDisplayProfile()
+    ;(await import('../../src/renderer/src/assistant-name')).activePersonality.value = { preset: 'clippy-astra', presets: { 'clippy-astra': { name: 'Clippy' } } } as never
+    mounted = mount((await import('../../src/renderer/src/components/Sidebar.vue')).default)
+    await flush()
+    const mark = () => mounted!.root.findAll((n) => n.props.class === 'rail-mark')[0]!.find('img')!
+    const mine = () => mounted!.root.findAll((n) => n.props.class === 'profile-picture')[0]!
+    expect(mark().props.src).toBe(CLIPPY)
+    expect(mine().find('img')!.props.src).toBe(MINE)
+    const broken = mark()
+    broken.fire('error', { target: { getAttribute: () => null } }); await flush()
+    expect(mark().props.src).toBe(CLIPPY) // no source yet: nothing failed
+    broken.fire('error', { target: { getAttribute: () => CLIPPY } })
+    mine().find('img')!.fire('error'); await flush()
+    expect(mark().props.class).toBe('app-icon')
+    expect(mine().find('img')).toBeUndefined()
+    expect(mine().textContent()).toBe('A')
   })
 })

@@ -168,12 +168,12 @@ describe('work names, associations and controls', () => {
 
   it('names the child conversation target with its originating work', async () => {
     await mountList()
-    expect(namedButton('Open conversation Child task for agent: Check disks').textContent().trim()).toBe('Open conversation Child task')
+    expect(namedButton('Open parent chat Child task for agent: Check disks').textContent().trim()).toBe('Open parent chat Child task')
   })
 
   it('moves keyboard navigation to history only if its initiating button still owns focus', async () => {
     await mountList()
-    const button = namedButton('Open conversation Child task for agent: Check disks')
+    const button = namedButton('Open parent chat Child task for agent: Check disks')
     const focus = vi.fn()
     Object.assign(document, { activeElement: button, getElementById: vi.fn(() => ({ focus })) })
     workStore.work.open = true
@@ -189,7 +189,7 @@ describe('work names, associations and controls', () => {
 
   it('does not steal focus when someone tabs away during child loading', async () => {
     await mountList()
-    const button = namedButton('Open conversation Child task for agent: Check disks')
+    const button = namedButton('Open parent chat Child task for agent: Check disks')
     const focus = vi.fn()
     Object.assign(document, { activeElement: button, getElementById: vi.fn(() => ({ focus })) })
     workStore.work.open = true

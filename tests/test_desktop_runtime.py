@@ -57,6 +57,16 @@ async def test_status_tracks_gateway_serving_identity_changes(tmp_path):
     assert service.status()["model"]["main"] == "second"
 
 
+def test_distinguish_a_failed_client_from_one_not_set_up(tmp_path):
+    gateway = SimpleNamespace(
+        capture_serving_identity=lambda: None, ollama_client=SimpleNamespace(),
+        subsystem_guard=SimpleNamespace(is_usable=lambda name: False),
+    )
+    rows = {p['name']: p for p in make_service(tmp_path, llm=gateway).status()['providers']}
+    assert rows['ollama'] == {'name': 'ollama', 'health': 'unavailable', 'unusable': True}
+    assert 'unusable' not in rows['codex']
+
+
 def test_provider_guard_failure_is_unknown_not_live(tmp_path):
     def failed(*args):
         raise RuntimeError("fixture guard failure")

@@ -137,8 +137,8 @@ end-of-file.
 | `events.subscribe` | `{after: cursor or null}` | `{event_high, reset_required}`. If `after` is unknown or expired, `reset_required` is true: see **Reset** under the delivery rules. |
 | `conversations.list` | `{}` | `{items, watermark}`. Each item is `{id, title, rev, parent_id, inherited_from, updated_at, unread, archived, activity}`, where `activity` is `{running: {request_id, generation} or null, queued: [{request_id, generation}]}` and `inherited_from` is null, or for a child `{conversation_id, message_id, title}`: the parent, the message its context was copied through, and the parent's title when the child was made. The list is complete through `watermark`, under the same snapshot rules as below. |
 | `conversations.create` | `{title?, parent_id?}` | `{conversation}`. A `parent_id` makes a child seeded from the parent's current context. |
-| `conversations.update` | `{id, expected_rev, title?, archived?}` | `{conversation}`, or the error `stale_binding` if `expected_rev` doesn't match |
-| `messages.list` | `{conversation_id, before?, limit}` | `{items, has_more, watermark}`. Committed messages only, newest last. `limit` is at most 100. Used for older pages; the current state comes from `conversation.snapshot`. |
+| `conversations.update` | `{id, expected_rev, title?, archived?, generate_title?: true}` | `{conversation}`, or the error `stale_binding` if `expected_rev` doesn't match. Generate title is a separate action for a default title. |
+| `messages.list` | `{conversation_id, before?, limit}` | `{items, has_more, watermark, activity?, tools?}`. Committed messages only, newest last. `limit` is at most 100. Used for older pages; the current state comes from `conversation.snapshot`. |
 | `conversation.snapshot` | `{conversation_id, limit?}` | The conversation's authoritative state at `watermark`: see **Snapshots** below. |
 | `submission.send` | `{client_submission_id, conversation_id, text}` | `{disposition, request_id?, message_id?}`, where disposition is `accepted` or `rejected`. Sending the same `client_submission_id` again returns the original answer and never admits a second request. |
 | `control.stop` | `{control_command_id, conversation_id, request_id, generation}` | `{disposition}`: `requested`, `not_running` or `stale_binding`. Settlement arrives as events. A running request takes a stop from the moment it starts, while its attachments are prepared too (1.11.0); stopped before its turn starts, it sends nothing to the model, not even a history summary. |
@@ -161,7 +161,8 @@ reconnect, a reset or a window reload, without relying on events it may have mis
 | `queued` | `[{request_id, generation, message_id}]`, oldest first. Follow-ups waiting behind `running`. |
 | `recent` | The latest terminal outcomes, newest last, at most 20: `[{request_id, generation, outcome, unknown_effects, at}]`. `outcome` is `completed`, `failed`, `cancelled`, `interrupted` or `suspended`. |
 | `unresolved` | Every terminal outcome in the conversation whose unknown effects are not reconciled yet, oldest first, in the same shape as `recent`. Never trimmed and never cleared by later outcomes: a later success is not a reconciliation. An entry leaves only through `effects.resolved`. |
-| `tools` | `{<request_id>: [{invocation_id, tool, target?, summary, outcome?, exit_code?, duration_ms?}]}` for the running request and the requests behind the listed messages |
+| `tools` | `{<request_id>: [{invocation_id, event_seq?, tool, target?, summary, outcome?, exit_code?, duration_ms?}]}` for the running request and the requests behind the listed messages. `event_seq` is the start, not the settlement. |
+| `activity?` | `{positions: {<message_id>: event_seq}, steers: [{request_id, generation, control_command_id, text, event_seq, created_at, disposition}]}` for the same requests. Only accepted, bounded, scrubbed steering input, ordered by admission, never re-submitted or included again in model context. Older events without text stay unprojected. |
 | `controls` | `[{control_command_id, kind, request_id, generation, disposition, sequence?}]`: every Stop and Steer bound to the running or queued requests, with its latest disposition. It replaces the app's projection of those controls. |
 
 ## Methods (minor 3): the v1 interface surface
@@ -197,12 +198,17 @@ second policy layer.
 | `conversations.reset_context` | `{id, expected_rev}` | `{conversation}`. Odin's model context restarts; the visible transcript stays. A `notice` message records it. |
 | `conversations.mark_read` | `{id, through_message_id}` | `{conversation}` with its new `unread` |
 
+New `Chat` and `New chat` conversations get a local title from the first user topic in the
+same revision and `conversation.updated` event. Greetings, thanks and textless uploads leave
+the title pending. A manual rename cancels automatic titling, even back to a default title.
+`generate_title` uses the same selection on existing messages, never a provider call.
+
 ### Search and jump
 
 | Method | Params | Result |
 |---|---|---|
-| `search.query` | `{query, conversation_id?, limit (max 50), cursor?}` | `{hits: [{conversation_id, message_id, role, snippet, created_at}], next_cursor?, watermark}`. The visible transcript and artifact names, deletion-aware. A malformed query is `bad_request`, never an empty result. |
-| `messages.around` | `{conversation_id, message_id, before (max 50), after (max 50)}` | `{items, has_before, has_after}`, newest last |
+| `search.query` | `{query, conversation_id?, conversation_ids?: string[], limit (max 50), cursor?}` | `{hits: [{conversation_id, message_id, role, snippet, created_at}], next_cursor?, watermark}`. Search visible text and artifact names. The optional list restricts the search before paging, intersects with `conversation_id`, ignores unknown IDs, and matches nothing when empty. A malformed query is `bad_request`, never an empty result. |
+| `messages.around` | `{conversation_id, message_id, before (max 50), after (max 50)}` | `{items, has_before, has_after, activity?, tools?}`, newest last |
 
 ### Attachments
 
@@ -239,15 +245,15 @@ The app never executes artifact content (no HTML or SVG rendering); it shows ima
 
 | Method | Params | Result |
 |---|---|---|
-| `tool.detail` | `{request_id, invocation_id}` | `{tool, target?, arguments, previews: [{label, text, truncated}], output: {cursor?, expires_at?}}`. Arguments are scrubbed; previews are labeled as previews. |
+| `tool.detail` | `{request_id, invocation_id}` | `{tool, target?, arguments, pending?, previews: [{label, text, truncated}], output: {cursor?, expires_at?}}`. Arguments are scrubbed; previews are labeled as previews. While running, `pending: true` means transient inputs only, with `previews: []` and `output: {}`. Read again after settlement for the saved result. |
 | `tool.output` | `{cursor, limit}` | `{text, attachments, next_cursor?, eof, expires_at}`. Retained output, fetched without re-running anything (Odin's `get_tool_output` contract). `text` is the scrubbed text output, and `limit` is in characters, at most 65,536. Binary output is never decoded as text: `attachments` lists each retained binary as `{ref, kind, mime, size, sha256}`, and its bytes are read with `artifacts.read` by offset, so the type, digest, byte offsets and continuation survive. Once the output is no longer kept, the error is `expired`. |
 
 ### Running work and resume
 
 | Method | Params | Result |
 |---|---|---|
-| `work.list` | `{kind?, conversation_id?}` | `{items: [{kind, id, title, state, conversation_id?, request_id?, started_at?, detail, actions}]}`. `kind` is `agent`, `task`, `loop`, `process`, `schedule` or `workflow`. `actions` lists the controls Odin offers for that item now, so the app never guesses them. |
-| `work.control` | `{control_command_id, kind, id, action}` | `{disposition}`. `action` is one of the item's `actions`: `stop`, `cancel`, `restart`, `pause`, `resume`, `run_now`, `steer` (an agent, with `text`) or `dismiss` (only an item that ended with an outcome nothing can establish any more, such as an interrupted one: removes its card, `done`; the run's history and the audit log keep what happened). `disposition` is `requested` (settled later as `work.updated`), `done`, or `not_available` when the item no longer offers that action. |
+| `work.list` | `{kind?, conversation_id?, previews?: true}`, or `{kind: "agent", conversation_id, agent_id}` for one agent's page | `{items: [{kind, id, title, state, conversation_id?, request_id?, started_at?, detail, actions}]}`. `kind` is `agent`, `task`, `loop`, `process`, `schedule` or `workflow`. `actions` lists the controls Odin offers for that item now, so the app never guesses them. With `previews`, each agent also carries `preview`, one scrubbed line of its latest text or step. With `agent_id`, `items` holds that agent, or nothing if it belongs to another chat, and `thread` is `{goal, rows, partial}`: its steps and lines, oldest first. `partial` means older or longer parts were left out. A finished agent's thread is kept with its card. |
+| `work.control` | `{control_command_id, kind, id, action}` | `{disposition}`. `action` is one of the item's `actions`: `stop`, `cancel`, `restart`, `pause`, `resume`, `run_now`, `steer` (an agent, with `text`, and `from_panel: true` when a person typed it on the agent's page) or `dismiss` (only an item that ended with an outcome nothing can establish any more, such as an interrupted one: removes its card, `done`; the run's history and the audit log keep what happened). `disposition` is `requested` (settled later as `work.updated`), `done`, or `not_available` when the item no longer offers that action. |
 | `control.resume` | `{control_command_id, conversation_id, request_id, generation}` | `{disposition: "admitted" or "rejected", reason?}`. Guarded resume binds the exact preserved request: one whose latest outcome is `interrupted` or `suspended`. Unknown effects reject it, and so does other work running in the conversation. Admitted work starts again as that request with a new `generation`. |
 | `effects.acknowledge` | `{control_command_id, conversation_id, request_id, generation}` | `{disposition: "acknowledged", "already_acknowledged" or "not_found", remaining: 0}`. The owner dismisses the unknown-outcome notice of an ended request. Presentation only: the operation ledger keeps the effects unknown, nothing is replayed, and resume still refuses the request. The first acknowledgement appends `effects.resolved` `{conversation_id, request_id, generation, remaining: 0}`, and later snapshots leave the request out of `unresolved` (it stays in `recent` with its count). |
 
@@ -255,9 +261,15 @@ The app never executes artifact content (no HTML or SVG rendering); it shows ima
 
 | Method | Params | Result |
 |---|---|---|
-| `status.get` | `{}` | Minor 1's fields plus `model: {main, effort, provider}`, `providers: [{name, health}]`, `limits: {chunk_bytes, attachment_bytes, attachments_per_turn}` and `summary`, the text Odin's `/status` shows. `first_run` is the core's own account of provider setup: `{state, reason, keyring_unavailable}`, plus, once credentials could be read, `provider` (the provider setup is for: `codex`, `compat` or `ollama`) and `credential_present` (whether a Codex account or compatible API key is stored; null for Ollama, which needs none). |
-| `usage.get` | `{period}`: Odin's `/usage` ranges, `24h`, `7d`, `30d` or `all`; `7d` when omitted, as in Odin | `{period, tokens, context: {used, budget}, quota: [{account, window, used_percent, resets_at}], summary}`. Every number is `{value, kind}`: `kind` is `measured`, `estimated` or `unknown`, and `value` is null when unknown, never an invented number. `quota` lists the account in use first. `summary` is the text Odin's `/usage` shows. |
+| `status.get` | `{}` | Minor 1's fields plus `model: {main, effort, provider}`, `providers: [{name, health, unusable?: true}]` (`unusable` only when an existing client was marked failed, never for a provider without one), `limits: {chunk_bytes, attachment_bytes, attachments_per_turn}` and `summary`, the text Odin's `/status` shows. `first_run` is the core's own account of provider setup: `{state, reason, keyring_unavailable}`, plus, once credentials could be read, `provider` (the provider setup is for: `codex`, `compat` or `ollama`) and `credential_present` (whether a Codex account or compatible API key is stored; null for Ollama, which needs none). |
+| `usage.get` | `{period}`: Odin's `/usage` ranges, `24h`, `7d`, `30d` or `all`; `7d` when omitted, as in Odin | `{period, tokens, input_tokens?, output_tokens?, context: {used, budget}, quota: [{account, window, used_percent, resets_at}], summary}`. Every number is `{value, kind}`: `kind` is `measured`, `estimated` or `unknown`, and `value` is null when unknown, never an invented number. `quota` lists the account in use first. `summary` is the text Odin's `/usage` shows. |
 | `runtime.reload` | `{scope}` (`skills`, `config` or `context`) | `{disposition, summary}`. With `context`, it is Odin's `/reload`: reload the context files and show what is in context. |
+
+Token counts cover the profile over `period`, not just the selected chat or quota account.
+Older cores omit the breakdown. When present, each direction has its own measurement kind;
+the total is unknown if either direction is unknown, otherwise estimated if either is estimated.
+These counts do not measure context occupancy. Only show a context percentage when both
+the used count and a positive budget are available from the context snapshot.
 
 ### Notifications
 
@@ -351,7 +363,7 @@ Each method has the Odin shape of the listed route.
 | `request.completed`, `request.failed`, `request.cancelled`, `request.interrupted`, `request.suspended` | `{conversation_id, request_id, generation, unknown_effects}` |
 | `tool.started` | `{conversation_id, request_id, invocation_id, tool, target?, summary}` (scrubbed) |
 | `tool.settled` | `{conversation_id, request_id, invocation_id, outcome, exit_code?, duration_ms, evidence_ref?}`. `outcome` is one of `success`, `failure`, `unknown`. |
-| `control.receipt` | `{conversation_id, request_id, generation, control_command_id, kind, disposition}`. `kind` is `stop` or `steer`. `disposition` is one of `requested`, `confirmed`, `queued`, `consumed`, `closed`, `stale_binding`. |
+| `control.receipt` | `{conversation_id, request_id, generation, control_command_id, kind, disposition, text?}`. `kind` is `stop` or `steer`. `disposition` is one of `requested`, `confirmed`, `queued`, `consumed`, `closed`, `stale_binding`. Only the queued steer includes its scrubbed `text`. |
 | `effects.resolved` | `{conversation_id, request_id, generation, remaining}`. Unknown effects of that request were reconciled; when `remaining` is 0 it leaves `unresolved`. Since 1.0.2 the owner's `effects.acknowledge` sends it with `remaining: 0`: a dismissal of the notice, not a resolution of the effects. |
 
 **No event ever carries reply text that the guards have not accepted** (D9).

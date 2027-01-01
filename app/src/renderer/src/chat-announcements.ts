@@ -32,7 +32,7 @@ export function chatAnnouncement(previous: ChatAnnouncementState | undefined, ne
   }
   if (next.queued && next.queued !== previous?.queued) lines.push(`${next.queued} follow-up${next.queued === 1 ? '' : 's'} queued.`)
   if (next.steerQueued.some((id) => !previous?.steerQueued.includes(id))) lines.push(`Steer queued for ${assistantName()} to read.`)
-  if (previous && next.consumed.some((id) => !previous.consumed.includes(id))) lines.push(`${assistantName()} has read the steer.`)
+  if (previous && next.consumed.some((id) => !previous.consumed.includes(id))) lines.push(`Steer added to ${assistantName()}’s context.`)
   if (next.unknown.some((id) => !previous?.unknown.includes(id))) lines.push('An action has an unknown outcome. It will not be repeated.')
   return lines.join(' ')
 }

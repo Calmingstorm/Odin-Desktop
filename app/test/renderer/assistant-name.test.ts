@@ -33,6 +33,7 @@ beforeEach(() => {
   mounted = []
   api = {
     getAppState: vi.fn(async () => app),
+    workList: vi.fn(async () => ({ ok: true, result: { items: [] } })),
     getSettings: vi.fn(async () => ({ ok: true, result: { autostart: false, notifications: null } })),
     listConversations: vi.fn(async () => ({ ok: true, result: { items: [conversation], watermark: '0' } })),
     snapshotConversation: vi.fn(async (): Promise<Result<ConversationSnapshot>> => ({ ok: true, result: snapshot })),
@@ -85,7 +86,7 @@ describe('the chat with a saved personality active', () => {
     expect(api.personalityGet).toHaveBeenCalled()
     expect(list.root.textContent()).toContain('Ask Clippy anything.')
     const composer = await view('Composer')
-    expect(composer.root.find('textarea')!.props.placeholder).toBe('Message Clippy… (/ for commands)')
+    expect(composer.root.find('textarea')!.props.placeholder).toBe('Message Clippy')
     const reply = await view('Message', {
       message: { id: 'm1', role: 'assistant', text: 'It looks like you are writing a test.', created_at: '2026-10-08T00:00:00Z' },
       conversationId: 'chat'
@@ -167,6 +168,6 @@ describe('the chat name follows the connected core', () => {
     activePersonality.value = personality('clippy-astra')
     const idle = { running: null, stopping: false, terminal: null, outcome: null, queued: 0, consumed: [], steerQueued: [], unknown: [] }
     expect(chatAnnouncement(idle, { ...idle, running: 'r1', steerQueued: ['s1'] })).toBe('Clippy is working. Steer queued for Clippy to read.')
-    expect(chatAnnouncement({ ...idle, running: 'r1', steerQueued: ['s1'] }, { ...idle, running: 'r1', consumed: ['s1'] })).toBe('Clippy has read the steer.')
+    expect(chatAnnouncement({ ...idle, running: 'r1', steerQueued: ['s1'] }, { ...idle, running: 'r1', consumed: ['s1'] })).toBe('Steer added to Clippy’s context.')
   })
 })

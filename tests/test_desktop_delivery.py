@@ -55,6 +55,24 @@ def build(path, *, max_events=10000):
     return store, events, conversations, transcript, sink, delivery
 
 
+def test_existing_profile_indexes_the_next_event_on_reopen(tmp_path):
+    path = tmp_path / "journal.db"
+    store, _, conversations, *_ = build(path)
+    conversations.create("Saved conversation")
+    store.connection.execute("DROP INDEX IF EXISTS desktop_delivery_event_seq")
+    store.close()
+
+    store, *_ = build(path)
+    try:
+        query = ("SELECT event_seq,payload FROM desktop_delivery_outbox "
+                 "WHERE event_seq>? ORDER BY event_seq LIMIT 1")
+        plan = store.connection.execute("EXPLAIN QUERY PLAN " + query, (0,)).fetchall()
+        assert any("SEARCH" in row[3] and "desktop_delivery_event_seq" in row[3] for row in plan)
+        assert store.connection.execute(query, (0,)).fetchone()[0] > 0
+    finally:
+        store.close()
+
+
 def context(conversations):
     cid = conversations.create("Delivery")["conversation"]["id"]
     # Setup events are not the request under test, but are durably captured too.

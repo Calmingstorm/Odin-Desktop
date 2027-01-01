@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUpdate, onUpdated, ref } from 'vue'
+import { computed, nextTick, onBeforeUpdate, onUpdated, ref, watch } from 'vue'
+import { ask } from '../dialog'
+import { library, libraryError, moveChat, putFolder, removeFolder, tints, type Folder } from '../library'
 import { isBusy, newConversation, select, state } from '../store'
 import ConversationMenu from './ConversationMenu.vue'
 import Icon from './Icon.vue'
@@ -39,8 +41,54 @@ function toggleMenu(event: MouseEvent | KeyboardEvent, id: string): void {
   const rect = opener.getBoundingClientRect()
   menu.value = { id, top: rect.bottom + 4, left: rect.right }
 }
-const visible = computed(() => state.conversations.filter((c) => state.showArchived || !c.archived))
-const archivedCount = computed(() => state.conversations.filter((c) => c.archived).length)
+const emit = defineEmits<{ navigate: [] }>()
+const editing = ref<string | null>(null)
+const drag = ref('')
+const drop = ref('')
+const sorted = computed(() => [...state.conversations].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)))
+const selected = computed(() => sorted.value.find(c => c.id === state.activeId))
+watch(selected, (c, previous) => {
+  if (!c || c.id === previous?.id) return
+  if (c.archived) state.showArchived = true
+}, { immediate: true })
+const archivedCount = computed(() => sorted.value.filter(c => c.archived).length)
+const sections = computed(() => {
+  const normal = sorted.value.filter(c => !c.archived)
+  const pinned = normal.filter(c => library.pins.includes(c.id))
+  const others = normal.filter(c => !library.pins.includes(c.id))
+  return [
+    ...(pinned.length ? [{ id: 'pinned', label: 'Pinned', chats: pinned, folder: null }] : []),
+    { id: 'folders', label: 'Folders', chats: [], folder: null },
+    ...library.folders.map(folder => {
+      const chats = others.filter(c => library.membership[c.id] === folder.id)
+      const busy = !folder.expanded && chats.some(c => isBusy(c.id))
+      const unread = folder.expanded || busy ? 0 : chats.reduce((sum, c) => sum + (c.id === state.activeId ? 0 : c.unread), 0)
+      return { id: folder.id, label: folder.name, folder, chats, busy, unread }
+    }),
+    { id: 'recent', label: 'Recent', folder: null, chats: others.filter(c => !library.membership[c.id]) },
+    ...(state.showArchived ? [{ id: 'archived', label: 'Archived', folder: null, chats: sorted.value.filter(c => c.archived) }] : [])
+  ]
+})
+function navigate(id: string): void {
+  emit('navigate')
+  void select(id)
+}
+async function create(folder?: string): Promise<void> {
+  emit('navigate')
+  await newConversation(folder, folder ? id => moveChat(id, folder) : undefined)
+  await nextTick()
+  if (state.view === 'chat' && !state.search.open) document.querySelector?.<HTMLElement>('textarea[aria-label="Message"]')?.focus()
+}
+async function nameFolder(folder?: Folder): Promise<void> {
+  editing.value = null
+  const name = await ask({ title: folder ? 'Rename folder' : 'New folder', message: '', confirmLabel: folder ? 'Rename' : 'Create', input: { value: folder?.name ?? '', label: 'Folder name', maxLength: 60 } })
+  if (typeof name !== 'string' || !name.trim()) return
+  putFolder(folder ? { ...folder, name } : { id: crypto.randomUUID(), name, tint: tints[library.folders.length % tints.length]!, expanded: true })
+}
+function finishDrag(folder?: string): void {
+  if (drag.value && folder) moveChat(drag.value, folder === 'recent' ? undefined : folder)
+  drag.value = drop.value = ''
+}
 
 function unreadLabel(count: number): string {
   return count > 99 ? '99+' : String(count)
@@ -59,40 +107,61 @@ function when(iso: string): string {
 </script>
 
 <template>
-  <nav ref="nav" aria-label="Conversations">
-    <div class="sidebar-head">
-      <h2 class="sidebar-title">Chats</h2>
-      <div class="head-actions">
-        <button class="new-conversation" aria-label="New conversation" title="New conversation" @click="newConversation">
-          <Icon name="plus" :size="17" :stroke="2.4" />
-        </button>
-      </div>
-    </div>
-    <button class="conv-search" :title="`Search all conversations (${shortcutLabel('F', { shift: true })})`" :aria-expanded="state.search.open" :aria-controls="state.search.open ? 'conversation-search' : undefined" @click="state.search.open = !state.search.open">
-      <Icon name="search" :size="15" />
-      <span class="conv-search-label">Search</span>
-      <kbd aria-hidden="true">{{ shortcutLabel('F', { shift: true }) }}</kbd>
+  <nav ref="nav" class="library" aria-label="Conversations">
+    <button class="side-action new-conversation" aria-label="New chat" title="New chat" @click="create()">
+      <Icon name="compose" :size="18" :stroke="1.7" /> New chat
+    </button>
+    <button class="side-action conv-search" :title="`Search chats (${shortcutLabel('K')})`" :aria-expanded="state.search.open" :aria-controls="state.search.open ? 'conversation-search' : undefined" @click="emit('navigate'); state.search.open = !state.search.open">
+      <Icon name="search" :size="18" :stroke="1.8" /> Search chats
+      <kbd class="side-count" aria-hidden="true">{{ shortcutLabel('K') }}</kbd>
     </button>
     <p v-if="state.conversationsUnavailable" class="notice sidebar-notice" role="status">{{ unavailableText('Conversations') }}</p>
-    <ul class="conversations">
-      <li v-for="c in visible" :key="c.id" :class="['conv-row', { active: c.id === state.activeId }]">
-        <button :class="['conv', { active: c.id === state.activeId, archived: c.archived }]" :aria-current="c.id === state.activeId ? 'page' : undefined" :aria-label="`${c.title}${c.inherited_from ? `, thread from ${c.inherited_from.title}` : ''}${c.archived ? ', archived' : ''}${isBusy(c.id) ? ', Odin is working' : c.unread > 0 && c.id !== state.activeId ? `, ${c.unread} unread` : ''}`" @click="select(c.id)">
+    <p v-if="libraryError" class="notice error" role="alert">{{ libraryError }}</p>
+    <div class="library-scroll">
+    <section v-for="s in sections" :key="s.id" :class="{ 'drop-target': drop === s.id }"
+      @dragover.prevent="drop = drag && (s.folder || s.id === 'recent') ? s.id : ''" @drop.prevent="finishDrag(s.folder || s.id === 'recent' ? s.id : undefined)">
+      <div v-if="s.folder" class="folder-row">
+        <button class="side-action folder-toggle" :aria-expanded="s.folder.expanded" @click="putFolder({ ...s.folder, expanded: !s.folder.expanded })"
+          :aria-label="`${s.label}${s.busy ? ', Odin is working' : s.unread ? `, ${s.unread} unread` : ''}`">
+          <Icon name="folder" :class="s.folder.tint" :size="17" :stroke="1.7" /><span>{{ s.label }}</span>
+          <span v-if="s.busy" class="busy-dot" aria-hidden="true" />
+          <span v-else-if="s.unread" class="folder-unread" aria-hidden="true">{{ unreadLabel(s.unread) }}</span>
+          <Icon class="direction" name="chevron" :size="13" />
+        </button>
+        <button class="icon-btn folder-actions" :aria-label="`Edit ${s.label} folder`" :aria-expanded="editing === s.id" @click="editing = editing === s.id ? null : s.id">⋯</button>
+      </div>
+      <h2 v-else class="group-label">{{ s.label }}
+        <button v-if="s.id === 'folders'" class="icon-btn" aria-label="New folder" title="New folder" @click="nameFolder()"><Icon name="plus" :size="17" /></button>
+      </h2>
+      <div v-if="s.folder && editing === s.id" class="edit-folder">
+        <button v-for="t in tints" :key="t" :class="t" :aria-label="`Color: ${t}`" :aria-pressed="s.folder.tint === t" @click="putFolder({ ...s.folder, tint: t })">●</button>
+        <button @click="nameFolder(s.folder)">Rename</button>
+        <button title="Keeps all chats" @click="removeFolder(s.id); editing = null">Ungroup</button>
+      </div>
+      <ul v-if="!s.folder || s.folder.expanded" :class="['conversations', { nested: s.folder }]">
+      <li v-for="c in s.chats" :key="c.id" :class="['conv-row', { active: c.id === state.activeId }]" :draggable="!c.archived" @dragstart="drag = c.id" @dragend="finishDrag()">
+        <button :class="['conv', { active: c.id === state.activeId, archived: c.archived }]" :title="`${c.title} · ${when(c.updated_at)}`" :aria-current="c.id === state.activeId ? 'page' : undefined" :aria-label="`${c.title}${c.inherited_from ? `, thread from ${c.inherited_from.title}` : ''}${c.archived ? ', archived' : ''}${isBusy(c.id) ? ', Odin is working' : c.unread > 0 && c.id !== state.activeId ? `, ${c.unread} unread` : ''}`" @click="navigate(c.id)">
           <span class="conv-title"><span v-if="c.inherited_from" class="thread-mark" aria-hidden="true">↳ </span>{{ c.title }}</span>
           <span v-if="isBusy(c.id)" class="busy-dot" aria-hidden="true" />
           <span v-else-if="c.unread > 0 && c.id !== state.activeId" class="unread" aria-hidden="true">
             {{ unreadLabel(c.unread) }}
           </span>
         </button>
-        <!-- Outside the row's button: its name is its label, and visible text inside a control must be part of it. -->
-        <time class="conv-time" :datetime="c.updated_at" aria-hidden="true">{{ when(c.updated_at) }}</time>
         <button class="conv-more" :aria-label="`Actions for ${c.title}`" aria-haspopup="menu" :aria-expanded="menu?.id === c.id" :aria-controls="menu?.id === c.id ? `conversation-menu-${c.id}` : undefined" @click.stop="toggleMenu($event, c.id)" @keydown.down.prevent="toggleMenu($event, c.id)">
           ⋯
         </button>
         <ConversationMenu v-if="menu?.id === c.id" :id="`conversation-menu-${c.id}`" :conversation="c" :top="menu.top" :left="menu.left" @close="closeMenu" />
       </li>
-    </ul>
+      <li v-if="s.folder"><button class="new-here" @click="create(s.id)"><Icon name="plus" :size="14" /> New chat here</button></li>
+      </ul>
+    </section>
     <button v-if="archivedCount" class="ghost show-archived" @click="state.showArchived = !state.showArchived">
       {{ state.showArchived ? 'Hide archived' : `Show archived (${archivedCount})` }}
     </button>
+    </div>
   </nav>
 </template>
+
+<style scoped>
+.folder-unread { flex: none; color: var(--accent); font-weight: 600; }
+</style>

@@ -32,7 +32,7 @@ async function geometry(page: Page) {
       return { x: b.x, y: b.y, width: b.width, height: b.height, right: b.right, bottom: b.bottom }
     }
     return { textarea: rect(textarea), box: rect(box), composerForm: rect(document.querySelector('.composer-form')!),
-      help: rect(document.querySelector('#composer-help')!), statusbar: rect(document.querySelector('.statusbar')!),
+      help: rect(document.querySelector('#composer-help')!), header: rect(document.querySelector('.topbar')!),
       lineHeight: parseFloat(style.lineHeight),
       chrome: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth),
       overflowY: style.overflowY, maxHeight: style.maxHeight, clientHeight: textarea.clientHeight, scrollHeight: textarea.scrollHeight,
@@ -44,13 +44,14 @@ async function geometry(page: Page) {
   })
 }
 async function initial(page: Page): Promise<void> {
-  await expect.poll(async () => (await geometry(page)).textarea.height).toBeCloseTo(38, 0)
+  await expect.poll(async () => { const m = await geometry(page); return Math.abs(m.textarea.height - (m.lineHeight + m.chrome)) }).toBeLessThanOrEqual(1)
 }
 async function alignment(page: Page): Promise<void> {
   const measured = await geometry(page)
   for (const button of measured.buttons) {
-    expect(Math.abs(button.bottom - measured.textarea.bottom), `${button.name} bottom aligned with textarea`).toBeLessThanOrEqual(1)
-    expect(button.height).toBeCloseTo(38, 0)
+    expect(button.y, `${button.name} below editor`).toBeGreaterThanOrEqual(measured.textarea.bottom)
+    expect(button.bottom).toBeLessThanOrEqual(measured.box.bottom)
+    expect(button.height).toBeGreaterThanOrEqual(32)
   }
 }
 async function proof(name: string, body: (app: ElectronApplication, page: Page, record: (label: string, evidence?: unknown) => Promise<void>) => Promise<void>): Promise<void> {
@@ -94,7 +95,7 @@ async function proof(name: string, body: (app: ElectronApplication, page: Page, 
   }
 }
 
-test('real Composer: one-line38, Shift+Enter growth, eight-line clamp, shrink and native text paste', async () => {
+test('real Composer: one line, Shift+Enter growth, eight-line clamp, shrink and native text paste', async () => {
   await proof('growth-paste', async (app, page, record) => {
     const textarea = page.getByRole('textbox', { name: 'Message', exact: true })
     await record('initial')
@@ -156,7 +157,7 @@ test('real Composer: successful send reset and per-conversation draft restoratio
     const textarea = page.getByRole('textbox', { name: 'Message', exact: true })
     const draft = 'Retained draft one\nRetained draft two\nRetained draft three'
     await textarea.fill(draft); await record('draft-before-switch')
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click()
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
     await expect(textarea).toHaveValue(''); await initial(page)
     await textarea.fill('Second conversation draft')
     await page.getByRole('button', { name: 'Composer geometry history', exact: true }).click()
@@ -177,7 +178,7 @@ test('real Composer: successful send reset and per-conversation draft restoratio
 test('real Composer: width and asynchronous FontFace remeasurement without input', async () => {
   await proof('width-font', async (app, page, record) => {
     const textarea = page.getByRole('textbox', { name: 'Message', exact: true })
-    const text = 'Width changes must remeasure this unchanged draft. '.repeat(6)
+    const text = 'Width changes must remeasure this unchanged draft. '.repeat(7)
     await textarea.fill(text)
     const wide = await geometry(page); await record('wide')
     await size(app, page, 720, 780)
@@ -214,7 +215,10 @@ test('real Composer: width and asynchronous FontFace remeasurement without input
 test('real Composer: history reading scroll does not jump while draft grows', async () => {
   await proof('scroll-stability', async (_app, page, record) => {
     const textarea = page.getByRole('textbox', { name: 'Message', exact: true })
-    await page.locator('.message-scroll').evaluate((element) => { element.scrollTop = 300 })
+    // A reader's own wheel: a position set by a script isn't one.
+    await page.locator('.message-scroll').hover()
+    await page.mouse.wheel(0, -2400)
+    await expect.poll(async () => { const m = (await geometry(page)).messageScroll; return m.height - m.client - m.top }).toBeGreaterThan(600)
     await settled(page)
     const before = await geometry(page)
     expect(before.messageScroll.height).toBeGreaterThan(before.messageScroll.client + 600)
@@ -243,16 +247,19 @@ test('real Composer: minimum and 200-percent bounds, bottom buttons and command 
         expect(m.documentScrollWidth).toBeLessThanOrEqual(m.documentWidth + 1)
         expect(m.documentScrollHeight).toBeLessThanOrEqual(m.documentHeight + 1)
         expect(m.messageScroll.client, 'Eight-line composer must preserve a visible history region').toBeGreaterThanOrEqual(79)
-        expect(m.composerForm.bottom, 'Composer form must not overlap the status footer').toBeLessThanOrEqual(m.statusbar.y - 1)
-        expect(m.help.bottom, 'Composer help must remain above the status footer').toBeLessThanOrEqual(m.statusbar.y - 1)
+        expect(m.composerForm.y, 'Composer must not overlap the status header').toBeGreaterThanOrEqual(m.header.bottom)
+        // In the smallest window a long draft scrolls the hint below the buttons out of view, never the buttons.
+        if (lines === 1) expect(m.help.bottom).toBeLessThanOrEqual(m.viewport.height)
+        for (const button of m.buttons) expect(button.bottom, button.name ?? '').toBeLessThanOrEqual(m.viewport.height)
         if (variant.zoom === 2 && lines === 8) {
           expect(m.textarea.height).toBeLessThan(8 * m.lineHeight + m.chrome)
           expect(m.scrollHeight, 'Draft must scroll internally rather than be clipped by the short viewport').toBeGreaterThan(m.clientHeight)
           expect(m.overflowY).toBe('auto')
         }
-        for (const box of [m.box, m.textarea, m.composerForm, m.help, m.statusbar, m.messageScroll.bounds, ...m.buttons]) {
+        for (const box of [m.box, m.textarea, m.composerForm, m.help, m.header, m.messageScroll.bounds, ...m.buttons]) {
           expect(box.x).toBeGreaterThanOrEqual(-1); expect(box.right).toBeLessThanOrEqual(m.viewport.width + 1)
-          expect(box.y).toBeGreaterThanOrEqual(-1); expect(box.bottom).toBeLessThanOrEqual(m.viewport.height + 1)
+          expect(box.y).toBeGreaterThanOrEqual(-1)
+          if (lines === 1) expect(box.bottom).toBeLessThanOrEqual(m.viewport.height + 1)
           expect(box.width).toBeGreaterThan(0); expect(box.height).toBeGreaterThan(0)
         }
         await record(`${variant.key}-${lines}-lines`)

@@ -11,12 +11,21 @@ import {
   searchSchema,
   setAppearanceSchema,
   steerSchema,
-  submitSchema
+  submitSchema,
+  updateConversationSchema
 } from '../src/main/schemas'
 
 const uuid = '0b6f1c1e-9a3e-4a8e-9d43-2f1f0c7d5a10'
 
 describe('bridge request validation', () => {
+  it('accepts title generation only as an explicit revision-bound change', () => {
+    const generate = { command_id: uuid, id: 'c1', expected_rev: 5, generate_title: true }
+    expect(updateConversationSchema.parse(generate)).toEqual(generate)
+    for (const other of [{ generate_title: false }, { generate_title: 1 }, { title: 'Other' }, { archived: false }]) {
+      expect(updateConversationSchema.safeParse({ ...generate, ...other }).success).toBe(false)
+    }
+  })
+
   it('accepts real revision-bound MCP inputs through only their named schemas', () => {
     const inputs = {
       mcpSave: { name: 'harmless', command: '/bin/true' },
@@ -118,6 +127,16 @@ describe('bridge request validation', () => {
 })
 
 describe('review round 1: no limits Odin does not have', () => {
+  it('keeps an empty folder distinct from an unrestricted search', () => {
+    for (const conversation_ids of [[], ['c_a', 'c_b']]) {
+      const request = { query: 'needle', conversation_ids }
+      expect(searchSchema.parse(request)).toEqual(request)
+    }
+    for (const conversation_ids of ['c_a', [12], [''], ['../x'], null]) {
+      expect(searchSchema.safeParse({ query: 'needle', conversation_ids }).success).toBe(false)
+    }
+  })
+
   it('accepts a search query longer than 500 characters (D17)', () => {
     expect(parseRequest(searchSchema, { query: 'x'.repeat(501) }).ok).toBe(true)
   })

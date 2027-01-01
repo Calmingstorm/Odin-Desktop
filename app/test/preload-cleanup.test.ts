@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { IPC, type OdinApi } from '../src/shared/api'
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), expose: vi.fn() }))
-vi.mock('electron', () => ({ ipcRenderer: { invoke: bridge.invoke }, contextBridge: { exposeInMainWorld: bridge.expose } }))
+vi.mock('electron', () => ({ ipcRenderer: { invoke: bridge.invoke, sendSync: () => ({}) }, contextBridge: { exposeInMainWorld: bridge.expose } }))
 
 describe('cleanup preload bridge', () => {
   it('exposes the narrow effect acknowledgement bridge without generic IPC access', async () => {

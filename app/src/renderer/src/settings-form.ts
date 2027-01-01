@@ -13,6 +13,7 @@ export interface NavSection {
 /** The settings menu (app v1 plan, step 6). A configuration section no entry claims appears under Other. */
 export const NAV: NavSection[] = [
   { id: 'general', title: 'General', prefixes: ['timezone', 'learning', 'sessions', 'context', 'attachments'] },
+  { id: 'themes', title: 'Themes', prefixes: [] },
   {
     id: 'models',
     title: 'Models and providers',

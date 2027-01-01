@@ -227,6 +227,7 @@ class RuntimeService:
         facts = collect_status(observed)
         facts["version"] = VERSION
         # An absent client may mean lazy construction, not a disabled setting.
+        unusable = set()
         for name, section in (("codex", "openai_codex"), ("ollama", "ollama"),
                               ("compat", "openai_compatible")):
             client_name = "compatible_client" if name == "compat" else f"{name}_client"
@@ -239,6 +240,7 @@ class RuntimeService:
                     try:
                         if not guard.is_usable(f"llm_{name}"):
                             facts["providers"][name] = "unavailable"
+                            unusable.add(name)
                         elif not guard.is_available(f"llm_{name}"):
                             facts["providers"][name] = "degraded"
                     except Exception:
@@ -263,7 +265,8 @@ class RuntimeService:
             "capabilities": list(getattr(self.core, "capabilities", ())),
             "model": {"main": facts["model"], "effort": facts["reasoning_effort"],
                       "provider": facts["serving_provider"]},
-            "providers": [{"name": name, "health": health}
+            "providers": [{"name": name, "health": health,
+                           **({"unusable": True} if name in unusable else {})}
                           for name, health in facts["providers"].items()],
             "limits": {name: limits.get(name) for name in
                        ("chunk_bytes", "attachment_bytes", "attachments_per_turn")},
@@ -323,21 +326,27 @@ class RuntimeService:
         except Exception:
             summary = {"available": False, "reason": "usage history unavailable"}
         tokens = _number()
+        directions = {name: _number() for name in ("input_tokens", "output_tokens")}
         if summary.get("available"):
             work = summary.get("work", {})
-            values = [work.get(name, {}) for name in ("input_tokens", "output_tokens")]
             complete = summary.get("coverage", {}).get("backfill_complete", False)
             # A newly composed writer has an empty index before backfill settles.
             # Zero indexed facts is not evidence that actual usage was zero.
             observed = work.get("accepted_generations", 0) > 0 or complete
-            if observed and all(type(item.get("total")) is int and item["total"] >= 0
-                                and not item.get("unknown_generations") for item in values):
-                estimated = any(item.get("estimated") or item.get("legacy_estimated")
-                                for item in values)
-                # Indexed history is not all history while backfill is incomplete.
-                estimated |= not complete
-                tokens = _number(sum(item["total"] for item in values),
-                                 "estimated" if estimated else "measured")
+            if observed:
+                # Keep the known side even when the provider omitted the other.
+                for name in directions:
+                    item = work.get(name, {})
+                    if type(item.get("total")) is not int or item.get("unknown_generations"):
+                        continue
+                    estimated = (not complete or item.get("estimated")
+                                 or item.get("legacy_estimated"))
+                    directions[name] = _number(item["total"],
+                                               "estimated" if estimated else "measured")
+                if all(item["value"] is not None for item in directions.values()):
+                    estimated = any(item["kind"] == "estimated" for item in directions.values())
+                    tokens = _number(sum(item["value"] for item in directions.values()),
+                                     "estimated" if estimated else "measured")
         context = {"used": _number(), "budget": _number()}
         owner = self.context
         snapshot = getattr(owner, "usage_snapshot", None)
@@ -353,7 +362,7 @@ class RuntimeService:
                 pass
         quota, quota_lines = self._quota()
         return scrub_diagnostic({
-            "period": period, "tokens": tokens, "context": context,
+            "period": period, "tokens": tokens, **directions, "context": context,
             "quota": quota, "summary": render_usage(summary, period, quota_lines),
         })
 

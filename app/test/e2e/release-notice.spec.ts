@@ -62,7 +62,7 @@ async function launch(real: boolean): Promise<void> {
   app = await electron.launch({ executablePath: require('electron'), args: [appDir, '--force-renderer-accessibility'],
     env, cwd: appDir, chromiumSandbox: true })
   page = await app.firstWindow()
-  await expect(page.locator('.link.ready')).toContainText('Connected')
+  await expect(page.locator('.link.ready')).toBeVisible()
   expect(await app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows()[0]!.webContents as any).getLastWebPreferences()))
     .toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false })
   await page.keyboard.press('Control+,')

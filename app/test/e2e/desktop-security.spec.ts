@@ -24,7 +24,7 @@ test('real DOM long replies, tables, inert Markdown, images and report paging', 
   try {
     await waitForCore(app)
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click()
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
     const message = page.getByRole('textbox', { name: 'Message', exact: true })
     await message.fill('long image report\n\n| Column | Value |\n| --- | --- |\n| safe | data |\n\n<script>window.__p36Markdown = 1</script>')
     await message.press('Enter')

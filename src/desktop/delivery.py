@@ -188,6 +188,8 @@ class DurableDelivery:
                 request_id TEXT, kind TEXT NOT NULL, payload TEXT NOT NULL,
                 event_seq INTEGER NOT NULL, state TEXT NOT NULL,
                 created_at TEXT NOT NULL, delivered_at TEXT)""")
+            connection.execute("""CREATE INDEX IF NOT EXISTS desktop_delivery_event_seq
+                ON desktop_delivery_outbox(event_seq)""")
             connection.execute("""CREATE TABLE IF NOT EXISTS desktop_staged_files (
                 ordinal INTEGER PRIMARY KEY, conversation_id TEXT NOT NULL,
                 request_id TEXT NOT NULL, generation INTEGER NOT NULL, owner TEXT NOT NULL,

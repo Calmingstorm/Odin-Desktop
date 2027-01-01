@@ -128,6 +128,7 @@ function fakeBridge() {
     }>
   }
   const api = {
+    getDraft: async () => ({ ok: true, result: { text: '' } }),
     status: async () => ({ ok: true, result: { phase: 'ready', core_instance_id: 'core-1', version: 'test', capabilities: [], summary: 'Core core-1: ready.' } }),
     usage: async () => ({ ok: true, result: { period: '24h', tokens: { value: null, kind: 'unknown' }, context: { used: { value: null, kind: 'unknown' }, budget: { value: null, kind: 'unknown' } }, quota: [], summary: 'Usage unknown.' } }),
     reload: async () => ({ ok: true, result: { disposition: 'reloaded', summary: 'Context: none.' } }),
@@ -695,6 +696,14 @@ describe('conversation management', () => {
     expect(store.state.notice).toMatch(/changed elsewhere/)
   })
 
+  it('asks the engine to generate the title without resending the transcript', async () => {
+    await start()
+    bridge.control.updateResult = { ok: true, result: { conversation: { ...CONVERSATION, rev: 2, title: 'Quarterly results' } } }
+    expect(await store.renameConversation('c1', null)).toBe(true)
+    expect(bridge.calls.update[0]).toEqual({ command_id: expect.any(String), id: 'c1', expected_rev: 1, generate_title: true })
+    expect(store.state.conversations[0]!.title).toBe('Quarterly results')
+  })
+
   it('moves to another conversation when the open one is deleted elsewhere', async () => {
     bridge.control.list = [
       { ...CONVERSATION, activity: { running: null, queued: [] } },
@@ -841,7 +850,7 @@ describe('commands and attachments', () => {
     expect(bridge.calls.submit[0]).toMatchObject({ conversation_id: 'c1', text: '', attachments: refs })
     emit(event(2, 'request.started', { request_id: 'r-run', generation: 1 }))
     expect(await store.send('look at this', 'steer', refs)).toBe(false)
-    expect(store.state.notice).toMatch(/Choose Queue/)
+    expect(store.state.notice).toMatch(/Queue them as a follow-up/)
     expect(bridge.calls.steer).toHaveLength(0)
   })
 })
@@ -1079,6 +1088,47 @@ describe('search highlights', () => {
   })
 })
 
+describe('opening the window', () => {
+  const chat = (id: string, day: number) => ({ ...CONVERSATION, id, updated_at: `2026-10-0${day}T00:00:00Z`, activity: { running: null, queued: [] } })
+  it('opens the most recently used chat, ignoring newer archived chats', async () => {
+    const latest = chat('latest', 5)
+    bridge.control.list = [chat('old', 1), latest, chat('other', 3), { ...chat('archived', 6), archived: true, unread: 1 }]
+    await start(snapshot({ conversation: latest, watermark: '1' }))
+    expect(bridge.calls.snapshot).toEqual([expect.objectContaining({ conversation_id: 'latest' })])
+    expect(store.state.activeId).toBe('latest')
+  })
+  it('leaves archived chats closed when there are no others', async () => {
+    bridge.control.list = [{ ...chat('archived', 6), archived: true }]
+    await store.init()
+    expect(store.homeReady()).toBe(true)
+  })
+  it('opens Home with a saved first message instead of opening an older chat', async () => {
+    bridge.api.getDraft = async () => ({ ok: true, result: { text: 'finish this' } })
+    await store.init()
+    expect(store.homeReady()).toBe(true)
+    expect(bridge.calls.snapshot).toHaveLength(0)
+  })
+  it('shows unread replies on Home without opening or marking them read', async () => {
+    setAttention(true)
+    bridge.control.list = [chat('old', 1), { ...chat('news', 3), unread: 2 }]
+    await store.init()
+    expect(store.homeReady()).toBe(true)
+    expect(store.state.conversations.find(c => c.id === 'news')?.unread).toBe(2)
+    expect(bridge.calls.markRead).toHaveLength(0)
+    expect(bridge.calls.snapshot).toHaveLength(0)
+  })
+  it('honours a notification click during startup even with unread replies', async () => {
+    const news = { ...chat('news', 3), unread: 2 }
+    bridge.control.list = [chat('old', 1), news]
+    const starting = store.init()
+    bridge.listeners.open[0]!({ conversationId: 'news', messageId: 'm1' })
+    await starting
+    expect(store.state.activeId).toBe('news')
+    bridge.control.snapshots[0]!.resolve(snapshot({ conversation: news, watermark: '1', messages: { items: [message('m1')], has_more: false } }))
+    await until(() => store.state.highlightId === 'm1')
+  })
+})
+
 describe('notifications', () => {
   it('loads the settings, mutes and unmutes one conversation, and opens the one a notification was for', async () => {
     await start()
@@ -1146,7 +1196,11 @@ describe('review round 1: deletions stay deleted', () => {
     bridge.control.holdLists = true
     await store.renameConversation('c1', 'Renamed')
     await until(() => bridge.control.lists.length === 1)
-    await store.newConversation() // created while the list was on its way
+    await store.newConversation()
+    const preparing = store.prepareFirstMessage(store.state.homeDraft!.key, () => true)
+    await until(() => bridge.control.snapshots.length === 2)
+    bridge.control.snapshots[1]!.resolve(snapshot({ conversation: { ...CONVERSATION, id: 'c-new' }, watermark: '21' }))
+    expect(await preparing).toBe('c-new') // created while the list was on its way
     bridge.control.lists[0]!.resolve({ ok: true, result: { items: [listItem('c1')], watermark: '20' } })
     await new Promise((r) => setTimeout(r, 10))
     expect(store.state.conversations.map((c) => c.id).sort()).toEqual(['c-new', 'c1'])
@@ -1253,6 +1307,22 @@ describe('review round 2: lists, commands, search and jumps', () => {
   const conflict = { ok: false, error: { code: 'stale_binding', message: 'changed', disposition: 'not_dispatched' } } as const
   const oldHit = (conversation_id: string) => ({ conversation_id, message_id: 'm-old', role: 'assistant' as const, snippet: '', created_at: '2026-10-05T00:00:00Z' })
 
+  it('keeps the folder on More results and drops it for a new global search', async () => {
+    const first = store.runSearch('report', ['a', 'b'])
+    expect(bridge.calls.search[0]).toEqual({ query: 'report', limit: 20, conversation_ids: ['a', 'b'] })
+    bridge.control.searchResults[0]!.resolve({ ok: true, result: { hits: [oldHit('a')], watermark: '9', next_cursor: 'next' } })
+    await first
+    const more = store.moreResults()
+    expect(bridge.calls.search[1]).toEqual({ query: 'report', limit: 20, cursor: 'next', conversation_ids: ['a', 'b'] })
+    bridge.control.searchResults[1]!.resolve({ ok: true, result: { hits: [{ ...oldHit('b'), message_id: 'second' }], watermark: '9' } })
+    await more
+    expect(store.state.search.hits.map(h => h.conversation_id)).toEqual(['a', 'b'])
+    const global = store.runSearch('report')
+    expect(bridge.calls.search[2]).toEqual({ query: 'report', limit: 20 })
+    bridge.control.searchResults[2]!.resolve({ ok: true, result: { hits: [], watermark: '9' } })
+    await global
+  })
+
   it('an older complete list answering after a newer one removes nothing, and later updates still apply', async () => {
     bridge.control.list = [listItem('c1')]
     await start()
@@ -1327,8 +1397,9 @@ describe('review round 2: lists, commands, search and jumps', () => {
 
   it('opening an old search hit leaves newer unread replies unread, loading or cached', async () => {
     setAttention(true)
-    bridge.control.list = [listItem('c1'), { ...listItem('c2'), unread: 5 }]
+    bridge.control.list = [listItem('c1'), listItem('c2')]
     await start()
+    emit(event(2, 'conversation.updated', { conversation: { ...listItem('c2'), unread: 5 } }))
     bridge.control.aroundResult = { ok: true, result: { items: [message('m-old')], has_before: false, has_after: true } }
     const jumping = store.jumpTo(oldHit('c2'))
     await until(() => bridge.control.snapshots.length === 2)
@@ -1453,12 +1524,14 @@ describe('review round 4: a late open at the latest messages yields to newer nav
   it("doesn't ask for a scroll when its conversation was deleted while the snapshot loaded", async () => {
     await start(snapshot({ watermark: '1', messages: { items: [message('m1')], has_more: false } }))
     bridge.control.list.push({ ...CONVERSATION, id: 'c2', title: 'Other', activity: { running: null, queued: [] } })
-    bridge.control.holdCreate = true // the replacement conversation stays on its way
+    bridge.control.holdCreate = true
     const opening = store.openLatest('c2')
     await until(() => bridge.control.snapshots.length === 2)
     emit(event(5, 'conversation.deleted', { conversation_id: 'c1' }))
     emit(event(6, 'conversation.deleted', { conversation_id: 'c2' }))
     expect(store.state.activeId).toBeNull()
+    expect(bridge.calls.create).toHaveLength(0)
+    expect(store.state.homeDraft).not.toBeNull()
     const before = store.state.latestScroll
     bridge.control.snapshots[1]!.resolve(snapshot({ watermark: '1', conversation: { ...CONVERSATION, id: 'c2' } }))
     await opening
