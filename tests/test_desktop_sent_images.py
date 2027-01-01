@@ -10,7 +10,8 @@ from src.desktop.attachments import AttachmentService
 
 
 class SentImageTests(unittest.TestCase):
-    def test_sent_image_scoping_and_pages(self):
+    def image(self):
+        """A seven-byte picture in two stored parts, uploaded but not sent yet."""
         db = self.enterContext(closing(sqlite3.connect(':memory:')))
         db.row_factory = sqlite3.Row
         service = AttachmentService(SimpleNamespace(transaction=lambda: nullcontext(db)),
@@ -25,7 +26,10 @@ class SentImageTests(unittest.TestCase):
                    (ref,))
         db.executemany("INSERT INTO desktop_upload_chunks VALUES ('u',?,?)",
                        [(0, b'123'), (3, b'4567')])
-        read = service.read_sent_image
+        return db, service.read_sent_image, ref
+
+    def test_sent_image_scoping_and_pages(self):
+        db, read, ref = self.image()
         with self.assertRaises(ResultReadError):
             read(ref, 0, 4, owner='owner')
         db.execute("INSERT INTO desktop_attachment_adoptions VALUES (?,'r','m',0)", (ref,))
@@ -45,3 +49,21 @@ class SentImageTests(unittest.TestCase):
         db.execute('DELETE FROM desktop_messages')
         with self.assertRaises(ResultReadError):
             read(ref, 0, 4, owner='owner')
+
+    def test_sent_image_refuses_what_it_cannot_serve_whole(self):
+        db, read, ref = self.image()
+        db.execute("INSERT INTO desktop_attachment_adoptions VALUES (?,'r','m',0)", (ref,))
+
+        def refused(code, *arguments, owner='owner'):
+            with self.assertRaises(ResultReadError) as caught:
+                read(*arguments, owner=owner)
+            self.assertEqual(caught.exception.code, code)
+
+        refused('not_found', '../photo.png', 0, 4)
+        refused('not_found', ref, 0, 4, owner='')
+        refused('not_found', ref, 20 * 1024 * 1024 + 1, 4)
+        self.assertEqual(read(ref, 7, 4, owner='owner'), {'data_b64': '', 'size': 7, 'eof': True})
+        refused('bad_request', ref, 8, 4)
+        db.execute("DELETE FROM desktop_upload_chunks WHERE offset=3")
+        self.assertEqual(base64.b64decode(read(ref, 0, 3, owner='owner')['data_b64']), b'123')
+        refused('not_found', ref, 0, 4)
