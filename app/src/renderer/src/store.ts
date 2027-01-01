@@ -19,7 +19,7 @@ import { odin } from './bridge'
 import { images } from './artifacts'
 import { isUnavailable, resultMessage } from './capability'
 import { NAV } from './settings-form'
-import { claimSendAttempt, forgetConversation, settleHeld } from './stores/composer'
+import { claimSendAttempt, forgetConversation, HOME_DRAFT, settleHeld } from './stores/composer'
 import { forgetRecording } from './stores/recorder'
 import type {
   ActivityPage,
@@ -148,7 +148,7 @@ export const state = reactive({
   loaded: false,
   conversations: [] as Conversation[],
   activeId: null as string | null,
-  /** Navigation to Home has no journal identity. Its draft lives only in this window. */
+  /** The destination folder belongs to this visit, not to the saved text. */
   homeDraft: null as { key: string; folder?: string; created?: (id: string) => void } | null,
   listEpoch: -1,
   startingChat: false,
@@ -1006,13 +1006,12 @@ export function backToLatest(): void {
 }
 
 export async function newConversation(folder?: string, created?: (id: string) => void): Promise<void> {
-  const key = `local:home:${folder ? `folder:${folder}` : 'normal'}`
   state.search.open = false
   state.panel = null
-  if (state.homeDraft?.key === key && !state.activeId) return
+  if (state.homeDraft && state.homeDraft.folder === folder && !state.activeId) return
   clearNavigation()
   state.activeId = null
-  state.homeDraft = { key, folder, created }
+  state.homeDraft = { key: HOME_DRAFT, folder, created }
 }
 
 export function homeReady(): boolean {
@@ -1041,7 +1040,6 @@ export async function prepareFirstMessage(key: string, unchanged: () => boolean)
           if (deleted.has(c.id)) return
           upsertConversation(c)
           createdForDraft.set(key, c.id)
-          draft.created?.(c.id)
           if (late) note('Chat confirmed. Your draft was not sent. Review it and press Send when ready.')
         })
       if (!answer?.ok) return null
@@ -1070,6 +1068,7 @@ export async function prepareFirstMessage(key: string, unchanged: () => boolean)
 export function enterCreatedChat(key: string, id: string): void {
   if (createdForDraft.get(key) !== id || state.homeDraft?.key !== key) return
   createdForDraft.delete(key)
+  state.homeDraft.created?.(id)
   clearNavigation()
   void open(id)
 }

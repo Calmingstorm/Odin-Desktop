@@ -86,21 +86,22 @@ beforeEach(async () => {
 })
 
 describe('composer attachments', () => {
-  it('keeps unsent Home text and files local until a real chat owns them', async ({ onTestFinished }) => {
+  it('saves Home text but holds files for a real chat, then clears the saved first message', async ({ onTestFinished }) => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })
-    const key = 'local:home:normal'
+    const key = 'local:home:new'
     await composer.showDraft(key, () => true)
     composer.edit('review the screenshot')
     await composer.addFiles(key, [file('a.png', 10, 'image/png')])
     await vi.advanceTimersByTimeAsync(500)
     expect(bridge.uploads).toHaveLength(0)
     expect(composer.readyAttachments(key)).toBeNull()
-    expect(bridge.calls.setDraft).toHaveLength(0)
+    expect(bridge.calls.setDraft).toEqual([[key, 'review the screenshot']])
     expect(composer.adoptHomeDraft(key, 'c2')).toBe(true)
+    expect(bridge.calls.setDraft.at(-1)).toEqual([key, ''])
     await composer.showDraft('c2', () => true)
     await vi.advanceTimersByTimeAsync(500)
-    expect(bridge.calls.setDraft).toEqual([['c2', 'review the screenshot']])
+    expect(bridge.calls.setDraft.at(-1)).toEqual(['c2', 'review the screenshot'])
     expect(composer.box.text).toBe('review the screenshot')
     expect(composer.attachmentsFor(key)).toHaveLength(0)
     const sending = composer.uploadStaged('c2')

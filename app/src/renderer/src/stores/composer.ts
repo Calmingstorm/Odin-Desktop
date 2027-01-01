@@ -105,7 +105,6 @@ export function attachmentsFor(conversationId: string | null): ComposerAttachmen
 export async function loadDraft(conversationId: string): Promise<string> {
   const known = composer.drafts[conversationId]
   if (known !== undefined) return known
-  if (isHomeKey(conversationId)) return ''
   const loaded = await odin.getDraft(conversationId)
   const text = loaded.ok ? loaded.result.text : ''
   if (gone.has(conversationId)) return '' // deleted while it loaded: nothing comes back
@@ -126,9 +125,14 @@ export function saveDraft(conversationId: string, text: string): void {
   if (gone.has(conversationId)) return
   revisions.set(conversationId, draftRevision(conversationId) + 1)
   composer.drafts[conversationId] = text
-  if (isHomeKey(conversationId)) return
   const pending = saveTimers.get(conversationId)
   if (pending) clearTimeout(pending)
+  // Don't let a quick exit after the first send bring the Home draft back.
+  if (conversationId === HOME_DRAFT && !text) {
+    saveTimers.delete(conversationId)
+    void odin.setDraft(conversationId, '')
+    return
+  }
   saveTimers.set(
     conversationId,
     setTimeout(() => {
@@ -138,8 +142,9 @@ export function saveDraft(conversationId: string, text: string): void {
   )
 }
 
-/** Local draft keys never cross the bridge as conversation IDs. */
-export function isHomeKey(id: string): boolean { return id.startsWith('local:home:') }
+/** One profile draft for Home. Attachments still need a real chat before upload. */
+export const HOME_DRAFT = 'local:home:new'
+function isHomeKey(id: string): boolean { return id === HOME_DRAFT }
 
 /** Include the picker and byte-staging delay, before anything is visible in the tray. */
 export async function stageForBox(id: string, operation: () => Promise<void>): Promise<void> {
