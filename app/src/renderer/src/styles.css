@@ -320,7 +320,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .msg.user > .body { width: fit-content; max-width: 100%; padding: 11px 19px; border-radius: var(--chat-radius, 21px); background: var(--bubble); }
 .msg.user > .body:has(.code-block, .table-wrap) { width: 100%; }
 .msg.user > .meta { order: 1; align-items: center; margin-top: 3px; flex-wrap: wrap; justify-content: flex-end; }
-.msg.user > .meta .who, .msg.user > .meta time, .msg.user:not(.pending):not(:has(.steer-state)) > .meta { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
+.msg.user > .meta .who, .msg.user:not(.pending):not(:has(.steer-state)) > .meta { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
 .msg.user:not(.pending):not(:has(.steer-state)):is(:hover,:focus-within) > .meta { top: 100%; right: 0; height: auto; width: auto; clip-path: none; overflow: visible; }
 .msg.user .copy-choices { order: 2; }
 .msg.user .msg-attachments { max-width: 100%; }
