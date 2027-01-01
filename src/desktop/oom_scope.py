@@ -29,7 +29,8 @@ async def protect_core() -> None:
         root = "/org/freedesktop/systemd1"
         kind = "Service" if unit.endswith(b".service") else "Scope"
         current = DBusAddress(root + "/unit/self", name, f"{name}.{kind}")
-        async with asyncio.timeout(1), open_dbus_router() as bus:
+        # Startup goes on after a second; a late answer (a busy login) still counts.
+        async with asyncio.timeout(15), open_dbus_router() as bus:
             # Read the caller's actual unit, not the manager's default. Keep
             # existing resource limits and lifecycle whenever it already survives.
             reply = await bus.send_and_get_reply(Properties(current).get("OOMPolicy"))

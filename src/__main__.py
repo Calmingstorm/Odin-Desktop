@@ -592,8 +592,11 @@ def main() -> None:
             if sys.platform == "linux":
                 from src.desktop.oom_scope import protect_core
 
-                # The session manager must not delay parent/signal watches or readiness.
+                # First: startup holds the loop for longer than the manager's answer
+                # may take, and a child stays in the group it was started in. A
+                # manager that doesn't answer costs one second, never the start.
                 protection = asyncio.create_task(protect_core())
+                await asyncio.wait({protection}, timeout=1)
             return await service.run()
         finally:
             if protection is not None:

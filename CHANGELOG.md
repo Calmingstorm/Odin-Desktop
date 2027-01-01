@@ -16,9 +16,9 @@ they write.** Linux, Windows and macOS (Odin 4.46.3).
   our four test models, up to three minutes with gpt-oss-120b set to high thinking.
   Digests and follow-ups after background tasks get the same allowance. ChatGPT logins were not affected.
 - **When memory runs out (Linux).** On desktops such as GNOME and KDE, the whole app could close when Linux ended
-  one of Odin's commands for lack of memory. If the app's group would stop, Odin asks the session manager for a
-  separate group for the core without delaying startup. Odin also marks commands, background jobs, local MCP servers,
-  skill installs and audio tools to make Linux more likely to end those first.
+  one of Odin's commands for lack of memory. If the app's group would stop, the core now moves into a group of its
+  own before it starts anything else. Odin also marks commands, background jobs, local MCP servers, skill installs
+  and audio tools to make Linux more likely to end those first.
 - **Replaced MCP servers.** If you replaced a server with another of the same name while a task was waiting or the
   model was answering, a call could go to the new server. Odin now tells you nothing was sent. This also covers
   switching between a server tool and a skill. Reconnecting, switching a server off and on, or changing its time

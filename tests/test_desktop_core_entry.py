@@ -227,6 +227,16 @@ def test_core_parser_explicit_inputs_only(tmp_path, monkeypatch):
 
 
 def test_entry_uses_containment_and_finalize_barrier(tmp_path, monkeypatch):
+    # A session manager that never answers costs a second, not the start.
+    _enter(tmp_path, monkeypatch, answers=False)
+
+
+def test_core_has_its_own_group_before_startup(tmp_path, monkeypatch):
+    # Startup holds the loop for seconds and starts children, which stay in their group.
+    _enter(tmp_path, monkeypatch, answers=True)
+
+
+def _enter(tmp_path, monkeypatch, *, answers):
     import asyncio
 
     from src import __main__ as entry
@@ -235,16 +245,19 @@ def test_entry_uses_containment_and_finalize_barrier(tmp_path, monkeypatch):
     stages = []
     probe = []
 
-    async def slow_manager():
+    async def manager():
         probe.append("started")
         try:
-            await asyncio.sleep(0)
-            assert "run" in stages, "startup waited for the session manager"
-            await asyncio.Event().wait()
+            if answers:  # several round trips, each of which needs the loop
+                for _ in range(5):
+                    await asyncio.sleep(0.01)
+                probe.append("moved")
+            else:
+                await asyncio.Event().wait()
         finally:
             probe.append("closed")
 
-    monkeypatch.setattr(oom_scope, "protect_core", slow_manager)
+    monkeypatch.setattr(oom_scope, "protect_core", manager)
     monkeypatch.setattr(entry.sys, "argv", ["desktop", "--socket", str(tmp_path / "run.sock"),
                          "--token-file", str(tmp_path / "config/ipc.token"), "--profile", "work",
                          "--data-dir", str(tmp_path / "data")])
@@ -273,8 +286,8 @@ def test_entry_uses_containment_and_finalize_barrier(tmp_path, monkeypatch):
 
         async def run(self):
             stages.append("run")
-            await asyncio.sleep(0)
-            assert probe == (["started"] if entry.sys.platform == "linux" else [])
+            expected = ["started", "moved", "closed"] if answers else ["started"]
+            assert probe == (expected if entry.sys.platform == "linux" else [])
             return 0
 
         def release_runtime(self):
@@ -290,7 +303,8 @@ def test_entry_uses_containment_and_finalize_barrier(tmp_path, monkeypatch):
     monkeypatch.setattr(entry, "_finalize_and_exit", finalize)
     entry.main()
     assert stages == ["contain", "reaper-start", "run", "reaper-stop", "finalize", "release"]
-    assert probe == (["started", "closed"] if entry.sys.platform == "linux" else [])
+    expected = ["started", "moved", "closed"] if answers else ["started", "closed"]
+    assert probe == (expected if entry.sys.platform == "linux" else [])
 
 
 @pytest.mark.parametrize("failure", ["containment", "construction"])
