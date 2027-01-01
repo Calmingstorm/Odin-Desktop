@@ -170,6 +170,15 @@ export const uploadAttachmentSchema = z.object({ id: z.uuid(), conversation_id: 
 
 export const cancelAttachmentSchema = z.object({ id: z.uuid() }).strict()
 
+export const sideChatSchema = z.object({
+  conversation_id: coreId,
+  action: z.enum(['list', 'ask', 'stop', 'dismiss']),
+  id: coreId.optional(), revision: z.number().int().positive().optional(),
+  text: z.string().trim().min(1).max(16000).optional()
+}).strict().refine(v => (v.action === 'ask') === (v.text !== undefined) &&
+  (v.id === undefined) === (v.revision === undefined) &&
+  (v.action === 'ask' || (v.action === 'list') === (v.id === undefined)))
+
 const workKind = z.enum(['agent', 'task', 'loop', 'process', 'schedule', 'workflow'])
 
 export const workListSchema = z.object({ kind: workKind.optional(), conversation_id: coreId.optional(),

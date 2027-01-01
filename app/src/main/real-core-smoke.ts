@@ -61,7 +61,7 @@ export const realCoreCapabilities = ['status.get', 'events.subscribe', 'runtime.
   'models.main.set', 'models.agents.get', 'models.agents.set', 'models.discover', 'personality.get', 'personality.set', 'personality.presets.save', 'personality.presets.delete',
   'tools.list', 'tools.set_enabled', 'tools.timeouts.get', 'tools.timeouts.set',
   'control.stop', 'control.steer', 'control.resume', 'effects.acknowledge',
-  'work.list', 'work.control', 'reports.page',
+  'work.list', 'work.control', 'reports.page', 'side.chat',
   'schedules.list', 'schedules.save', 'schedules.delete', 'schedules.run',
   'schedules.reset_failures', 'schedules.history', 'schedules.validate_cron',
   'webhooks.outbound.list', 'webhooks.outbound.save', 'webhooks.outbound.delete', 'webhooks.outbound.test',

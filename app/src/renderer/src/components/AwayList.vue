@@ -63,7 +63,7 @@ function when(value: string): string {
 </template>
 
 <style scoped>
-.away { flex: none; width: min(var(--chat-width, 720px), 100% - 44px); padding: 0 12px; margin: 30px auto 16px; }
+.away { flex: none; width: min(var(--chat-width, 820px), 100% - 44px); padding: 0 12px; margin: 30px auto 16px; }
 button { background: transparent; color: var(--muted); border: none; border-radius: 10px; padding: 6px; font-size: 12px; }
 button:hover { background: var(--over); color: var(--fg); }
 .away-head, h2, .away-item { display: flex; align-items: center; gap: 8px; }

@@ -31,6 +31,7 @@ import {
   releaseNoticeSchema,
   toolDetailSchema,
   toolOutputSchema,
+  sideChatSchema,
   workControlSchema,
   workListSchema,
   copyTextSchema,
@@ -293,6 +294,7 @@ export function registerIpc(deps: IpcDeps): void {
     void deps.attachments.cancel(v.id)
     return { ok: true, result: { cancelled: true } }
   })
+  handle(IPC.sideChat, sideChatSchema, async (v) => fromSettled(await deps.broker.request('side.chat', v)))
   handle(IPC.workList, workListSchema, async (v) => fromSettled(await deps.broker.request('work.list', v)))
   handle(IPC.workControl, workControlSchema, async (v) =>
     fromSettled(await deps.broker.request('work.control', v, v.control_command_id))

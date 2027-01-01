@@ -12,7 +12,7 @@ import { workStartedMillis } from '../work-format'
 export const work = reactive({
   open: false,
   wide: false,
-  tab: 'auto' as 'agents' | 'other' | 'auto',
+  tab: 'auto' as 'agents' | 'side' | 'other' | 'auto',
   selected: '',
   turn: '',
   drafts: Object.create(null) as Record<string, string>,

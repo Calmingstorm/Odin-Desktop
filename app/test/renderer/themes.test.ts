@@ -18,6 +18,21 @@ describe('device-local appearance', () => {
       expect(contrast(themeTokens(t)['--on-accent']!, t.accent)).toBeGreaterThanOrEqual(4.5)
     }
   })
+  it('separates reading defaults from UI typography and upgrades old themes in place', () => {
+    expect(themeTokens(activeTheme('dark'))).toMatchObject({
+      '--chat-size': '17px', '--chat-gap': '32px', '--chat-width': '820px', '--reply-weight': '450',
+      '--reply-leading': '1.7', '--paragraph-gap': '16px', '--reply-font': expect.stringMatching(/^'Figtree'/)
+    })
+    const legacy = { ...activeTheme('dark'), id: 'custom-old', font: 'Mono', width: 750, size: 16,
+      readingFont: undefined, leading: undefined, weight: undefined, paragraph: undefined }
+    const restored = decodeThemes(JSON.stringify({ custom: [legacy], dark: legacy.id }))
+    expect(restored.dark).toBe('custom-old')
+    expect(restored.custom[0]).toMatchObject({ readingFont: 'Mono', width: 750, size: 16, weight: 450, leading: 170 })
+    const updated = { ...restored.custom[0]!, size: 17.5, readingFont: 'Serif' as const }
+    expect(applyTheme(updated)).toBe(true)
+    expect(themeTokens(decodeThemes(saved).custom[0]!)['--reply-font']).toContain('Georgia')
+    expect(themeTokens(updated)['--font-ui']).toContain('JetBrains')
+  })
   it('previews edits in isolation and applies only a valid, named design', async () => {
     const Themes = (await import('../../src/renderer/src/views/settings/Themes.vue')).default
     const { state } = await import('../../src/renderer/src/store')
@@ -58,7 +73,8 @@ describe('device-local appearance', () => {
   })
   it('rejects invalid colors, arbitrary CSS, inaccessible text and invalid geometry', () => {
     const custom = { ...presets.light[0]!, id: 'custom-test' }
-    for (const bad of [{ font: 'toString' }, { size: 95 }, { accent: 'url(test)' }, { fg: custom.bg }]) {
+    for (const bad of [{ font: 'toString' }, { size: 95 }, { accent: 'url(test)' }, { fg: custom.bg },
+      { readingFont: '__proto__' }, { weight: 'url(x)' }, { leading: 0 }, { paragraph: -4 }, { size: 17.25 }]) {
       const restored = decodeThemes(JSON.stringify({ custom: [{ ...custom, ...bad }], light: custom.id }))
       expect(restored).toEqual(decodeThemes(null))
     }

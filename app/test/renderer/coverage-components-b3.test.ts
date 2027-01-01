@@ -267,9 +267,12 @@ describe('B3 messages and resume', () => {
     const view = await screen('Message', { message, conversationId: 'c1', actions: true, highlight: true })
     expect(view.root.find('article')!.props['aria-label']).toContain('Odin message at')
     expect(cls(view.root, 'body').props.innerHTML).toContain('<strong>Hello</strong>')
-    const codeButton = { textContent: 'Copy', parentElement: { querySelector: () => ({ textContent: 'pwd' }) } }
+    const feedback = { textContent: '', closest: () => null }
+    const codeButton = { className: 'code-copy', classList: { contains: () => false }, closest: () => ({
+      querySelector: (selector: string) => selector === 'code' ? { textContent: 'pwd' } : feedback
+    }) }
     cls(view.root, 'body').fire('click', { target: { closest: () => codeButton } }); await flush()
-    expect(api.copyText).toHaveBeenCalledWith('pwd'); expect(codeButton.textContent).toBe('Copied')
+    expect(api.copyText).toHaveBeenCalledWith('pwd'); expect(feedback.textContent).toBe('Copied')
     expect(view.root.textContent()).toContain('tiny · 2 Bkilo · 2 KBmega · 1.0 MB')
     const copy = view.root.button('Copy'); copy.fire('click'); await flush()
     expect(doc.activeElement).toBe(view.root.button('Copy as Markdown'))

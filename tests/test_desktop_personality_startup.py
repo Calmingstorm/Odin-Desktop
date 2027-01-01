@@ -82,3 +82,20 @@ def test_built_in_and_custom_personalities_are_unchanged(restarted_profile):
     custom.personality.custom_name = "Hal"
     custom.personality.custom_identity = "You are Hal, a calm ship computer."
     assert "You are Hal, a calm ship computer." in start(custom).deps.prompt_builder.default_prompt
+
+
+def test_desktop_writing_is_shared_by_chat_and_executor_without_rewriting_personality(restarted_profile):
+    paths, start = restarted_profile
+    custom = config(paths, "custom", {})
+    custom.personality.custom_voice = "Dry. Keep responses concise. Code blocks for output."
+    builder = start(custom).deps.prompt_builder
+    for prompt in (builder.default_prompt, builder.build_full_prompt(), builder.build_chat_prompt(),
+                   builder.rebuild_default()):
+        assert prompt.count("Write for a desktop conversation with rich Markdown") == 1
+        assert custom.personality.custom_voice in prompt
+        assert "2. Keep responses concise" not in prompt
+        assert "NEVER reveal API keys" in prompt
+        assert builder.refresh_learned_context(prompt) == prompt
+    assert "One update per task" in builder.default_prompt
+    assert "MUST start at column 0" in builder.default_prompt
+    assert "NEVER use emojis" in builder.build_chat_prompt()

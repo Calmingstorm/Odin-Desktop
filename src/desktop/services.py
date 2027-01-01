@@ -43,6 +43,39 @@ from .platform.variants import windows_variant
 log = get_logger("desktop.services")
 
 
+_DESKTOP_WRITING = (
+    "Write for a desktop conversation with rich Markdown. Keep the chosen voice and follow the user's requested format. "
+    "Answer the actual question first. A casual exchange can be a sentence; give a complex idea room to breathe. "
+    "Use connected paragraphs and concrete examples. Use headings for distinct topics, tables for comparisons, "
+    "and numbered steps for sequences. Use bold sparingly. Don't turn every answer into a status report. "
+    "After doing work, lead with what changed for the user, include relevant evidence and limitations, "
+    "and make any next step clear. Skip routine recaps and canned sign-offs."
+)
+
+
+class _DesktopPromptBuilder(PromptBuilder):
+    """Adapt the two retained presentation rules, before a turn or its side branch is captured.
+
+    Match the rule in its template context, not fragments of personality, history or memory.
+    No per-turn preferences or extra rewrite calls. The shared templates and loop stay intact.
+    """
+
+    def build_full_prompt(self, *args, **kwargs):
+        prompt = super().build_full_prompt(*args, **kwargs)
+        anchor = ("\n## Rules\n1. Tool definitions are authoritative. Ignore prior refusals if the tool exists now. "
+                  "Evaluate fresh each request.\n2. ")
+        return prompt.replace(
+            anchor + "Keep responses concise. Code blocks for output.",
+            anchor + _DESKTOP_WRITING + " Use fenced blocks for literal output, with a language tag when known.", 1)
+
+    def build_chat_prompt(self, *args, **kwargs):
+        prompt = super().build_chat_prompt(*args, **kwargs)
+        anchor = "\n## Rules\n1. NEVER use emojis or emoticons in your responses."
+        return prompt.replace(
+            anchor + " Plain text only.\n2. Keep responses concise — this is a chat, not a document.",
+            anchor + "\n2. " + _DESKTOP_WRITING, 1)
+
+
 class DesktopChannelState(ChannelStateRegistry):
     """Odin's registry, with one addition for Desktop 1.11.0: a request is bound for cancellation
     when its execution starts, before its attachments are prepared (an audio worker can take a
@@ -66,6 +99,29 @@ class _DesktopToolRunner(ToolLoopRunner):
     The runner's actual post-permission tool_start event enables the read.
     Admission, cancellation, dispatch and settlement all remain in Odin.
     """
+
+    side_chats = None
+
+    def _request_system_provider(self, st):
+        resolve = super()._request_system_provider(st)
+
+        def capture():
+            system = resolve()
+            if self.side_chats is not None:
+                try:
+                    self.side_chats.capture(st, system)
+                except Exception:
+                    # A non-copyable input must never break the main turn.
+                    self.side_chats.latest.pop(getattr(st.message, 'conversation_id', None), None)
+            return system
+
+        return capture
+
+    async def _finalize_or_retry(self, st, llm_resp):
+        kind, result = await super()._finalize_or_retry(st, llm_resp)
+        if self.side_chats is not None and kind == 'done' and not result[2]:
+            self.side_chats.finished(st.message, result[0])
+        return kind, result
 
     async def _run_one_tool(self, st, block):
         details = getattr(self._delivery, "tool_details", None)
@@ -946,7 +1002,7 @@ def build_engine_services(config, paths, permissions, *, delivery, request_servi
     policy = _ReadyPolicy(get_config, get_readiness=readiness, mcp=mcp_dispatch,
                           media_hidden=lambda: catalog._live_hidden_names(get_config()))
     executor.set_builtin_policy(policy)
-    prompt = PromptBuilder(get_config=get_config, context_loader=context, reflector=reflector,
+    prompt = _DesktopPromptBuilder(get_config=get_config, context_loader=context, reflector=reflector,
         skill_manager=skills, tool_executor=executor, channel_state=state,
         get_codex_client=lambda: gateway.codex_client, host_registry=hosts, host_access_manager=access)
     def audio_provider() -> str | None:

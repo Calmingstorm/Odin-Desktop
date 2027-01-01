@@ -15,18 +15,27 @@ export const fonts = {
   Bricolage: "'Bricolage Grotesque', system-ui, sans-serif",
   Mono: "'JetBrains Mono', monospace"
 } as const
+export const readingFonts = { ...fonts, Serif: "'Sitka Text', 'Sitka', Georgia, serif" } as const
 export const sliders = {
-  size: { label: 'Message size', min: 14, max: 21, unit: 'px' },
+  size: { label: 'Message size', min: 14, max: 22, step: 0.5, unit: 'px' },
+  weight: { label: 'Reply weight', min: 350, max: 600, step: 25, unit: '' },
+  leading: { label: 'Line height', min: 135, max: 200, step: 5, unit: '%' },
+  paragraph: { label: 'Paragraph gap', min: 6, max: 28, step: 2, unit: 'px' },
+  width: { label: 'Reading width', min: 540, max: 980, step: 10, unit: 'px' },
   radius: { label: 'Corners', min: 0, max: 15, unit: 'px' },
   spacing: { label: 'Message spacing', min: 12, max: 40, unit: 'px' },
-  width: { label: 'Reading width', min: 540, max: 960, unit: 'px' },
   edge: { label: 'Border strength', min: 4, max: 28, unit: '%' }
 } as const
 export type Dimension = keyof typeof sliders
-export type Theme = Record<ColorKey, string> & Record<Dimension, number> & {
-  id: string; name: string; mode: Mode; font: keyof typeof fonts
+export function sliderStep(key: Dimension): number {
+  const range = sliders[key]
+  return 'step' in range ? range.step : 1
 }
-const defaults = { id: 'odin', name: 'Odin', font: 'System' as const, size: 16, radius: 9, spacing: 26, width: 720, edge: 9 }
+export type Theme = Record<ColorKey, string> & Record<Dimension, number> & {
+  id: string; name: string; mode: Mode; font: keyof typeof fonts; readingFont: keyof typeof readingFonts
+}
+const reading = { readingFont: 'Figtree' as const, weight: 450, leading: 170, paragraph: 16 }
+const defaults = { ...reading, id: 'odin', name: 'Odin', font: 'System' as const, size: 17, radius: 9, spacing: 32, width: 820, edge: 9 }
 const dark: Theme = {
   ...defaults, mode: 'dark', bg: '#202123', side: '#191a1c', panel: '#2b2c2f', raise: '#38393d', bubble: '#313235',
   fg: '#f2f1ef', muted: '#acadb4', accent: '#bbbcf5', ok: '#98c6b5', warn: '#e4bb83', bad: '#f1a7aa', code: '#191a1c',
@@ -79,6 +88,14 @@ export function readability(t: Theme): string {
   return ''
 }
 
+export function readingTokens(t: Theme): Record<string, string> {
+  return {
+    '--chat-size': `${t.size}px`, '--chat-gap': `${t.spacing}px`, '--chat-width': `${t.width}px`,
+    '--reply-font': readingFonts[t.readingFont], '--reply-weight': String(t.weight),
+    '--reply-leading': String(t.leading / 100), '--paragraph-gap': `${t.paragraph}px`
+  }
+}
+
 export function themeTokens(t: Theme): Record<string, string> {
   const mix = (key: string, pct: number, withColor = 'transparent') => `color-mix(in srgb, var(--${key}) ${pct}%, ${withColor})`
   const ink = contrast('#ffffff', t.accent) > contrast('#000000', t.accent) ? '#ffffff' : '#000000'
@@ -88,8 +105,7 @@ export function themeTokens(t: Theme): Record<string, string> {
     '--accent-soft': mix('accent', 14, 'var(--bg)'), '--accent-line': mix('accent', 45, 'var(--bg)'),
     '--on-accent': ink, '--accent-hover': mix('accent', 92, ink === '#ffffff' ? '#000000' : '#ffffff'),
     '--font-ui': fonts[t.font], '--radius': `${t.radius}px`, '--radius-sm': `${Math.max(0, t.radius - 2)}px`,
-    '--radius-lg': `${Math.round(t.radius * 1.4)}px`, '--chat-size': `${t.size}px`, '--chat-gap': `${t.spacing}px`,
-    '--chat-width': `${t.width}px`, '--chat-radius': `${Math.round(t.radius * 2.4)}px`,
+    ...readingTokens(t), '--radius-lg': `${Math.round(t.radius * 1.4)}px`, '--chat-radius': `${Math.round(t.radius * 2.4)}px`,
     ...(t.id === raven.id ? {
       '--font-display': fonts.Bricolage, '--radius': '9px', '--radius-sm': '7px', '--radius-lg': '12px',
       '--line': t.mode === 'dark' ? '#27303a' : '#d3dbe3', '--accent-soft': t.bubble,
@@ -107,8 +123,10 @@ export const isHex = (value: string): boolean => typeof value === 'string' && /^
 function safe(t: Theme): boolean {
   return !!t && (t.mode === 'dark' || t.mode === 'light') && typeof t.id === 'string' && /^custom-[a-z0-9-]{1,60}$/.test(t.id) &&
     typeof t.name === 'string' && !!t.name.trim() && t.name.length <= 40 && typeof t.font === 'string' && Object.hasOwn(fonts, t.font) &&
+    typeof t.readingFont === 'string' && Object.hasOwn(readingFonts, t.readingFont) &&
     colorKeys.every(key => isHex(t[key])) && (Object.keys(sliders) as Dimension[]).every(key =>
-      Number.isInteger(t[key]) && t[key] >= sliders[key].min && t[key] <= sliders[key].max) && !readability(t)
+      Number.isFinite(t[key]) && Number.isInteger(key === 'size' ? t[key] * 2 : t[key]) &&
+      t[key] >= sliders[key].min && t[key] <= sliders[key].max) && !readability(t)
 }
 export function decodeThemes(raw: string | null): Collection {
   if (!raw) return blank()
@@ -116,7 +134,12 @@ export function decodeThemes(raw: string | null): Collection {
     const data: Collection = JSON.parse(raw)
     const next = blank()
     if (!Array.isArray(data.custom)) return next
-    for (const t of data.custom) if (safe(t) && !next.custom.some(other => other.id === t.id)) next.custom.push(t)
+    for (const saved of data.custom) {
+      // Older designs used the interface font for both. Preserve their font, size, width and palette.
+      if (!saved) continue
+      const t = { ...reading, readingFont: saved.font, ...saved as Partial<Theme> } as Theme
+      if (safe(t) && !next.custom.some(other => other.id === t.id)) next.custom.push(t)
+    }
     for (const mode of ['light', 'dark'] as const) {
       if ([...presets[mode], ...next.custom].some(t => t.mode === mode && t.id === data[mode])) next[mode] = data[mode]
     }

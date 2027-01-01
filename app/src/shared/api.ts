@@ -75,6 +75,23 @@ export interface UsageResult {
   summary: string
 }
 
+export type SideChatParams = {
+  conversation_id: string
+  action: 'list' | 'ask' | 'stop' | 'dismiss'
+  id?: string
+  text?: string
+  revision?: number
+}
+export type SideUsage = { input: number | null; cached: number | null; output: number | null }
+export type SideMessage = Pick<Message, 'id' | 'created_at' | 'text'> & {
+  role: 'user' | 'assistant'; draft_to_main?: boolean; usage: SideUsage | null
+}
+export type SideThread = {
+  id: string; title: string; revision: number
+  running: boolean; error: string | null; messages: SideMessage[]
+}
+export type SideChatState = { available: boolean; threads: SideThread[] }
+
 export type WorkKind = 'agent' | 'task' | 'loop' | 'process' | 'schedule' | 'workflow'
 export type WorkAction = 'stop' | 'cancel' | 'restart' | 'pause' | 'resume' | 'run_now' | 'steer' | 'dismiss'
 
@@ -1553,6 +1570,7 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
   armMicrophone(): Promise<Result<{ granted: boolean }>>
   /** The window was hidden: a recording in progress stops (the main process disarms the microphone). */
   onRecordingStop(listener: () => void): () => void
+  sideChat(params: SideChatParams): Promise<Result<SideChatState>>
   workList(params?: { kind?: WorkKind; conversation_id?: string; agent_id?: string; previews?: boolean }): Promise<Result<{ items: WorkItem[]; thread?: AgentThread | null }>>
   workControl(params: WorkControlParams): Promise<Result<WorkControlReceipt>>
   resumeRequest(params: {
@@ -1661,6 +1679,7 @@ export const IPC = {
   attachmentProgress: 'odin:attachments:progress',
   armMicrophone: 'odin:microphone:arm',
   recordingStop: 'odin:microphone:stop',
+  sideChat: 'odin:side:chat',
   workList: 'odin:work:list',
   workControl: 'odin:work:control',
   resumeRequest: 'odin:resume',

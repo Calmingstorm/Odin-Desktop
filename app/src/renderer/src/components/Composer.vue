@@ -99,7 +99,11 @@ const panelParts = computed(() =>
 )
 const paletteOpen = computed(() => !paletteDismissed.value && text.value.startsWith('/') && !text.value.includes('\n'))
 // Dismissing suggestions changes only their presentation, not what a completed slash command executes.
-const matches = computed(() => (text.value.startsWith('/') && !text.value.includes('\n') ? matchCommands(text.value) : []))
+// Side questions can be pasted or multiline. Never let the palette's presentation
+// rules turn a /btw invocation into an ordinary send (including a first message).
+const sideCommand = computed(() => /^\s*\/btw(?:\s|$)/i.test(text.value))
+const matches = computed(() => sideCommand.value ? matchCommands('/btw') :
+  (text.value.startsWith('/') && !text.value.includes('\n') ? matchCommands(text.value) : []))
 const canSend = computed(
   () =>
     ready.value &&
@@ -126,6 +130,7 @@ const buttonLabel = computed(() => {
 })
 const runningKeys = computed(() => `Enter to ${enterMode.value} · ${shortcutLabel('Enter')} to ${modifiedMode.value}`)
 const keyHelp = computed(() => {
+  if (sideCommand.value) return 'Enter for Side chats · Attachments stay here'
   if (matches.value.length) return 'Enter to run command'
   if (!running.value) return 'Enter to send'
   if (hasFiles.value) return 'Enter to queue attachments'
@@ -174,7 +179,7 @@ async function showSetup(): Promise<void> {
   try { await showSetupReminder() } finally { settingUp.value = false }
 }
 async function submit(modified = false): Promise<void> {
-  if (matches.value.length) return runCommand()
+  if (sideCommand.value || matches.value.length) return runCommand()
   if (!canSend.value) return
   busy.value = true
   try {
@@ -214,10 +219,10 @@ async function runCommand(): Promise<void> {
   if (busy.value) return
   const command = matches.value[selected.value]
   if (!command) return
-  const { arg } = parseCommand(text.value)
+  if (command.name === 'btw' && box.owner !== boxKey.value) return
+  const { arg } = parseCommand(text.value.trimStart())
   busy.value = true
-  await runBoxCommand(() => dispatch(command, arg))
-  busy.value = false
+  try { await runBoxCommand(() => dispatch(command, arg)) } finally { busy.value = false }
 }
 
 function onKey(event: KeyboardEvent): void {
@@ -240,6 +245,7 @@ function onKey(event: KeyboardEvent): void {
       return
     }
     if (event.key === 'Tab' && !event.shiftKey) {
+      if (sideCommand.value && parseCommand(text.value).arg) return
       event.preventDefault()
       const command = matches.value[selected.value]
       if (command) {
@@ -429,7 +435,6 @@ async function closeReport(): Promise<void> {
 .report-announcement { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .composer-help { font-size: .8rem; color: var(--muted); margin: .4rem 0; }
 .composer-box { flex-wrap: nowrap; align-items: flex-end; }
-.composer-box textarea { box-sizing: border-box; flex: 1 1 0; min-width: 0; min-height: 38px; height: 38px; max-height: none; line-height: max(20px, 1.25em); padding: 9px 6px; overflow-y: hidden; }
 .composer-box .buttons { flex: none; position: relative; width: 38px; height: 38px; }
 .composer-box .buttons.paired { width: 82px; }
 .buttons .composer-stop, .buttons .composer-send { position: absolute; top: 0; }
@@ -442,7 +447,6 @@ async function closeReport(): Promise<void> {
 @keyframes reveal-send { from { opacity: 0; transform: scale(.74); } to { transform: scale(1); } }
 .composer-box .composer-send, .composer-box .composer-stop { width: 38px; padding: 0; }
 .composer-icon { flex-shrink: 0; }
-.composer-measurement { position: fixed; left: 0; top: 0; visibility: hidden; pointer-events: none; box-sizing: border-box; height: auto; min-height: 0; border: 0; white-space: pre-wrap; overflow-wrap: break-word; }
 /* High zoom reserves room for header, history, hint and connection bar.
    Measurement honors this cap and scrolls internally, never clips. */
 @media (max-height: 450px) {

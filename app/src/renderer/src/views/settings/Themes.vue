@@ -4,7 +4,7 @@ import { state, setAppearance } from '../../store'
 import Icon from '../../components/Icon.vue'
 import {
   activeTheme, applyTheme, collection, colorFields, contrast, deleteTheme, fonts, isHex, presets,
-  readability, sliders, themeTokens, type ColorKey, type Dimension, type Mode, type Theme
+  readability, readingFonts, sliders, sliderStep, themeTokens, type ColorKey, type Dimension, type Mode, type Theme
 } from '../../themes'
 
 const mode = computed<Mode>(() => state.dark ? 'dark' : 'light')
@@ -80,6 +80,10 @@ function fontInput(event: Event): void {
   const font = (event.target as HTMLSelectElement).value
   if (draft.value && Object.hasOwn(fonts, font)) draft.value.font = font as Theme['font']
 }
+function readingInput(event: Event): void {
+  const font = (event.target as HTMLSelectElement).value
+  if (draft.value && Object.hasOwn(readingFonts, font)) draft.value.readingFont = font as Theme['readingFont']
+}
 function saveDraft(): void {
   if (draft.value && !validation.value) use(draft.value)
 }
@@ -142,7 +146,7 @@ function remove(theme: Theme): void {
           <div class="sample-rail"><strong>Odin</strong><span>Recent</span><b>Home server</b></div>
           <div class="sample-body">
             <span class="sample-question">How’s the server?</span>
-            <span><i/> All systems healthy.</span>
+            <div class="sample-reply"><span><i/> All systems healthy.</span><span>The backup finished at 03:20.</span></div>
             <code><span>const</span> <b>status</b> = <em>"online"</em> <small>// <strong>200</strong> OK</small></code>
             <div class="sample-input">Message Odin <span><Icon name="send" :size="14" /></span></div>
           </div>
@@ -167,8 +171,9 @@ function remove(theme: Theme): void {
       <section>
         <h3>Typography &amp; layout</h3>
         <label class="adjust">Interface font<select :value="draft.font" @change="fontInput"><option v-for="(_, key) in fonts" :key="key" :value="key">{{ key }}</option></select></label>
+        <label class="adjust">Reply font<select :value="draft.readingFont" @change="readingInput"><option v-for="(_, key) in readingFonts" :key="key" :value="key">{{ key }}</option></select></label>
         <label v-for="key in dimensions" :key="key" class="adjust">{{ sliders[key].label }}
-          <input :value="draft[key]" type="range" :min="sliders[key].min" :max="sliders[key].max" :step="key === 'width' ? 10 : 1" @input="adjust(key, $event)" />
+          <input :value="draft[key]" type="range" :aria-label="sliders[key].label" :min="sliders[key].min" :max="sliders[key].max" :step="sliderStep(key)" @input="adjust(key, $event)" />
           <output>{{ draft[key] }}{{ sliders[key].unit }}</output>
         </label>
       </section>
@@ -220,6 +225,7 @@ h3 { font-weight: 550; font-size: 15px; margin: 0; }
 .sample-rail b { background: var(--raise); padding: 6px; border-radius: var(--radius); font-weight: 500; }
 .sample-body { display: grid; grid-template-columns: minmax(0, 1fr); width: min(94%, calc(var(--chat-width) * .45)); margin: 0 auto; padding: 14px 0; font-size: calc(var(--chat-size) * .85); gap: calc(var(--chat-gap) * .36); }
 .sample-question { justify-self: end; padding: 5px 12px; background: var(--bubble); border-radius: var(--chat-radius); }
+.sample-reply { display: grid; gap: calc(var(--paragraph-gap) * .75); font-family: var(--reply-font); font-weight: var(--reply-weight); line-height: var(--reply-leading); }
 .sample-body i { display: inline-block; background: var(--ok); width: 7px; height: 7px; border-radius: 50%; }
 .sample code { font-size: 12px; background: var(--code); padding: 6px 10px; border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 .sample code span { color: var(--hl-keyword); } .sample code b { color: var(--hl-title); }

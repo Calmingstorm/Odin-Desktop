@@ -3,6 +3,7 @@
 import { newConversation, runSearch, send, showPanel, state, stop } from './store'
 import { odin } from './bridge'
 import { attachmentsFor } from './stores/composer'
+import { openSideChats } from './stores/side-chats'
 import { loadSettings, saveField, settings } from './stores/settings'
 import { resultMessage } from './capability'
 
@@ -49,6 +50,12 @@ export const COMMANDS: PaletteCommand[] = [
       }
       return send(arg, 'steer')
     }
+  },
+  {
+    name: 'btw',
+    usage: '/btw [question]',
+    affects: 'Opens Side chats or asks a separate question using this chat’s context. Attachments stay here.',
+    run: openSideChats
   },
   {
     name: 'status',
