@@ -73,7 +73,8 @@ async function startChat(): Promise<void> {
 function dismissMobile(): void { mobileOpen.value = false }
 watch(() => state.activeId, dismissMobile)
 watch(() => state.view, dismissMobile)
-watch(() => state.view === 'chat' && !state.search.open, (shown) => {
+watch(() => overlay.value || workModal.value, covered => { state.chatCovered = covered }, { immediate: true, flush: 'sync' })
+watch(() => state.view === 'chat' && !state.search.open && !state.chatCovered, (shown) => {
   if (shown && state.activeId && active.value?.unread) void markReadIfAttentive(state.activeId)
 }, { flush: 'post' })
 function onKey(event: KeyboardEvent): void {
@@ -100,6 +101,7 @@ onMounted(() => {
   void init()
 })
 onBeforeUnmount(() => {
+  state.chatCovered = false
   window.removeEventListener('keydown', onKey)
   small?.removeEventListener?.('change', resize)
   narrow?.removeEventListener?.('change', resize)

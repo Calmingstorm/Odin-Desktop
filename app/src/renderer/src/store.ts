@@ -185,6 +185,7 @@ export const state = reactive({
   panel: null as { title: string; text: string; report?: boolean } | null,
   /** Chat or the settings menu. */
   view: 'chat' as 'chat' | 'settings',
+  chatCovered: false,
   /** Retained section only, never a local readiness or completion flag. */
   settingsSection: 'general',
   /** Where opening Settings should land, once: Settings scrolls there, moves focus, and clears it. */
@@ -678,7 +679,7 @@ export async function markReadIfAttentive(conversationId: string): Promise<void>
   const last = view?.messages[view.messages.length - 1]
   if (!conversation || conversation.unread <= 0 || state.activeId !== conversationId || !last) return
   // A search jump shows older messages, or is on its way to: the latest ones aren't on screen.
-  if (state.view !== 'chat' || state.search.open || state.jump?.conversationId === conversationId || jumpPending === conversationId) return
+  if (state.view !== 'chat' || state.chatCovered || state.search.open || state.jump?.conversationId === conversationId || jumpPending === conversationId) return
   if (!isAuthoritative(view) || !attentive()) return
   markingRead.set(conversationId, false)
   try {

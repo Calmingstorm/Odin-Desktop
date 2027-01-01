@@ -4,7 +4,7 @@ import { flush, mount, type Host } from './component-host'
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue'
 import ChatStatus from '../../src/renderer/src/components/ChatStatus.vue'
 import appIcon from '../../resources/icon.svg'
-import { state } from '../../src/renderer/src/store'
+import { markReadIfAttentive, state } from '../../src/renderer/src/store'
 import { work } from '../../src/renderer/src/stores/work'
 import App from '../../src/renderer/src/App.vue'
 
@@ -139,6 +139,25 @@ describe('the sidebar', () => {
     expect(querySelector).toHaveBeenLastCalledWith('textarea[aria-label="Message"]')
     expect(focus).toHaveBeenCalledOnce()
     unmount()
+  })
+
+  it('keeps a covered chat unread until Work no longer covers it', async () => {
+    const { resize, unmount } = shell(720)
+    const markRead = vi.fn(async () => ({ ok: false }))
+    Object.assign(document, { visibilityState: 'visible', hasFocus: () => true })
+    Object.assign(window.odin, { markRead })
+    state.activeId = 'covered'
+    state.conversations = [{ id: 'covered', title: 'Covered', rev: 2, unread: 1, archived: false, parent_id: null, updated_at: '' }]
+    state.views.covered = { status: 'ready', epoch: state.recoveryEpoch, hasData: true, loadEpoch: 0, watermark: 2,
+      loadToken: 0, held: [], messages: [{ id: 'reply', role: 'assistant', text: 'Finished', created_at: '' }],
+      hasMore: false, loadingOlder: false, running: null, queued: [], recent: [], unresolved: [], tools: {}, controls: {} }
+    try {
+      work.open = true; await flush()
+      await markReadIfAttentive('covered')
+      expect(markRead).not.toHaveBeenCalled()
+      await resize(760)
+      expect(markRead).toHaveBeenCalledExactlyOnceWith({ id: 'covered', through_message_id: 'reply' })
+    } finally { unmount(); state.conversations = []; delete state.views.covered }
   })
 
   it('makes Work modal only below 760 and moves focus inside on resize', async () => {
