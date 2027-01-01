@@ -5,10 +5,10 @@ import type { Appearance, NotificationChange, DesktopInfo, DisplayPictureTarget 
 import ReleaseNotice from '../../components/ReleaseNotice.vue'
 import { openSettings, state } from '../../store'
 import { activeTheme } from '../../themes'
-import { enterMode, saveEnterMode } from '../../composer-shortcuts'
+import { enterMode, enterStatus, saveEnterMode } from '../../composer-shortcuts'
 import { shortcutLabel } from '../../shortcuts'
 import LiveUpdatesSwitch from '../../components/LiveUpdatesSwitch.vue'
-import { defaultCaptions, revealUpdates, saveCaptions, setRevealUpdates, workingCaptions } from '../../activity-preferences'
+import { captionStatus, defaultCaptions, revealStatus, revealUpdates, saveCaptions, setRevealUpdates, workingCaptions } from '../../activity-preferences'
 import SettingsSection from '../../components/settings/SettingsSection.vue'
 import SettingsRow from '../../components/settings/SettingsRow.vue'
 import SettingsSwitch from '../../components/settings/SettingsSwitch.vue'
@@ -96,24 +96,6 @@ const THEMES: Array<{ value: Appearance; label: string }> = [
 // The app's own settings, kept by the app rather than the core: startup and desktop notifications (D13).
 const notifications = computed(() => state.notifications)
 const preferenceState = reactive<Record<string, string>>({})
-const captionDraft = ref(workingCaptions.value)
-function changeCaptions(text: string): void {
-  captionDraft.value = text
-  preferenceState.captions = saveCaptions(text) ? '' : 'Could not save your captions on this device.'
-}
-const previewGeneration = ref(0)
-function previewUpdates(enabled: boolean): void {
-  preferenceState.preview = ''
-  if (setRevealUpdates(enabled)) return
-  previewGeneration.value++
-  preferenceState.preview = 'Could not save your display preference on this device.'
-}
-function changeEnterMode(event: Event): void {
-  const select = event.target as HTMLSelectElement
-  const saved = saveEnterMode(select.value)
-  if (!saved) select.value = enterMode.value
-  preferenceState.composer = saved ? 'Saved.' : 'The shortcut could not be saved on this device.'
-}
 let preferenceTail: Promise<unknown> = Promise.resolve()
 let preferenceFence = 0
 async function localPreference(key: string, action: () => Promise<{ ok: boolean; result?: unknown; error?: { message: string } }>, adopt: (value: unknown) => void): Promise<boolean> {
@@ -207,22 +189,25 @@ async function quiet(key: 'start' | 'end'): Promise<void> {
   </SettingsSection>
   <SettingsSection title="Conversations">
     <SettingsRow label="Enter while Odin is working" control-id="composer-enter-mode" :description="`Click follows Enter. ${shortcutLabel('Enter')} or ${shortcutLabel('click')} does the other action. Shift+Enter adds a new line.`">
-      <select id="composer-enter-mode" aria-describedby="composer-enter-mode-description" :value="enterMode" @change="changeEnterMode">
+      <select id="composer-enter-mode" aria-describedby="composer-enter-mode-description" :value="enterMode" @change="saveEnterMode(($event.target as HTMLSelectElement).value)">
         <option value="steer">Steer the current task</option>
         <option value="queue">Queue a follow-up</option>
       </select>
-      <template #note><p v-if="preferenceState.composer" role="status">{{ preferenceState.composer }}</p></template>
+      <template #note>
+        <p v-if="enterStatus === 'failed'" role="alert">The shortcut could not be saved to your profile.</p>
+        <p v-else-if="enterStatus === 'saved'" role="status">Saved.</p>
+      </template>
     </SettingsRow>
     <LiveUpdatesSwitch />
     <SettingsRow label="Show updates while working" control-id="activity-preview" description="Show progress notes even when tool activity is collapsed. After the turn ends, find them inside the activity list. Turn this off to keep them inside at all times.">
-      <SettingsSwitch id="activity-preview" :key="previewGeneration" label="Show updates while working" described-by="activity-preview-description" :checked="revealUpdates" @change="previewUpdates" />
-      <template #note><p v-if="preferenceState.preview" role="alert">{{ preferenceState.preview }}</p></template>
+      <SettingsSwitch id="activity-preview" label="Show updates while working" described-by="activity-preview-description" :checked="revealUpdates" @change="setRevealUpdates" />
+      <template #note><p v-if="revealStatus === 'failed'" role="alert">Could not save your display preference to your profile.</p></template>
     </SettingsRow>
-    <SettingsRow label="Working captions" control-id="working-captions" full-width description="One phrase per line. Odin picks one per turn. Use a single line for a fixed caption, or clear the box to show just the star. Saved on this device.">
-      <textarea id="working-captions" rows="4" maxlength="2400" style="width: 100%; resize: vertical" :value="captionDraft" aria-describedby="working-captions-description" placeholder="Star only" @input="changeCaptions(($event.target as HTMLTextAreaElement).value)" />
+    <SettingsRow label="Working captions" control-id="working-captions" full-width description="One phrase per line. Odin picks one per turn. Use a single line for a fixed caption, or clear the box to show just the star. Saved in your profile.">
+      <textarea id="working-captions" rows="4" maxlength="2400" style="width: 100%; resize: vertical" :value="workingCaptions" aria-describedby="working-captions-description" placeholder="Star only" @input="saveCaptions(($event.target as HTMLTextAreaElement).value)" />
       <template #note>
-        <button type="button" class="ghost" :disabled="captionDraft === defaultCaptions" @click="changeCaptions(defaultCaptions)">Restore default captions</button>
-        <p v-if="preferenceState.captions" role="alert">{{ preferenceState.captions }}</p>
+        <button type="button" class="ghost" :disabled="workingCaptions === defaultCaptions" @click="saveCaptions(defaultCaptions)">Restore default captions</button>
+        <p v-if="captionStatus === 'failed'" role="alert">Could not save your captions to your profile.</p>
       </template>
     </SettingsRow>
   </SettingsSection>

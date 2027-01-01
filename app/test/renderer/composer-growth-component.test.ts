@@ -119,13 +119,13 @@ describe('compiled growing Composer', () => {
     expect(dispatch).toHaveBeenCalledOnce(); expect(field().value).toBe(''); expect(field().style.height).toBe('38px')
   })
   it('uses the configured shortcuts for click and Enter without changing the next send', async () => {
-    Object.assign(window, { localStorage: { setItem: vi.fn() } })
+    Object.assign(window.odin, { setViewPreference: vi.fn(async () => ({ ok: true, result: {} })) })
     const { saveEnterMode } = await import('../../src/renderer/src/composer-shortcuts')
     expect(mounted.root.named('Send').props.title).toContain('While working: Enter to steer · Ctrl+Enter to queue')
     state.views.c1 = { running: { request_id: 'r1', generation: 1 } }; await flush()
     expect(mounted.root.findAll((n) => n.props.type === 'radio')).toHaveLength(0)
     for (const [label, plain, alternate] of [['Steer', 'steer', 'queue'], ['Queue', 'queue', 'steer']] as const) {
-      if (plain === 'queue') expect(saveEnterMode(plain)).toBe(true)
+      if (plain === 'queue') expect(await saveEnterMode(plain)).toBe(true)
       for (const ctrlKey of [true, false]) {
         await type('guidance\nmore')
         expect(mounted.root.named('Stop the current task').props.type).toBe('button')

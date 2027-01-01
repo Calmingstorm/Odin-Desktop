@@ -209,15 +209,14 @@ describe('the live-updates preference', () => {
 
 describe('a live-update note', () => {
   it('supports a fixed caption, stable selection and a star with no visual caption', async () => {
-    const storage = { getItem: vi.fn(() => null), setItem: vi.fn() }
-    Object.assign(window, { localStorage: storage })
+    Object.assign(window.odin, { setViewPreference: vi.fn(async () => ({ ok: true, result: {} })) })
     const { workingCaption, saveCaptions } = await import('../../src/renderer/src/activity-preferences')
-    expect(saveCaptions('My line')).toBe(true)
+    expect(await saveCaptions('My line')).toBe(true)
     expect(workingCaption('r1')).toBe('My line')
-    saveCaptions('First\nSecond')
+    await saveCaptions('First\nSecond')
     expect(['First', 'Second']).toContain(workingCaption('r1'))
     expect(workingCaption('r1')).toBe(workingCaption('r1'))
-    saveCaptions('  \n ')
+    await saveCaptions('  \n ')
     expect(workingCaption('r1')).toBe('')
   })
   it('folds a live preview back into the same disclosure when the request ends', async () => {

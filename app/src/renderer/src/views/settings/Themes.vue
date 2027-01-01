@@ -4,7 +4,7 @@ import { state, setAppearance } from '../../store'
 import Icon from '../../components/Icon.vue'
 import {
   activeTheme, applyTheme, collection, colorFields, contrast, deleteTheme, fonts, isHex, presets,
-  readability, readingFonts, sliders, sliderStep, themeTokens, type ColorKey, type Dimension, type Mode, type Theme
+  readability, readingFonts, sliders, sliderStep, themeStatus, themeTokens, type ColorKey, type Dimension, type Mode, type Theme
 } from '../../themes'
 
 const mode = computed<Mode>(() => state.dark ? 'dark' : 'light')
@@ -26,7 +26,7 @@ const busy = ref(false)
 const notice = ref('')
 const error = ref('')
 const removeId = ref('')
-const storageError = 'Could not save your themes on this device. Your previous choice is unchanged.'
+const storageError = 'Could not save your themes to your profile.'
 const validation = computed(() => {
   if (!draft.value) return ''
   if (!draft.value.name.trim()) return 'Give the theme a name.'
@@ -84,19 +84,23 @@ function readingInput(event: Event): void {
   const font = (event.target as HTMLSelectElement).value
   if (draft.value && Object.hasOwn(readingFonts, font)) draft.value.readingFont = font as Theme['readingFont']
 }
-function saveDraft(): void {
-  if (draft.value && !validation.value) use(draft.value)
-}
-function use(theme: Theme): void {
+async function use(theme: Theme | null): Promise<void> {
+  const design = draft.value
+  if (!theme || (design && validation.value)) return
   notice.value = ''; error.value = ''; removeId.value = ''
-  if (!applyTheme({ ...theme, name: theme.name.trim() })) { error.value = storageError; return }
-  notice.value = `${theme.name.trim()} saved for ${theme.mode} mode.`
-  if (draft.value) leave()
+  const sent = design ? { ...design, name: design.name.trim() } : theme
+  const snapshot = JSON.stringify(design)
+  if (!await applyTheme(sent) || themeStatus.value !== 'saved' || draft.value !== design) return
+  // Don't close the designer over edits made while the profile write was pending.
+  if (design && (validation.value || JSON.stringify(design) !== snapshot)) return
+  notice.value = `${sent.name} saved for ${sent.mode} mode.`
+  if (design) leave()
 }
-function remove(theme: Theme): void {
+async function remove(theme: Theme): Promise<void> {
   notice.value = ''; error.value = ''
-  if (!deleteTheme(theme)) { error.value = storageError; return }
-  removeId.value = ''; notice.value = `${theme.name} deleted.`
+  removeId.value = ''
+  if (!await deleteTheme(theme) || themeStatus.value !== 'saved' || draft.value) return
+  notice.value = `${theme.name} deleted.`
   void nextTick(() => newButton.value?.focus?.())
 }
 </script>
@@ -124,7 +128,7 @@ function remove(theme: Theme): void {
             <template v-if="removeId === t.id"><button class="remove" @click="remove(t)">Confirm delete</button><button @click="removeId = ''">Cancel</button></template>
             <template v-else>
               <button :aria-label="`Edit ${t.name}`" @click="begin(t, false)">Edit</button>
-              <button :aria-label="`Duplicate ${t.name}`" @click="begin(t, true)">Copy</button>
+              <button :aria-label="`Copy ${t.name}`" @click="begin(t, true)">Copy</button>
               <button class="remove" :aria-label="`Delete ${t.name}`" @click="removeId = t.id"><Icon name="trash" :size="14"/></button>
             </template>
           </div>
@@ -154,9 +158,9 @@ function remove(theme: Theme): void {
         <div class="studio-line controls">
           <span>{{ contrast(draft.fg, draft.bg).toFixed(1) }}:1 text contrast</span>
           <button class="ghost" @click="reset">Reset edits</button>
-          <button class="primary" :disabled="!!validation" @click="saveDraft">Save &amp; apply</button>
+          <button class="primary" :disabled="!!validation || themeStatus === 'saving'" @click="use(draft)">Save &amp; apply</button>
         </div>
-        <p v-if="validation || error" class="warn" role="status">{{ validation || error }}</p>
+        <p v-if="validation || themeStatus === 'failed'" class="warn" role="status">{{ validation || storageError }}</p>
       </div>
       <section v-for="section in sections" :key="section.title">
         <h3>{{ section.title }}</h3>
@@ -178,7 +182,7 @@ function remove(theme: Theme): void {
         </label>
       </section>
     </template>
-    <p v-if="!draft && error" role="alert" class="warn">{{ error }}</p>
+    <p v-if="!draft && (error || themeStatus === 'failed')" role="alert" class="warn">{{ error || storageError }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
   </div>
 </template>

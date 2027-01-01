@@ -20,26 +20,48 @@ async function general() {
   return { root: mounted.root, state }
 }
 describe('UI v1 General and explicit Advanced presentation', () => {
-  it('persists the Enter action locally and reverts a rejected preference without claiming Saved', async () => {
-    const saved = new Map<string, string>()
-    const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: vi.fn((key: string, value: string) => saved.set(key, value)) }
-    Object.assign(window, { localStorage: storage })
+  it('persists the Enter action in the profile and reverts a rejected preference without claiming Saved', async () => {
+    odin.setViewPreference = vi.fn(async () => ok({}))
     let { root } = await general()
     const select = () => root.findAll((node) => node.props.id === 'composer-enter-mode')[0]!
     expect(select().value).toBe('steer')
     expect(select().props['aria-describedby']).toBe('composer-enter-mode-description')
     expect(root.textContent()).toContain('Ctrl+Enter or Ctrl+click')
     select().value = 'queue'; select().fire('change'); await flush()
-    expect([...saved.values()]).toEqual(['queue'])
+    expect(odin.setViewPreference).toHaveBeenCalledExactlyOnceWith('enter', 'queue')
     expect(root.textContent()).toContain('Saved.')
     mounted!.unmount(); vi.resetModules()
+    odin.viewPreferences = { enter: 'queue' }
     ;({ root } = await general())
     expect(select().value).toBe('queue')
-    storage.setItem.mockImplementationOnce(() => { throw new Error('storage unavailable') })
+    odin.setViewPreference.mockResolvedValueOnce(unavailable)
     select().value = 'steer'; select().fire('change'); await flush()
     expect(select().value).toBe('queue')
     expect(root.textContent()).toContain('The shortcut could not be saved')
     expect(root.textContent()).not.toContain('Saved.')
+  })
+  it('shows saved captions and the saved progress switch again after profile write failures', async () => {
+    odin.viewPreferences = { captions: 'Ready', revealUpdates: 'false' }
+    odin.setViewPreference = vi.fn(async () => unavailable)
+    const { root } = await general()
+    const captions = root.findAll(node => node.props.id === 'working-captions')[0]!
+    const updates = root.findAll(node => node.props.id === 'activity-preview')[0]!
+    expect(root.textContent()).toContain('Saved in your profile.')
+    expect(captions.value).toBe('Ready')
+    expect(updates.checked).toBe(false)
+    captions.type('Not saved')
+    updates.checked = true; updates.fire('change')
+    await flush()
+    expect(odin.setViewPreference).toHaveBeenCalledWith('revealUpdates', 'true')
+    expect(odin.setViewPreference).toHaveBeenCalledWith('captions', 'Not saved')
+    expect(captions.value).toBe('Ready')
+    expect(updates.checked).toBe(false)
+    expect(root.textContent()).toContain('Could not save your captions to your profile.')
+    expect(root.textContent()).toContain('Could not save your display preference to your profile.')
+    odin.setViewPreference.mockResolvedValueOnce(ok({}))
+    root.button('Restore default captions').fire('click'); await flush()
+    expect(captions.value).toBe((await import('../../src/renderer/src/activity-preferences')).defaultCaptions)
+    expect(root.textContent()).not.toContain('Could not save your captions')
   })
   it('says the tray, or the menu bar on a Mac, where Odin stays when its window closes', async () => {
     let { root } = await general()

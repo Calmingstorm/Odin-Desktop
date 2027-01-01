@@ -54,7 +54,7 @@ const icons: Record<string, string> = {
   advanced: 'm8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16'
 }
 const descriptions: Record<string, string> = {
-  themes: 'Pick a palette for each mode, or design your own. Themes stay on this device.',
+  themes: 'Pick a palette for each mode, or design your own. Themes are saved with your profile.',
   general: 'Your profile, appearance, conversations and notifications.',
   models: 'Choose models, manage providers and check account quotas.',
   personality: 'Choose how Odin speaks and save your own presets.',

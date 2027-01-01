@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { viewPreference } from './view-preferences'
 
 export type Mode = 'light' | 'dark'
 export const colorFields = {
@@ -10,7 +11,7 @@ export const colorFields = {
 export type ColorKey = keyof typeof colorFields
 export const colorKeys = Object.keys(colorFields) as ColorKey[]
 export const fonts = {
-  System: "'Segoe UI Variable Text', 'Segoe UI', 'Figtree', system-ui, sans-serif",
+  System: 'system-ui, sans-serif',
   Figtree: "'Figtree', system-ui, sans-serif",
   Bricolage: "'Bricolage Grotesque', system-ui, sans-serif",
   Mono: "'JetBrains Mono', monospace"
@@ -35,7 +36,7 @@ export type Theme = Record<ColorKey, string> & Record<Dimension, number> & {
   id: string; name: string; mode: Mode; font: keyof typeof fonts; readingFont: keyof typeof readingFonts
 }
 const reading = { readingFont: 'Figtree' as const, weight: 450, leading: 170, paragraph: 16 }
-const defaults = { ...reading, id: 'odin', name: 'Odin', font: 'System' as const, size: 17, radius: 9, spacing: 32, width: 820, edge: 9 }
+const defaults = { ...reading, id: 'odin', name: 'Odin', font: 'Figtree' as const, size: 17, radius: 9, spacing: 32, width: 820, edge: 9 }
 const dark: Theme = {
   ...defaults, mode: 'dark', bg: '#202123', side: '#191a1c', panel: '#2b2c2f', raise: '#38393d', bubble: '#313235',
   fg: '#f2f1ef', muted: '#acadb4', accent: '#bbbcf5', ok: '#98c6b5', warn: '#e4bb83', bad: '#f1a7aa', code: '#191a1c',
@@ -77,12 +78,12 @@ export function contrast(a: string, b: string): number {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
 }
 
-export function readability(t: Theme): string {
+export function readability(t: Theme, secondaryMinimum = 4.5): string {
   for (const key of ['bg', 'side', 'panel', 'raise', 'bubble', 'code'] as const) {
     if (contrast(t.fg, t[key]) < 4.5) return `Increase contrast between Text and ${colorFields[key]} to at least 4.5:1.`
   }
   for (const key of ['bg', 'side', 'panel'] as const) {
-    if (contrast(t.muted, t[key]) < 3) return `Increase contrast between Secondary text and ${colorFields[key]} to at least 3:1.`
+    if (contrast(t.muted, t[key]) < secondaryMinimum) return `Increase contrast between Secondary text and ${colorFields[key]} to at least ${secondaryMinimum}:1.`
     if (contrast(t.accent, t[key]) < 3) return `Increase contrast between Accent and ${colorFields[key]} to at least 3:1.`
   }
   return ''
@@ -90,6 +91,7 @@ export function readability(t: Theme): string {
 
 export function readingTokens(t: Theme): Record<string, string> {
   return {
+    '--font-ui': fonts[t.font],
     '--chat-size': `${t.size}px`, '--chat-gap': `${t.spacing}px`, '--chat-width': `${t.width}px`,
     '--reply-font': readingFonts[t.readingFont], '--reply-weight': String(t.weight),
     '--reply-leading': String(t.leading / 100), '--paragraph-gap': `${t.paragraph}px`
@@ -104,7 +106,7 @@ export function themeTokens(t: Theme): Record<string, string> {
     '--line': mix('fg', t.edge), '--rim': mix('fg', t.edge + 6), '--over': mix('fg', 5),
     '--accent-soft': mix('accent', 14, 'var(--bg)'), '--accent-line': mix('accent', 45, 'var(--bg)'),
     '--on-accent': ink, '--accent-hover': mix('accent', 92, ink === '#ffffff' ? '#000000' : '#ffffff'),
-    '--font-ui': fonts[t.font], '--radius': `${t.radius}px`, '--radius-sm': `${Math.max(0, t.radius - 2)}px`,
+    '--radius': `${t.radius}px`, '--radius-sm': `${Math.max(0, t.radius - 2)}px`,
     ...readingTokens(t), '--radius-lg': `${Math.round(t.radius * 1.4)}px`, '--chat-radius': `${Math.round(t.radius * 2.4)}px`,
     ...(t.id === raven.id ? {
       '--font-display': fonts.Bricolage, '--radius': '9px', '--radius-sm': '7px', '--radius-lg': '12px',
@@ -116,17 +118,16 @@ export function themeTokens(t: Theme): Record<string, string> {
   }
 }
 
-const storageKey = 'odin.themes.v1'
 type Collection = { dark: string; light: string; custom: Theme[] }
 const blank = (): Collection => ({ dark: 'odin', light: 'odin', custom: [] })
 export const isHex = (value: string): boolean => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
-function safe(t: Theme): boolean {
+function safe(t: Theme, secondaryMinimum = 4.5): boolean {
   return !!t && (t.mode === 'dark' || t.mode === 'light') && typeof t.id === 'string' && /^custom-[a-z0-9-]{1,60}$/.test(t.id) &&
     typeof t.name === 'string' && !!t.name.trim() && t.name.length <= 40 && typeof t.font === 'string' && Object.hasOwn(fonts, t.font) &&
     typeof t.readingFont === 'string' && Object.hasOwn(readingFonts, t.readingFont) &&
     colorKeys.every(key => isHex(t[key])) && (Object.keys(sliders) as Dimension[]).every(key =>
       Number.isFinite(t[key]) && Number.isInteger(key === 'size' ? t[key] * 2 : t[key]) &&
-      t[key] >= sliders[key].min && t[key] <= sliders[key].max) && !readability(t)
+      t[key] >= sliders[key].min && t[key] <= sliders[key].max) && !readability(t, secondaryMinimum)
 }
 export function decodeThemes(raw: string | null): Collection {
   if (!raw) return blank()
@@ -138,7 +139,8 @@ export function decodeThemes(raw: string | null): Collection {
       // Older designs used the interface font for both. Preserve their font, size, width and palette.
       if (!saved) continue
       const t = { ...reading, readingFont: saved.font, ...saved as Partial<Theme> } as Theme
-      if (safe(t) && !next.custom.some(other => other.id === t.id)) next.custom.push(t)
+      // Previously saved designs allowed secondary text down to 3:1.
+      if (safe(t, 3) && !next.custom.some(other => other.id === t.id)) next.custom.push(t)
     }
     for (const mode of ['light', 'dark'] as const) {
       if ([...presets[mode], ...next.custom].some(t => t.mode === mode && t.id === data[mode])) next[mode] = data[mode]
@@ -146,27 +148,23 @@ export function decodeThemes(raw: string | null): Collection {
     return next
   } catch { return blank() }
 }
-function load(): Collection {
-  try { return decodeThemes(window.localStorage.getItem(storageKey)) } catch { return blank() }
-}
-export const collection = ref(load())
+export const collection = ref(blank())
+const { save: persist, status: themeStatus } = viewPreference<Collection>('themes', decodeThemes,
+  JSON.stringify, next => { collection.value = next })
+export { themeStatus }
 export function activeTheme(mode: Mode): Theme {
   return [...presets[mode], ...collection.value.custom].find(t => t.id === collection.value[mode] && t.mode === mode) ?? presets[mode][0]!
 }
-function persist(next: Collection): boolean {
-  try { window.localStorage.setItem(storageKey, JSON.stringify(next)) } catch { return false }
-  collection.value = next
-  return true
-}
-export function applyTheme(theme: Theme): boolean {
+export async function applyTheme(theme: Theme): Promise<boolean> {
   const next = { ...collection.value, [theme.mode]: theme.id }
-  if (!presets[theme.mode].some(t => t.id === theme.id)) {
+  // Picking a saved palette isn't an edit. Only new or changed designs need revalidation.
+  if (!presets[theme.mode].some(t => t.id === theme.id) && !next.custom.includes(theme)) {
     if (!safe(theme)) return false
     next.custom = [...next.custom.filter(t => t.id !== theme.id), { ...theme }]
   }
   return persist(next)
 }
-export function deleteTheme(theme: Theme): boolean {
+export function deleteTheme(theme: Theme): Promise<boolean> {
   const next = { ...collection.value, custom: collection.value.custom.filter(t => t.id !== theme.id) }
   if (next[theme.mode] === theme.id) next[theme.mode] = 'odin'
   return persist(next)
