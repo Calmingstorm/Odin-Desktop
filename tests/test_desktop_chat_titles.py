@@ -10,6 +10,24 @@ from src.desktop.transcript import TranscriptStore
 
 
 class ShortTitleTests(unittest.TestCase):
+    def test_private_openers_do_not_put_values_or_link_paths_in_the_sidebar(self):
+        for text, expected in (
+            ('Open example.org/invite/private?ref=abc', 'Open example.org'),
+            ('Read //example.org/s/private', 'Read example.org'),
+            ('Check sk-proj-' + 'aB_2-' * 28 + ' for errors', 'Check for errors'),
+            ('Check github_pat_' + 'abcd_' * 16 + ' for errors', 'Check for errors'),
+            ('Sign into NAS with password hunter2', 'Sign into NAS'),
+            ('My password for the NAS is hunter2', 'Private message'),
+            ('Use --password hunter2', 'Use'),
+            ('My API key is hunter2', 'Private message'),
+            ('Use access_token=hidden', 'Use'),
+            ('SSH with pwd: hidden', 'SSH'),
+            ('Check my password manager', 'Check my password manager'),
+            ('Explain password hashing', 'Explain password hashing'),
+        ):
+            with self.subTest(text=text[:16]):
+                self.assertEqual(_short_title(text), expected)
+
     def test_everyday_openers(self):
         for text, expected in (
             ("Hey Odin, good morning", None),
@@ -230,6 +248,16 @@ class ChatTitleTests(unittest.TestCase):
         renamed = self.chats.update(cid, auto['rev'], title='Chat')['conversation']
         explicit = self.chats.update(cid, renamed['rev'], generate_title=True)['conversation']
         self.assertEqual(explicit['title'], auto['title'])
+
+    def test_rename_in_previous_version_survives_return_to_new_version(self):
+        cid = self.chats.create('New chat')['conversation']['id']
+        self.transcript.commit(cid, 'user', 'Hello')
+        # 1.14.1 updates the record in place and preserves unknown fields.
+        record = self.chats._record(cid)
+        record.update(title='My chosen name', rev=record['rev'] + 1)
+        self.chats._write(record)
+        self.transcript.commit(cid, 'user', 'Can you check my backups?')
+        self.assertEqual(self.chats.get(cid)['title'], 'My chosen name')
 
     def test_wait_for_a_topic_but_respect_a_manual_default(self):
         for opener in ("", "Hello", "Hey Odin, good morning", "Hey Odin!", "Vielen Dank!",

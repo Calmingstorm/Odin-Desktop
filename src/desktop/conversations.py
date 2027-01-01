@@ -39,11 +39,19 @@ _REQUEST = re.compile(
     r"(?:(?:quick|short|another|one more|kurze|noch eine) )?(?:question|bug(?: report)?|issue|"
     r"problem|idea|task|todo|feature request|note|reminder|follow-?up|frage|fehler|aufgabe|idee|"
     r"notiz)(?::|,| [-–]) +)+", re.I)
-_LINK = re.compile(r"\b(?:[a-z][a-z0-9+.-]{0,24}://|www\.)\S+", re.I)
+_LINK = re.compile(
+    r"(?:\b(?:[a-z][a-z0-9+.-]{0,24}://|www\.)|(?<![\w:/])//|"
+    r"(?<![\w./-])(?:[\w-]{1,63}\.)+[a-z]{2,63}(?::\d+)?[/?#])\S+", re.I)
+# Remove the entire key, including punctuation not covered by older sk- formats.
+_KEY = re.compile(r"\b(?:sk-|github_pat_|glpat-)[a-zA-Z0-9_-]{16,}")
 # Prose disclosures and short codes aren't necessarily structured credentials.
 _DISCLOSURE = re.compile(
-    r"\b(?:(?:password|passwd|passphrase|passwort|kennwort|api[ _-]?key|secret|token|"
-    r"authorization|pin|otp|code) *(?:[:=]|(?:is|ist)\b)|bearer |(?:code|pin|verify) \d{4,}|"
+    r"\b(?:(?:\w{1,64}_)?(?:password|passwd|pwd|passphrase|passwort|kennwort|api[ _-]?key|"
+    r"secret|token|authorization|pin|otp|code) *(?:[:=]|(?:is|ist)\b)|"
+    r"(?:password|passwd|pwd|passphrase|passwort|kennwort|api[ _-]?key|token) "
+    r"(?!(?:manager|hashing|reset|policy|requirements|rotation|expiry|limit|usage|count|for|on|in|to)\b)|"
+    r"(?:password|passphrase|api[ _-]?key|token) (?:for|on|in) .{1,96}?(?: (?:is|ist)\b|[:=])|"
+    r"bearer |(?:code|pin|verify) \d{4,}|"
     r"\d{4,} code\b)", re.I)
 _LOG = re.compile(
     r"^(?:Traceback \(|\[?\d{4}-\d\d-\d\d[T ]|\[?\d\d:\d\d:\d\d|"
@@ -59,7 +67,7 @@ _TRAILING = set(
 def _site(match: re.Match) -> str:
     link = match.group()
     try:
-        host = urlsplit(link if "://" in link else "//" + link).hostname
+        host = urlsplit(link if link.startswith("//") or "://" in link else "//" + link).hostname
     except ValueError:  # Even a malformed link must not prevent a message commit.
         return "link"
     return (host or "link").removeprefix("www.").rstrip(".,!;)")
@@ -107,14 +115,14 @@ def _short_title(text: str) -> str | None:
         # Remove whole links' private parts first, then scrub before cutting a key
         # in half or losing the quotes around a credential value.
         starts_with_site = _LINK.match(_REQUEST.sub("", line)) is not None
-        line = _LINK.sub(_site, line)
+        line = _KEY.sub(" ", _LINK.sub(_site, line))
         pieces, cursor = [], 0
         for start, end in iter_secret_spans(line):
             pieces.append(line[cursor:start])
             cursor = end
         pieces.append(line[cursor:])
         line = " ".join(re.sub(r'[()“”"\x00-\x1f]', ' ', " ".join(pieces)).split())
-        line = _DISCLOSURE.split(line, 1)[0].strip(" ,")
+        line = _DISCLOSURE.split(line, 1)[0].strip(" ,-")
         subject = _REQUEST.sub("", line) or line
         if not subject or subject.lower() in {"my", "mein", "your"}:
             return "Private message"
@@ -219,8 +227,10 @@ class ConversationStore:
 
     def _changed(self, record: dict, *, user_text: str | None = None) -> dict:
         if user_text is not None and record.get("_title_pending"):
-            title = _short_title(user_text)
-            if title:
+            # Older versions preserve unknown fields when renaming a chat.
+            if record["title"] not in _DEFAULT_TITLES:
+                record.pop("_title_pending")
+            elif title := _short_title(user_text):
                 record.pop("_title_pending")
                 record["title"] = title
         record["rev"] += 1
