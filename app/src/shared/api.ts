@@ -124,7 +124,7 @@ export interface WorkControlReceipt {
 }
 
 export type AgentCall = { kind: 'call'; id: string; tool: string; summary: string; arguments: string; output: string; status: string }
-export type AgentLine = { kind: 'steer' | 'parent' | 'update' | 'report' | 'result' | 'error'; text: string; at?: number | null; sequence?: number; queued?: boolean }
+export type AgentLine = { kind: 'steer' | 'parent' | 'update' | 'report' | 'result' | 'error'; text: string; at?: number | null; sequence?: number; queued?: boolean; sent_back?: true }
 export interface AgentThread { goal: string; rows: (AgentCall | AgentLine)[]; partial: boolean; preview?: string }
 
 /** Background work Odin is running or keeps: an agent, task, loop, process, schedule or workflow. */

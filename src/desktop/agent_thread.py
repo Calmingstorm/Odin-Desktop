@@ -83,8 +83,14 @@ def agent_thread(db, record, item):
     # Tool cycles settle a whole batch together. An unmatched call may still
     # be waiting for dispatch; never call it successful or even started.
     budget = 96_000
+    sent_back = False
     for msg in reversed(messages[-160:]):
         role, blocks = msg.get("role"), msg.get("content")
+        # Walking backwards, the check belongs to the immediately preceding answer.
+        rejected = sent_back
+        sent_back = role == "user" and msg.get("provenance") == "agent_completion_classifier"
+        if sent_back:
+            continue
         if role == "user" and msg.get("provenance") == "agent_parent":
             seq = msg.get("sequence")
             batch = [steers.pop(seq, None) or {"kind": "parent", "sequence": seq,
@@ -98,6 +104,8 @@ def agent_thread(db, record, item):
             batch = []
             if text := content_text(blocks):
                 batch.append({"kind": "update", "text": _text(text, 8000)})
+                if rejected:
+                    batch[-1]["sent_back"] = True
             if isinstance(blocks, list) and len(blocks) > 120:
                 blocks = blocks[-120:]
                 clipped = True
@@ -141,7 +149,8 @@ def agent_thread(db, record, item):
             break
         pending.append(dict(steers[seq], queued=True))
     result = _text(getattr(item, "result", ""), 32000)
-    if result and rows and rows[-1]["kind"] == "update" and rows[-1]["text"] == _text(item.result, 8000):
+    if (result and rows and rows[-1]["kind"] == "update" and not rows[-1].get("sent_back")
+            and rows[-1]["text"] == _text(item.result, 8000)):
         rows.pop()
     rows.extend(reversed(pending))
     if result:

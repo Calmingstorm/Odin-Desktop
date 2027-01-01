@@ -13,6 +13,28 @@ def read(service, record):
                          "conversation_id": record["conversation_id"]})
 
 
+def test_completion_feedback_marks_only_its_answer_and_stays_private(work):
+    service, parent, _ = work
+    item = agent(service, parent)
+    card = service.register("agent", "a", parent)
+    item.messages = [
+        {"role": "assistant", "content": "Looking into it"},
+        {"role": "assistant", "content": assistant_content("Almost done", [])},
+        {"role": "user", "provenance": "agent_completion_classifier", "content": "private check"},
+    ]
+    thread = read(service, card)["thread"]
+    assert thread["rows"] == [
+        {"kind": "update", "text": "Looking into it"},
+        {"kind": "update", "text": "Almost done", "sent_back": True},
+    ]
+    assert "private check" not in json.dumps(thread)
+    item.messages.append({"role": "assistant", "content": "Now done"})
+    item.result = "Now done"
+    rows = read(service, card)["thread"]["rows"]
+    assert rows[:-1] == thread["rows"]
+    assert rows[-1]["kind"] == "result" and "sent_back" not in rows[-1]
+
+
 def test_selective_projection_and_durable_terminal_thread(work):
     service, parent, _ = work
     child = service.requests.issue(parent.owner_id, parent.conversation_id, "background")
