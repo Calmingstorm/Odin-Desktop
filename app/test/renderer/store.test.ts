@@ -1472,7 +1472,7 @@ describe('review round 4: a late open at the latest messages yields to newer nav
     emit(event(6, 'conversation.deleted', { conversation_id: 'c2' }))
     expect(store.state.activeId).toBeNull()
     expect(bridge.calls.create).toHaveLength(0)
-    expect(store.state.homeDraft?.temporary).toBe(false)
+    expect(store.state.homeDraft).not.toBeNull()
     const before = store.state.latestScroll
     bridge.control.snapshots[1]!.resolve(snapshot({ watermark: '1', conversation: { ...CONVERSATION, id: 'c2' } }))
     await opening

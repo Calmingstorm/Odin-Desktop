@@ -83,7 +83,6 @@ const shortcuts: Destination[] = [
   { page: 'general', label: 'Working captions', keywords: 'spinner indicator working text lines phrases ravens', control: 'working-captions' },
   { page: 'general', label: 'Theme', keywords: 'appearance light dark system' },
   { page: 'themes', label: 'Theme designer', keywords: 'appearance custom colors colours accent chat layout typography font size corners palette syntax presets light dark', control: 'design-theme' },
-  { page: 'general', label: 'Delete temporary chats after', keywords: 'conversations trash retention cleanup files', control: 'chat-retention' },
   { page: 'general', label: 'Enter while Odin is working', keywords: 'keyboard shortcut steer queue send', control: 'composer-enter-mode' },
   { page: 'general', label: 'Start Odin when you log in', keywords: 'startup autostart tray', control: 'start-at-login' },
   { page: 'general', label: 'Desktop notifications', control: 'notifications-enabled' },
@@ -286,7 +285,7 @@ onSettingsMount(loadSettings)
     <section ref="scroller" class="settings-body" tabindex="0" :aria-label="searching ? 'Settings search results' : `${title} settings content`">
       <div v-if="searching" class="settings-content">
         <h2>Search settings</h2>
-        <p class="preferences-description" role="status" aria-atomic="true">{{ matches.length ? `${matches.length} ${matches.length === 1 ? 'result' : 'results'} for “${query.trim()}”` : 'No matches. Try “model”, “Trash” or “notifications”.' }}</p>
+        <p class="preferences-description" role="status" aria-atomic="true">{{ matches.length ? `${matches.length} ${matches.length === 1 ? 'result' : 'results'} for “${query.trim()}”` : 'No matches. Try “model”, “theme” or “notifications”.' }}</p>
         <button v-for="item in matches" :key="`${item.page}:${item.label}`" class="settings-match" @click="choose(item)" @keydown="moveResult">
           <svg viewBox="0 0 24 24" class="page-icon" aria-hidden="true"><path :d="icons[item.page]" /></svg>
           <span>{{ item.label }}<small>{{ item.label === pageTitle(item.page) ? descriptions[item.page] : pageTitle(item.page) }}</small></span>

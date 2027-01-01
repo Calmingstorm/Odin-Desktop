@@ -2,7 +2,7 @@ import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import { mount, flush, type Mounted } from './component-host'
 
 const ok = (result: unknown) => ({ ok: true, result })
-const chat = (id: string, temporary = false) => ({ id, temporary, title: 'New chat', unread: 0, rev: 1, archived: false, parent_id: null, updated_at: '2026-10-04T00:00:00Z' })
+const chat = (id: string) => ({ id, title: 'New chat', unread: 0, rev: 1, archived: false, parent_id: null, updated_at: '2026-10-04T00:00:00Z' })
 function fixture() {
   return {
     getAppState: async () => ({ link: 'ready', coreInstanceId: 'core', noTray: false, unreceipted: 0 }),
@@ -10,7 +10,7 @@ function fixture() {
     onAppState: vi.fn(), onOpenConversation: vi.fn(), onEvent: vi.fn(), onReset: vi.fn(), onReceipt: vi.fn(),
     listConversations: vi.fn(async () => ok({ items: [], watermark: '1' })),
     getDraft: vi.fn(async () => ok({ text: '' })), setDraft: vi.fn(async () => ok({})),
-    createConversation: vi.fn(async ({ temporary }: { temporary?: boolean }) => ok({ conversation: chat('created', temporary) })),
+    createConversation: vi.fn(async () => ok({ conversation: chat('created') })),
     snapshotConversation: vi.fn(async ({ conversation_id }: { conversation_id: string }) => ok({
       conversation: chat(conversation_id), watermark: '2', messages: { has_more: false, items: [] },
       queued: [], running: null, recent: [], unresolved: [], tools: {}, controls: [] })),
@@ -97,20 +97,6 @@ describe('Home has no persistent chat until first send', () => {
     expect(store.state.activeId).toBeNull()
     expect(api.submit).not.toHaveBeenCalled()
     expect(editor.value).toBe('keep this draft')
-  })
-  it('keeps temporary and regular drafts separate and never downgrades a private send', async () => {
-    const editor = component!.root.find('textarea')!
-    editor.type('normal')
-    await store.newConversation(true); await flush()
-    expect(editor.value).toBe('')
-    editor.type('temporary')
-    api.createConversation.mockResolvedValueOnce(ok({ conversation: chat('created', false) }))
-    await send(); await flush()
-    expect(api.createConversation).toHaveBeenCalledWith(expect.objectContaining({ temporary: true }))
-    expect(api.submit).not.toHaveBeenCalled()
-    expect(editor.value).toBe('temporary')
-    await store.newConversation(); await flush()
-    expect(editor.value).toBe('normal')
   })
   it('never sends or navigates from a delayed creation after leaving Home', async () => {
     let finish!: (answer: ReturnType<typeof ok>) => void

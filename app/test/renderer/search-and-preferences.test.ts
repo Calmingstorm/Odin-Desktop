@@ -8,13 +8,13 @@ const search = vi.fn()
 const latest = vi.fn()
 const focus = vi.fn()
 const showModal = vi.fn()
-const chat = (id: string, temporary = false) => ({ id, title: `Chat ${id}`, temporary, updated_at: '2026-03-01T12:00:00Z' })
+const chat = (id: string) => ({ id, title: `Chat ${id}`, updated_at: '2026-03-01T12:00:00Z' })
 const hit = (id: string) => ({ conversation_id: id, message_id: id, snippet: `Message ${id}`, created_at: '2026-03-01T12:00:00Z' })
 
 function makeState() {
   return reactive({
     settingsSection: 'general', settingsTarget: '', view: 'settings',
-    conversations: [chat('private', true), chat('one'), chat('two')],
+    conversations: [chat('one'), chat('two')],
     search: { open: true, query: '', hits: [] as ReturnType<typeof hit>[], nextCursor: null, error: '', loading: false }
   })
 }
@@ -38,7 +38,7 @@ beforeEach(() => {
   })
   search.mockImplementation((query: string) => {
     state.search.query = query
-    state.search.hits = [hit('private'), hit('one'), hit('two')]
+    state.search.hits = [hit('one'), hit('two')]
   })
   vi.doMock('../../src/renderer/src/store', () => ({ state, runSearch: search, openLatest: latest, jumpTo: vi.fn(), moreResults: vi.fn() }))
 })
@@ -51,17 +51,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('opens a modal, scopes live results to a folder, and excludes temporary chats from suggestions and message hits', async () => {
+it('opens a modal and scopes live results to a folder', async () => {
   const { library } = await import('../../src/renderer/src/library')
   library.folders.push({ id: 'f', name: 'Research', tint: 'Sage', expanded: true })
-  library.membership = { one: 'f', private: 'f' }
+  library.membership = { one: 'f' }
   view = mount((await import('../../src/renderer/src/components/SearchPanel.vue')).default)
   const { root } = view
   const input = root.find('input')!
   expect(showModal).toHaveBeenCalledOnce()
   expect(active).toBe(input)
   expect(root.textContent()).toContain('Suggested chats')
-  expect(root.textContent()).not.toContain('private')
   const folder = root.findAll((node) => node.props['aria-label'] === 'Folders')[0]!.find('button')!
   expect(folder.textContent()).toContain('Research')
   expect(folder.textContent()).toContain('1 chat')
@@ -76,7 +75,7 @@ it('opens a modal, scopes live results to a folder, and excludes temporary chats
   await flush()
   expect(search).toHaveBeenCalledExactlyOnceWith('message')
   expect(root.textContent()).toContain('Message one')
-  expect(root.textContent()).not.toMatch(/private|Message two/)
+  expect(root.textContent()).not.toContain('Message two')
   input.type('')
   await flush()
   root.named('Research: search all chats').fire('click')
@@ -120,12 +119,12 @@ it('finds local and advanced settings by presentation copy, never schema values 
     await flush()
     expect(view.root.textContent()).toContain('No matches.')
   }
-  input.type('trash')
+  input.type('live progress')
   await flush()
-  expect(view.root.textContent()).toContain('Delete temporary chats after')
+  expect(view.root.textContent()).toContain('Show updates while working')
   input.fire('keydown', { key: 'Enter' })
   await flush()
-  expect(document.getElementById).toHaveBeenCalledWith('chat-retention')
+  expect(document.getElementById).toHaveBeenCalledWith('activity-preview')
   input.type('attachment retention')
   await flush()
   input.fire('keydown', { key: 'Enter' })

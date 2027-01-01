@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, ref, watch } from 'vue'
 import type { SearchHit } from '../../../shared/api'
-import { isTemporary, library } from '../library'
+import { library } from '../library'
 import { jumpTo, moreResults, openLatest, runSearch, state } from '../store'
 import Icon from './Icon.vue'
 
@@ -22,10 +22,9 @@ const pending = ref(false)
 const searching = computed(() => Boolean(term.value && (pending.value || state.search.loading)))
 const error = computed(() => term.value && !searching.value ? state.search.error : '')
 const invalid = computed(() => Boolean(error.value && !state.search.unavailable))
-const available = computed(() => state.conversations.filter((chat) => !isTemporary(chat.id)))
 const folderCounts = computed(() => {
   const counts = new Map<string, number>()
-  for (const chat of available.value) {
+  for (const chat of state.conversations) {
     const id = library.membership[chat.id]
     if (id && !chat.archived) counts.set(id, (counts.get(id) ?? 0) + 1)
   }
@@ -33,7 +32,7 @@ const folderCounts = computed(() => {
 })
 const chats = computed(() => {
   const q = term.value.toLowerCase()
-  const matches = available.value.filter((chat) => (!scope.value || library.membership[chat.id] === scope.value.id) &&
+  const matches = state.conversations.filter((chat) => (!scope.value || library.membership[chat.id] === scope.value.id) &&
     (q ? chat.title.toLowerCase().includes(q) : !chat.archived))
   return matches.sort((a, b) => Number(b.title.toLowerCase().startsWith(q)) - Number(a.title.toLowerCase().startsWith(q)) ||
     Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0, q || scope.value ? undefined : 4)
@@ -44,8 +43,8 @@ watch([term, searching], () => {
   if (!term.value) hasPage.value = false
   else if (!searching.value && state.search.query === term.value) hasPage.value = true
 })
-const hits = computed(() => hasPage.value ? state.search.hits.filter((hit) => !isTemporary(hit.conversation_id) &&
-  (!scope.value || library.membership[hit.conversation_id] === scope.value.id)) : [])
+const hits = computed(() => hasPage.value ? state.search.hits.filter((hit) =>
+  !scope.value || library.membership[hit.conversation_id] === scope.value.id) : [])
 const hasMore = computed(() => Boolean(hasPage.value && state.search.nextCursor))
 const empty = computed(() => !chats.value.length && !folders.value.length && !hits.value.length && !searching.value && !error.value && !hasMore.value)
 const statusText = computed(() => {
@@ -157,7 +156,6 @@ function onKey(event: KeyboardEvent): void {
 }
 
 async function openChat(id: string): Promise<void> {
-  if (isTemporary(id)) return
   close()
   void openLatest(id)
   await nextTick()
@@ -165,7 +163,7 @@ async function openChat(id: string): Promise<void> {
 }
 
 async function openHit(event: MouseEvent, hit: SearchHit): Promise<void> {
-  if (searching.value || isTemporary(hit.conversation_id)) return
+  if (searching.value) return
   const trigger = event.currentTarget as HTMLElement
   navigating = true
   close()

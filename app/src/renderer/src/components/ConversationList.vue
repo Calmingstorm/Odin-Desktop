@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUpdate, onUpdated, ref, watch } from 'vue'
 import { ask } from '../dialog'
-import { library, libraryError, moveChat, putFolder, removeFolder, tints, intervals, type Folder } from '../library'
+import { library, libraryError, moveChat, putFolder, removeFolder, tints, type Folder } from '../library'
 import { isBusy, newConversation, select, state } from '../store'
 import ConversationMenu from './ConversationMenu.vue'
 import Icon from './Icon.vue'
@@ -42,22 +42,18 @@ function toggleMenu(event: MouseEvent | KeyboardEvent, id: string): void {
   menu.value = { id, top: rect.bottom + 4, left: rect.right }
 }
 const emit = defineEmits<{ navigate: [] }>()
-const trash = ref(false)
 const editing = ref<string | null>(null)
 const drag = ref('')
 const drop = ref('')
 const sorted = computed(() => [...state.conversations].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)))
-const temporary = computed(() => sorted.value.filter(c => c.temporary))
 const selected = computed(() => sorted.value.find(c => c.id === state.activeId))
 watch(selected, (c, previous) => {
-  if (!c || (c.id === previous?.id && c.temporary === previous.temporary)) return
-  trash.value = !!c.temporary
+  if (!c || c.id === previous?.id) return
   if (c.archived) state.showArchived = true
 }, { immediate: true })
-const archivedCount = computed(() => sorted.value.filter(c => !c.temporary && c.archived).length)
+const archivedCount = computed(() => sorted.value.filter(c => c.archived).length)
 const sections = computed(() => {
-  if (trash.value) return [{ id: 'trash', label: 'Trash', chats: temporary.value, folder: null }]
-  const normal = sorted.value.filter(c => !c.archived && !c.temporary)
+  const normal = sorted.value.filter(c => !c.archived)
   const pinned = normal.filter(c => library.pins.includes(c.id))
   const others = normal.filter(c => !library.pins.includes(c.id))
   return [
@@ -65,18 +61,16 @@ const sections = computed(() => {
     { id: 'folders', label: 'Folders', chats: [], folder: null },
     ...library.folders.map(folder => ({ id: folder.id, label: folder.name, folder, chats: others.filter(c => library.membership[c.id] === folder.id) })),
     { id: 'recent', label: 'Recent', folder: null, chats: others.filter(c => !library.membership[c.id]) },
-    ...(state.showArchived ? [{ id: 'archived', label: 'Archived', folder: null, chats: sorted.value.filter(c => !c.temporary && c.archived) }] : [])
+    ...(state.showArchived ? [{ id: 'archived', label: 'Archived', folder: null, chats: sorted.value.filter(c => c.archived) }] : [])
   ]
 })
-const retention = computed(() => library.retention ? `Deleted with files after ${intervals.get(library.retention)} of inactivity` : 'Automatic deletion is off')
 function navigate(id: string): void {
   emit('navigate')
   void select(id)
 }
-async function create(temporary = false, folder?: string): Promise<void> {
+async function create(folder?: string): Promise<void> {
   emit('navigate')
-  trash.value = temporary
-  await newConversation(temporary, folder ? id => moveChat(id, folder) : undefined, folder)
+  await newConversation(folder, folder ? id => moveChat(id, folder) : undefined)
   await nextTick()
   if (state.view === 'chat' && !state.search.open) document.querySelector?.<HTMLElement>('textarea[aria-label="Message"]')?.focus()
 }
@@ -109,12 +103,9 @@ function when(iso: string): string {
 
 <template>
   <nav ref="nav" class="library" aria-label="Conversations">
-    <div class="split-action">
-      <button class="side-action new-conversation" aria-label="New conversation" title="New conversation" @click="create()">
-        <Icon name="compose" :size="18" :stroke="1.7" /> New chat
-      </button>
-      <button class="icon-btn temp-create" aria-label="New temporary chat" :title="`Temporary chat in Trash · ${retention}`" @click="create(true)"><Icon name="trash" :size="17" :stroke="1.65" /></button>
-    </div>
+    <button class="side-action new-conversation" aria-label="New conversation" title="New conversation" @click="create()">
+      <Icon name="compose" :size="18" :stroke="1.7" /> New chat
+    </button>
     <button class="side-action conv-search" :title="`Search chats (${shortcutLabel('K')})`" :aria-expanded="state.search.open" :aria-controls="state.search.open ? 'conversation-search' : undefined" @click="emit('navigate'); state.search.open = !state.search.open">
       <Icon name="search" :size="18" :stroke="1.8" /> Search chats
       <kbd class="side-count" aria-hidden="true">{{ shortcutLabel('K') }}</kbd>
@@ -138,9 +129,8 @@ function when(iso: string): string {
         <button @click="nameFolder(s.folder)">Rename</button>
         <button title="Keeps all chats" @click="removeFolder(s.id); editing = null">Ungroup</button>
       </div>
-      <p v-if="trash" class="trash-info">{{ retention }}. Running tasks and drafts are protected.</p>
       <ul v-if="!s.folder || s.folder.expanded" :class="['conversations', { nested: s.folder }]">
-      <li v-for="c in s.chats" :key="c.id" :class="['conv-row', { active: c.id === state.activeId }]" :draggable="!c.temporary && !c.archived" @dragstart="drag = c.id" @dragend="finishDrag()">
+      <li v-for="c in s.chats" :key="c.id" :class="['conv-row', { active: c.id === state.activeId }]" :draggable="!c.archived" @dragstart="drag = c.id" @dragend="finishDrag()">
         <button :class="['conv', { active: c.id === state.activeId, archived: c.archived }]" :title="`${c.title} · ${when(c.updated_at)}`" :aria-current="c.id === state.activeId ? 'page' : undefined" :aria-label="`${c.title}${c.inherited_from ? `, thread from ${c.inherited_from.title}` : ''}${c.archived ? ', archived' : ''}${isBusy(c.id) ? ', Odin is working' : c.unread > 0 && c.id !== state.activeId ? `, ${c.unread} unread` : ''}`" @click="navigate(c.id)">
           <span class="conv-title"><span v-if="c.inherited_from" class="thread-mark" aria-hidden="true">↳ </span>{{ c.title }}</span>
           <span v-if="isBusy(c.id)" class="busy-dot" aria-hidden="true" />
@@ -153,15 +143,12 @@ function when(iso: string): string {
         </button>
         <ConversationMenu v-if="menu?.id === c.id" :id="`conversation-menu-${c.id}`" :conversation="c" :top="menu.top" :left="menu.left" @close="closeMenu" />
       </li>
-      <li v-if="s.folder"><button class="new-here" @click="create(false, s.id)"><Icon name="plus" :size="14" /> New chat here</button></li>
+      <li v-if="s.folder"><button class="new-here" @click="create(s.id)"><Icon name="plus" :size="14" /> New chat here</button></li>
       </ul>
     </section>
-    <button v-if="archivedCount && !trash" class="ghost show-archived" @click="state.showArchived = !state.showArchived">
+    <button v-if="archivedCount" class="ghost show-archived" @click="state.showArchived = !state.showArchived">
       {{ state.showArchived ? 'Hide archived' : `Show archived (${archivedCount})` }}
     </button>
     </div>
-    <button class="side-action trash-toggle" :aria-pressed="trash" @click="trash = !trash">
-      <Icon :name="trash ? 'chats' : 'trash'" :size="18" :stroke="1.7" />{{ trash ? 'Back to chats' : 'Trash' }}<span v-if="!trash && temporary.length" class="side-count">{{ temporary.length }}</span>
-    </button>
   </nav>
 </template>

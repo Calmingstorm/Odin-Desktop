@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { init, keepConversation, markReadIfAttentive, openSettings, state } from './store'
+import { init, markReadIfAttentive, openSettings, state } from './store'
 import FirstRunBanner from './components/FirstRunBanner.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import CleanupNotice from './components/CleanupNotice.vue'
@@ -9,8 +9,6 @@ import ConversationList from './components/ConversationList.vue'
 import Sidebar from './components/Sidebar.vue'
 import Icon from './components/Icon.vue'
 import AwayList from './components/AwayList.vue'
-import { collectTemporary } from './temporary'
-import { intervals, library } from './library'
 import MessageList from './components/MessageList.vue'
 import Composer from './components/Composer.vue'
 import SearchPanel from './components/SearchPanel.vue'
@@ -78,21 +76,17 @@ function onKey(event: KeyboardEvent): void {
   }
 }
 
-let sweepTimer: ReturnType<typeof setInterval>
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   small?.addEventListener?.('change', resize)
-  sweepTimer = setInterval(() => { void collectTemporary().catch(() => undefined) }, 60_000)
   void init()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
   small?.removeEventListener?.('change', resize)
-  clearInterval(sweepTimer)
 })
 
 const active = computed(() => state.conversations.find((c) => c.id === state.activeId) ?? null)
-const temporary = computed(() => active.value?.temporary || state.homeDraft?.temporary)
 const home = computed(() => {
   if (state.homeDraft && !state.activeId) return true
   const c = active.value
@@ -114,8 +108,7 @@ const workOpen = computed(() => state.view === 'chat' && work.open)
       <header class="topbar">
         <button v-if="collapsed" class="icon-btn open-sidebar" aria-label="Open sidebar" title="Open sidebar" @click="toggleSidebar"><Icon name="sidebar" :size="18" /></button>
         <button v-if="collapsed" class="icon-btn" aria-label="Search chats" title="Search chats" @click="state.search.open = true"><Icon name="search" :size="18" /></button>
-        <h1 :class="{ 'sr-only': home && !temporary }">{{ temporary ? 'Temporary chat' : home ? 'New chat' : active?.title ?? 'Odin' }}</h1>
-        <button v-if="active?.temporary" class="ghost keep-chat" @click="keepConversation(active.id)">Keep chat</button>
+        <h1 :class="{ 'sr-only': home }">{{ home ? 'New chat' : active?.title ?? 'Odin' }}</h1>
         <ChatStatus />
       </header>
       <FirstRunBanner dismissible />
@@ -123,9 +116,8 @@ const workOpen = computed(() => state.view === 'chat' && work.open)
       <MessageList />
       <div class="composer">
         <Composer />
-        <p v-if="temporary" class="temporary-note">{{ active ? 'In Trash' : 'Goes to Trash on send' }} · {{ library.retention ? `Deleted with its files after ${intervals.get(library.retention)} of inactivity` : 'Automatic deletion is off' }}</p>
       </div>
-      <AwayList v-if="home && !temporary" />
+      <AwayList v-if="home" />
     </main>
     <SettingsView v-else class="main" />
     <WorkPanel v-if="workOpen" class="work-column" :inert="overlay" />

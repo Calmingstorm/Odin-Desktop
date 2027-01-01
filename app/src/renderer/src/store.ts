@@ -149,7 +149,7 @@ export const state = reactive({
   conversations: [] as Conversation[],
   activeId: null as string | null,
   /** Navigation to Home has no journal identity. Its draft lives only in this window. */
-  homeDraft: null as { key: string; temporary: boolean; folder?: string; created?: (id: string) => void } | null,
+  homeDraft: null as { key: string; folder?: string; created?: (id: string) => void } | null,
   listEpoch: -1,
   startingChat: false,
   /** Bumped whenever the link is lost or the core changes. */
@@ -434,7 +434,7 @@ async function loadAllOnce(epoch: number): Promise<void> {
   state.listEpoch = epoch
   if (!state.homeDraft && !state.conversations.length) await newConversation()
   if (!state.homeDraft && (!state.activeId || !state.conversations.some((c) => c.id === state.activeId))) {
-    state.activeId = state.conversations.find((c) => !c.archived && !c.temporary)?.id ?? state.conversations[0]?.id ?? null
+    state.activeId = state.conversations.find((c) => !c.archived)?.id ?? state.conversations[0]?.id ?? null
   }
   if (state.activeId) await loadConversation(state.activeId)
   state.loaded = true
@@ -766,19 +766,13 @@ export async function renameConversation(id: string, title: string | null): Prom
   return Boolean(answer?.ok)
 }
 
-export async function keepConversation(id: string): Promise<void> {
-  const c = conversationById(id)
-  if (!c?.temporary) return
-  await conversationCommand(id, (command_id) => odin.updateConversation({ command_id, id, expected_rev: c.rev, temporary: false }), settleConversation)
-}
-
 /** Use only the messages previewed by Home. A newer arrival must stay unread. */
 export async function markPreviewsRead(entries: { id: string; through: string }[]): Promise<void> {
   const epoch = state.recoveryEpoch
   for (const { id, through } of entries) {
     if (epoch !== state.recoveryEpoch || state.app.link !== 'ready') break
     const c = conversationById(id)
-    if (!c?.unread || c.temporary || c.archived) continue
+    if (!c?.unread || c.archived) continue
     const result = await odin.markRead({ id, through_message_id: through })
     if (result.ok) upsertConversation(result.result.conversation)
     else note(resultMessage(result, 'Conversations'))
@@ -807,14 +801,12 @@ export async function resetContext(id: string): Promise<boolean> {
   return Boolean(answer?.ok)
 }
 
-export async function deleteConversation(id: string, expiringRev?: number): Promise<boolean> {
+export async function deleteConversation(id: string): Promise<boolean> {
   const conversation = conversationById(id)
   if (!conversation) return false
-  if (expiringRev !== undefined && (!conversation.temporary || conversation.rev !== expiringRev || awaitingConfirmation(id))) return false
   const answer = await conversationCommand(
     id,
-    (command_id) => odin.deleteConversation({ command_id, id, expected_rev: conversation.rev,
-      ...(expiringRev !== undefined ? { temporary_only: true as const } : {}) }),
+    (command_id) => odin.deleteConversation({ command_id, id, expected_rev: conversation.rev }),
     (result) => {
       if (result.ok) return removeConversation(id)
       if (result.error.code === 'stale_binding') {
@@ -876,7 +868,7 @@ function removeConversation(id: string, final = true): void {
   state.pending = state.pending.filter((p) => p.conversation_id !== id)
   if (state.jump?.conversationId === id) clearNavigation()
   if (state.activeId !== id) return
-  const next = state.conversations.find((c) => !c.archived && !c.temporary) ?? state.conversations[0]
+  const next = state.conversations.find((c) => !c.archived) ?? state.conversations[0]
   if (next) void select(next.id)
   else {
     state.activeId = null
@@ -1013,14 +1005,14 @@ export function backToLatest(): void {
   if (wasJump && wasJump === state.activeId) void markReadIfAttentive(wasJump)
 }
 
-export async function newConversation(temporary = false, created?: (id: string) => void, folder?: string): Promise<void> {
-  const key = `local:home:${temporary ? 'trash' : folder ? `folder:${folder}` : 'normal'}`
+export async function newConversation(folder?: string, created?: (id: string) => void): Promise<void> {
+  const key = `local:home:${folder ? `folder:${folder}` : 'normal'}`
   state.search.open = false
   state.panel = null
   if (state.homeDraft?.key === key && !state.activeId) return
   clearNavigation()
   state.activeId = null
-  state.homeDraft = { key, temporary, folder, created }
+  state.homeDraft = { key, folder, created }
 }
 
 export function homeReady(): boolean {
@@ -1042,13 +1034,12 @@ export async function prepareFirstMessage(key: string, unchanged: () => boolean)
     if (id && (!conversationById(id) || deleted.has(id))) { createdForDraft.delete(key); id = undefined }
     if (!id) {
       const answer = await conversationCommand('new',
-        command_id => odin.createConversation({ command_id, title: 'New chat', ...(draft.temporary ? { temporary: true } : {}) }),
+        command_id => odin.createConversation({ command_id, title: 'New chat' }),
         (result, late) => {
           if (!result.ok) return note(resultMessage(result, 'Conversations'))
           const c = result.result.conversation
           if (deleted.has(c.id)) return
           upsertConversation(c)
-          if (!!c.temporary !== draft.temporary) return note('Odin could not confirm the requested chat type. Nothing was sent.')
           createdForDraft.set(key, c.id)
           draft.created?.(c.id)
           if (late) note('Chat confirmed. Your draft was not sent. Review it and press Send when ready.')
@@ -1065,7 +1056,7 @@ export async function prepareFirstMessage(key: string, unchanged: () => boolean)
       return null
     }
     const confirmed = conversationById(id)
-    if (!confirmed || confirmed.archived || !!confirmed.temporary !== draft.temporary ||
+    if (!confirmed || confirmed.archived ||
         view.messages.length || view.running || view.queued.length || view.recent.length || view.unresolved.length) {
       createdForDraft.delete(key)
       note('That chat changed. Nothing was sent. Press Send to start a fresh chat.')

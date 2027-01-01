@@ -6,7 +6,6 @@ import ReleaseNotice from '../../components/ReleaseNotice.vue'
 import { openSettings, state } from '../../store'
 import { activeTheme } from '../../themes'
 import { enterMode, saveEnterMode } from '../../composer-shortcuts'
-import { library, intervals, setRetention } from '../../library'
 import { shortcutLabel } from '../../shortcuts'
 import LiveUpdatesSwitch from '../../components/LiveUpdatesSwitch.vue'
 import { defaultCaptions, revealUpdates, saveCaptions, setRevealUpdates, workingCaptions } from '../../activity-preferences'
@@ -109,12 +108,6 @@ function previewUpdates(enabled: boolean): void {
   previewGeneration.value++
   preferenceState.preview = 'Could not save your display preference on this device.'
 }
-function changeRetention(event: Event): void {
-  const select = event.target as HTMLSelectElement
-  const saved = setRetention(Number(select.value))
-  if (!saved) select.value = String(library.retention)
-  preferenceState.retention = saved ? 'Saved.' : 'Could not save this preference on this device.'
-}
 function changeEnterMode(event: Event): void {
   const select = event.target as HTMLSelectElement
   const saved = saveEnterMode(select.value)
@@ -213,12 +206,6 @@ async function quiet(key: 'start' | 'end'): Promise<void> {
     <p v-else role="status">{{ settings.unavailable ? 'Time zone is unavailable.' : settings.error ? 'Time zone could not be read.' : 'Loading time zone.' }}</p>
   </SettingsSection>
   <SettingsSection title="Conversations">
-    <SettingsRow label="Delete temporary chats after" control-id="chat-retention" description="Applies to all temporary chats in Trash, including their files. Checked every minute while Desktop is connected. Open chats, drafts and active tasks are protected.">
-      <select id="chat-retention" aria-describedby="chat-retention-description" :value="library.retention" @change="changeRetention">
-        <option v-for="[minutes, label] in intervals" :key="minutes" :value="minutes">{{ label }}</option>
-      </select>
-      <template #note><p v-if="preferenceState.retention" role="status">{{ preferenceState.retention }}</p></template>
-    </SettingsRow>
     <SettingsRow label="Enter while Odin is working" control-id="composer-enter-mode" :description="`Click follows Enter. ${shortcutLabel('Enter')} or ${shortcutLabel('click')} does the other action. Shift+Enter adds a new line.`">
       <select id="composer-enter-mode" aria-describedby="composer-enter-mode-description" :value="enterMode" @change="changeEnterMode">
         <option value="steer">Steer the current task</option>

@@ -10,7 +10,7 @@ const limit = ref(5)
 const marking = ref(false)
 const online = computed(() => state.app.link === 'ready' && state.loaded && !state.recoveryError)
 const away = computed(() => online.value ? state.conversations
-  .filter(c => !c.archived && !c.temporary && c.id !== state.activeId && (c.unread || isBusy(c.id)))
+  .filter(c => !c.archived && c.id !== state.activeId && (c.unread || isBusy(c.id)))
   .sort((a,b) => Number(isBusy(b.id)) - Number(isBusy(a.id)) || Date.parse(b.updated_at) - Date.parse(a.updated_at)) : [])
 const rows = computed(() => away.value.slice(0, limit.value).map(c => {
   const cached = previews.value[c.id], busy = isBusy(c.id)

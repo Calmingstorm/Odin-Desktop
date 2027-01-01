@@ -2,8 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import WorkList from './WorkList.vue'
 import AgentThread from './AgentThread.vue'
-import SideChats from './SideChats.vue'
-import { chooseSide, MAX_THREADS, sessionFor } from '../stores/side-chats'
 import AgentMark from './AgentMark.vue'
 import Icon from './Icon.vue'
 import { isActive, loadWork, work } from '../stores/work'
@@ -18,16 +16,8 @@ const refresh = ref<HTMLButtonElement | null>(null)
 let opener: HTMLElement | null = null
 const backButton = ref<HTMLButtonElement | null>(null)
 const thread = ref<InstanceType<typeof AgentThread> | null>(null)
-const sideSession = computed(() => work.tab === 'side' && state.activeId && !work.selected ? sessionFor(state.activeId) : null)
-const inSide = computed(() => sideSession.value && !sideSession.value.overview)
-function backSide(): void {
-  if (!sideSession.value) return
-  sideSession.value.overview = true
-  void nextTick(() => panel.value?.querySelector?.<HTMLButtonElement>('.side-new')?.focus?.())
-}
 function escape(): void {
   if (selected.value) back()
-  else if (inSide.value) backSide()
   else close()
 }
 const closed = reactive(new Set<string>())
@@ -44,7 +34,7 @@ function preview(item: WorkItem): string {
   const text = description(item)
   return /^[a-z]+(_[a-z]+)+$/.test(text) ? toolLabel({ tool: text, summary: text }) : text
 }
-function choose(tab: 'other' | 'agents' | 'side'): void {
+function choose(tab: 'other' | 'agents'): void {
   work.turn = ''
   work.tab = tab
 }
@@ -72,7 +62,7 @@ watch(() => agents.value.some(isActive), (active, _, cleanup) => {
   const timer = setInterval(async () => {
     if (document.hidden) return
     now.value = Date.now()
-    if (reading || selected.value || showOther.value || work.tab === 'side') return
+    if (reading || selected.value || showOther.value) return
     reading = true
     try { await loadWork() } finally { reading = false }
   }, 1500)
@@ -102,25 +92,21 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="panel" class="work-panel" :class="{ 'chat-open': inSide }" aria-label="Work" @keydown.esc.prevent.stop="escape">
+  <section ref="panel" class="work-panel" aria-label="Work" @keydown.esc.prevent.stop="escape">
     <header class="work-head">
       <button v-if="selected" ref="backButton" class="back" aria-label="Back to agents" @click="back"><Icon name="chevron" :size="15" />Agents</button>
-      <button v-else-if="inSide" class="back" aria-label="Back to side chats" @click="backSide"><Icon name="chevron" :size="15" />Side chats</button>
       <strong v-else>Work</strong>
-      <button v-if="inSide && sideSession?.selected && (sideSession.snapshot?.threads.length ?? 0) < MAX_THREADS" class="icon-btn" aria-label="New side chat" title="New side chat" @click="chooseSide(sideSession, '')"><Icon name="compose" :size="18" /></button>
-      <button v-if="work.tab !== 'side' || selected" ref="refresh" class="icon-btn" aria-label="Refresh work" title="Refresh work" @click="reload"><Icon name="refresh" :size="16" /><span class="sr-only">Refresh</span></button>
+      <button ref="refresh" class="icon-btn" aria-label="Refresh work" title="Refresh work" @click="reload"><Icon name="refresh" :size="16" /><span class="sr-only">Refresh</span></button>
       <button class="icon-btn" :aria-label="work.wide ? 'Restore panel' : 'Expand panel'" :title="work.wide ? 'Restore panel' : 'Expand panel'" @click="work.wide = !work.wide"><Icon :name="work.wide ? 'shrink' : 'expand'" :size="18" /></button>
       <button class="icon-btn" aria-label="Close work" title="Close work" @click="close"><Icon name="close" :size="16" /></button>
     </header>
     <AgentThread v-if="selected" :key="selected.id" ref="thread" :item="selected" :parent="title(selected.conversation_id ?? '')" :now="now" />
     <template v-else>
-      <nav v-if="!inSide" class="work-tabs" aria-label="Work views">
-        <button :aria-pressed="!showOther && work.tab !== 'side'" @click="choose('agents')">Agents <span>{{ agents.length }}</span></button>
-        <button :aria-pressed="work.tab === 'side'" @click="choose('side')">Side chats</button>
+      <nav class="work-tabs" aria-label="Work views">
+        <button :aria-pressed="!showOther" @click="choose('agents')">Agents <span>{{ agents.length }}</span></button>
         <button :aria-pressed="showOther" @click="choose('other')">Other work <span>{{ otherCount }}</span></button>
       </nav>
-      <SideChats v-if="work.tab === 'side'" />
-      <div v-else-if="showOther" class="work-scroll">
+      <div v-if="showOther" class="work-scroll">
         <WorkList sections :kinds="['task', 'loop', 'workflow', 'process', 'schedule']" empty-text="No other work is listed." />
       </div>
       <template v-else>
@@ -156,7 +142,6 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .work-panel { display: flex; flex-direction: column; font-size: 14px; --pad: clamp(14px, 1.5vw, 24px); background: color-mix(in srgb, var(--side) 72%, var(--bg)) !important; }
-.work-panel.chat-open { background: var(--bg) !important; font-size: var(--text-base); }
 .work-head, .work-tabs, .work-tabs button, .back, .group-head, .agent-title, .agent-state, .agent-stats, .turn-filter, footer { display: flex; align-items: center; gap: 7px; }
 .work-head { padding: 12px 14px 12px var(--pad); min-height: 60px; gap: 4px; }
 .work-head strong, .back { margin-right: auto; font-size: 18px; font-weight: 600; }

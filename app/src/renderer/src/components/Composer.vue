@@ -99,11 +99,7 @@ const panelParts = computed(() =>
 )
 const paletteOpen = computed(() => !paletteDismissed.value && text.value.startsWith('/') && !text.value.includes('\n'))
 // Dismissing suggestions changes only their presentation, not what a completed slash command executes.
-// Side questions can be pasted or multiline. Never let the palette's presentation
-// rules turn a /btw invocation into an ordinary send (including a first message).
-const sideCommand = computed(() => /^\s*\/btw(?:\s|$)/i.test(text.value))
-const matches = computed(() => sideCommand.value ? matchCommands('/btw') :
-  (text.value.startsWith('/') && !text.value.includes('\n') ? matchCommands(text.value) : []))
+const matches = computed(() => text.value.startsWith('/') && !text.value.includes('\n') ? matchCommands(text.value) : [])
 const canSend = computed(
   () =>
     ready.value &&
@@ -130,7 +126,6 @@ const buttonLabel = computed(() => {
 })
 const runningKeys = computed(() => `Enter to ${enterMode.value} · ${shortcutLabel('Enter')} to ${modifiedMode.value}`)
 const keyHelp = computed(() => {
-  if (sideCommand.value) return 'Enter for Side chats · Attachments stay here'
   if (matches.value.length) return 'Enter to run command'
   if (!running.value) return 'Enter to send'
   if (hasFiles.value) return 'Enter to queue attachments'
@@ -179,7 +174,7 @@ async function showSetup(): Promise<void> {
   try { await showSetupReminder() } finally { settingUp.value = false }
 }
 async function submit(modified = false): Promise<void> {
-  if (sideCommand.value || matches.value.length) return runCommand()
+  if (matches.value.length) return runCommand()
   if (!canSend.value) return
   busy.value = true
   try {
@@ -192,7 +187,7 @@ async function submit(modified = false): Promise<void> {
       if (submission(modified) !== binding) return
     }
     if (!state.activeId && state.homeDraft) {
-      const { key, temporary } = state.homeDraft
+      const { key } = state.homeDraft
       const revision = draftRevision(key), epoch = state.recoveryEpoch, draftGeneration = boxGeneration
       const binding = submission(modified)
       const unchanged = () => boxGeneration === draftGeneration && box.owner === key && revision === draftRevision(key) && !staging.value &&
@@ -207,7 +202,6 @@ async function submit(modified = false): Promise<void> {
       await uploadStaged(id)
       await nextTick()
       if (chatGeneration !== boxGeneration || state.activeId !== id || box.owner !== id || state.view !== 'chat' || state.search.open ||
-          !!state.conversations.find(c => c.id === id)?.temporary !== temporary ||
           epoch !== state.recoveryEpoch || !canAct(id) || state.views[id]?.running || draftRevision(id) !== rev ||
           staging.value || recorder.phase !== 'idle' || files() !== originalFiles || failedAttachment.value) return
     }
@@ -219,8 +213,7 @@ async function runCommand(): Promise<void> {
   if (busy.value) return
   const command = matches.value[selected.value]
   if (!command) return
-  if (command.name === 'btw' && box.owner !== boxKey.value) return
-  const { arg } = parseCommand(text.value.trimStart())
+  const { arg } = parseCommand(text.value)
   busy.value = true
   try { await runBoxCommand(() => dispatch(command, arg)) } finally { busy.value = false }
 }
@@ -245,7 +238,6 @@ function onKey(event: KeyboardEvent): void {
       return
     }
     if (event.key === 'Tab' && !event.shiftKey) {
-      if (sideCommand.value && parseCommand(text.value).arg) return
       event.preventDefault()
       const command = matches.value[selected.value]
       if (command) {
