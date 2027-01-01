@@ -697,9 +697,12 @@ class RequestService:
             if not tool:
                 return
             details = getattr(self.delivery, "tool_details", None)
-            summary = details.started(context, invocation, tool) if details else tool
+            summary, target = tool, None
+            if details:
+                executor = getattr(self.engine.deps, "tool_executor", None)
+                summary, target = details.started(context, invocation, tool, executor)
             self.delivery.tool_started(context, invocation_id=invocation, tool=tool,
-                                       summary=summary)
+                                       summary=summary, target=target)
         else:
             error = entry.get("error") or meta.get("error")
             # The durable operation state, not a prose error guess, decides

@@ -353,6 +353,63 @@ async def test_tool_outbox_projection_survives_retention_and_pairs_invocations(s
 
 
 @pytest.mark.asyncio
+async def test_step_target_survives_failure_and_default_change(service, tmp_path):
+    from src.config.schema import ToolHost, ToolsConfig
+    from src.desktop.artifacts import ArtifactStore
+    from src.desktop.delivery import DurableDelivery
+    from src.desktop.tool_details import ToolDetailsStore
+    from src.llm.types import ToolCall
+    from src.permissions.host_access import HostAccessManager
+    from src.tools.executor import ToolExecutor
+    from src.tools.hosts import HostRegistry
+    from src.tools.output_retention import OutputStore
+
+    requests, cid, engine, _, store = service
+    owner = requests.authority.owner_id
+    registry = HostRegistry({"Desk": ToolHost(address="localhost"),
+                             "Build": ToolHost(address="192.0.2.1")},
+                            default_host="Desk", trust_dir=tmp_path / "trust")
+    access = HostAccessManager(tmp_path / "preferences.json",
+                               available_hosts_provider=registry.active_aliases,
+                               permission_manager=requests.permissions)
+    await access.set_default_host(owner, "Build")
+    engine.deps.tool_executor = ToolExecutor(ToolsConfig(), host_registry=registry,
+        host_access_manager=access, permission_manager=requests.permissions,
+        profile_paths=requests.authority.paths)
+    evidence = OutputStore(tmp_path / "evidence.sqlite3")
+    details = ToolDetailsStore(store, output_store=evidence,
+        artifacts=ArtifactStore(store, output_store=evidence), authorize=lambda *_: True)
+    requests.delivery = DurableDelivery(store, requests.events, tool_details=details,
+                                        transcript_commit=requests.transcript.commit)
+    rid = requests.submit(params(cid))["request_id"]
+    with store.transaction() as db:
+        db.execute("UPDATE desktop_requests SET state='running' WHERE request_id=?", (rid,))
+    context = requests.fetch_request(cid, rid).request_context
+    call = ToolCall("first", "run_command", {"command": "git status"})
+    event = {"action": call.name, "channel_id": cid, "turn_id": rid, "call_id": call.id}
+    with details.track(context, call):
+        await requests.observe_tool_event({**event, "type": "tool_start"})
+        running = requests.snapshot(cid)["tools"][rid][0]
+        assert running["target"] == "Build" and running["summary"] == "Check repository status"
+        assert "outcome" not in running
+        assert details.detail(rid, call.id, owner=owner)["target"] == "Build"
+        await access.set_default_host(owner, "")
+        await requests.observe_tool_event({**event, "type": "tool_start"})
+        details.record(request_id=rid, invocation_id=call.id, owner=owner, conversation_id=cid,
+                       tool=call.name, arguments=call.input, delivered_output="failed")
+        await requests.observe_tool_event({**event, "type": "tool_end", "error": "failed"})
+    assert details.detail(rid, call.id, owner=owner)["target"] == "Build"
+    assert requests.transcript.snapshot(cid)["tools"][rid] == [
+        {**running, "outcome": "failure", "duration_ms": 0}]
+    missing = ToolCall("second", "read_file", {"path": "/a"})
+    with details.track(context, missing):
+        second = {**event, "action": missing.name, "call_id": missing.id}
+        await requests.observe_tool_event({**second, "type": "tool_start"})
+        await requests.observe_tool_event({**second, "type": "tool_end", "error": "missing host"})
+    assert "target" not in requests.snapshot(cid)["tools"][rid][1]
+
+
+@pytest.mark.asyncio
 async def test_tool_child_has_bound_read_not_execution_authority(service):
     requests, cid, engine, _delivery, _store = service
     async def run(message, **_kwargs):

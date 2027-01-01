@@ -54,8 +54,9 @@ def test_live_arguments_only_after_admission_and_only_for_the_owner(stores):
     with details.track(ctx, call), details.track(ctx, other):
         with pytest.raises(ResultReadError):
             read()
-        assert details.started(ctx, "invocation", "run_command") == "Check repository status"
-        assert details.started(ctx, "other", "run_command") == "Check disk space"
+        assert details.started(ctx, "invocation", "run_command", None) == (
+            "Check repository status", None)
+        assert details.started(ctx, "other", "run_command", None) == ("Check disk space", None)
         for owner, cid in [("stranger", "conversation"), ("owner", "other")]:
             with pytest.raises(ResultReadError):
                 read(owner, cid)
@@ -72,6 +73,71 @@ def test_live_arguments_only_after_admission_and_only_for_the_owner(stores):
         read()
     record(details, "complete")
     assert "pending" not in read()
+
+
+def test_step_targets_follow_the_tool_not_host_shaped_input(stores, tmp_path):
+    from types import SimpleNamespace
+
+    from src.config.schema import ToolHost
+    from src.desktop.delivery import RequestContext
+    from src.llm.types import ToolCall
+    from src.tools.hosts import HostRegistry
+    from src.tools.output_authorization import host_binding
+
+    details = stores[3]
+    ctx = RequestContext("conversation", "request", 1, "owner")
+    here = ToolHost(address="127.0.0.1")
+    remote = ToolHost(address="192.0.2.2")
+    registry = HostRegistry({"Desk": here, "Build": remote,
+                             "Off": ToolHost(address="192.0.2.3", enabled=False)},
+                            trust_dir=tmp_path / "trust")
+    executor = SimpleNamespace(host_registry=registry, _host_access=None,
+                               _resolve_default_host=lambda owner: registry.default_host)
+
+    def target(tool, **arguments):
+        call = ToolCall("invocation", tool, arguments)
+        with details.track(ctx, call):
+            return details.started(ctx, call.id, tool, executor)[1]
+
+    assert details.started(ctx, "missing", "run_command", executor) == ("run_command", None)
+    assert target("run_command", command="pwd") is None
+    assert target("run_command", host="Build", command="pwd") == "Build"
+    assert target("run_command", host="untrusted text") is None
+    assert target("run_command_multi", hosts=["all"]) == "Desk, Build"
+    assert target("run_command_multi", hosts=["Build", "Desk", "Off", "Build"]) == "Build, Desk"
+    assert target("run_command_multi", hosts="Build") is None
+    assert target("http_probe", url="https://example.org") == "Desk"
+    assert target("computer_observe") == "Desk"
+    assert target("manage_process", action="start", host="Build") == "Build"
+    assert target("manage_process", action="list", host="Build") is None
+    info = SimpleNamespace(host_alias="Build", owner_id="owner", origin_channel="conversation",
+                           scope_id="", host_binding=host_binding(registry.get("Build")))
+    executor._process_registry = SimpleNamespace(
+        output_info=lambda pid, cursor: info if (pid, cursor) == (12, "gen:0") else None)
+    assert target("manage_process", action="poll", pid=12, cursor="gen:0", host="Desk") == "Build"
+    info.origin_channel = "other"
+    assert target("manage_process", action="poll", pid=12, cursor="gen:0") is None
+
+    check = {"type": "port", "target": "80"}
+    assert target("validate_action", checks=[check]) is None  # no literal localhost alias
+    assert target("validate_action", checks=[check, {**check, "host": " Desk "}, check],
+                  default_host=" Build ") == "Build, Desk"
+    assert target("validate_action", checks=[{}], default_host="Desk") is None
+    assert target("validate_action", checks=[{**check, "timeout_seconds": None}]) is None
+    assert target("analyze_image", url="https://example.org", host="Build", path="/a") is None
+    assert target("post_file", host="Build", path="/a") == "Build"
+    for tool in ("search_audit", "schedule_task", "mcp_custom"):
+        assert target(tool, host="Build") is None
+
+    registry.publish({"localhost": here, "Build": remote})
+    assert target("validate_action", checks=[check]) == "localhost"
+    registry.publish({"Build": remote}, default_host="Build")
+    assert target("run_script", script="pwd") == "Build"
+    assert target("read_file", path="/a") is None
+    assert target("http_probe", url="https://example.org") is None
+    registry.publish({"Desk": here}, default_host="Desk")
+    assert target("run_command", host="Desk") is None
+    assert target("run_command_multi", hosts=["all"]) is None
 
 
 def test_action_labels_do_not_quote_commands_or_private_inputs():
