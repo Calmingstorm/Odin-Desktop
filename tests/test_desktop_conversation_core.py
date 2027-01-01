@@ -8,6 +8,12 @@ from src.desktop.core import CoreService, validate_params
 from tests.test_desktop_core_lifecycle import connect, profile, receive, request
 
 
+def test_search_scope_is_an_optional_array():
+    assert validate_params("search.query", {"query": "text", "conversation_ids": []}) is None
+    error = validate_params("search.query", {"query": "text", "conversation_ids": "chat"})
+    assert error["error"]["code"] == "bad_request"
+
+
 def test_generate_title_requires_a_separate_explicit_action():
     target = {"id": "chat", "expected_rev": 1, "generate_title": True}
     assert validate_params("conversations.update", target) is None

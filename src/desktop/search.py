@@ -65,12 +65,6 @@ class TranscriptSearch:
         self.current_conversation = current_conversation
         self.semantic_search = semantic_search
 
-    def _snapshot(self, conversation_id: str | None = None) -> tuple[list[dict], str]:
-        with domain_transaction(self.transcript.store):
-            if conversation_id is not None:
-                self.transcript.conversations.get(conversation_id)
-            return _scrub(self.transcript.all_messages(conversation_id)), self.events.high
-
     def handle(self, method: str, params: dict) -> dict:
         if type(params) is not dict:
             raise ConversationError("bad_request", "Method params must be an object")
@@ -93,6 +87,12 @@ class TranscriptSearch:
         only = params.get("conversation_id")
         if only is not None:
             only = _text(only, "conversation_id")
+        scope = params.get("conversation_ids")
+        if "conversation_ids" in params:
+            if not isinstance(scope, list):
+                raise ConversationError("bad_request", "Invalid parameter: conversation_ids")
+            for cid in scope:
+                _text(cid, "conversation_ids")
         bounds = {}
         for key in ("after", "before"):
             value = params.get(key)
@@ -104,7 +104,9 @@ class TranscriptSearch:
         if role is not None and (type(role) is not str or role not in
                                  ("user", "assistant", "notice", "update")):
             raise ConversationError("bad_request", "Invalid parameter: role")
-        messages, watermark = self._snapshot(only)
+        with domain_transaction(self.transcript.store):
+            messages = _scrub(self.transcript.all_messages(only, conversation_ids=scope))
+            watermark = self.events.high
         needle = query.lower()
         hits = []
         for message in messages:

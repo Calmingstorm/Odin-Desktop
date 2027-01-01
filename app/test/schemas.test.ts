@@ -127,6 +127,16 @@ describe('bridge request validation', () => {
 })
 
 describe('review round 1: no limits Odin does not have', () => {
+  it('keeps an empty folder distinct from an unrestricted search', () => {
+    for (const conversation_ids of [[], ['c_a', 'c_b']]) {
+      const request = { query: 'needle', conversation_ids }
+      expect(searchSchema.parse(request)).toEqual(request)
+    }
+    for (const conversation_ids of ['c_a', [12], [''], ['../x'], null]) {
+      expect(searchSchema.safeParse({ query: 'needle', conversation_ids }).success).toBe(false)
+    }
+  })
+
   it('accepts a search query longer than 500 characters (D17)', () => {
     expect(parseRequest(searchSchema, { query: 'x'.repeat(501) }).ok).toBe(true)
   })

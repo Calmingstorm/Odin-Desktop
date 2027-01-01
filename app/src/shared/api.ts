@@ -1516,7 +1516,7 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
   deleteConversation(params: { command_id: string; id: string; expected_rev: number }): Promise<Result<{ disposition: string }>>
   resetContext(params: { command_id: string; id: string; expected_rev: number }): Promise<Result<{ conversation: Conversation }>>
   markRead(params: { id: string; through_message_id: string }): Promise<Result<{ conversation: Conversation }>>
-  search(params: { query: string; conversation_id?: string; limit?: number; cursor?: string }): Promise<Result<SearchResult>>
+  search(params: { query: string; conversation_id?: string; conversation_ids?: string[]; limit?: number; cursor?: string }): Promise<Result<SearchResult>>
   messagesAround(params: { conversation_id: string; message_id: string; before?: number; after?: number }): Promise<Result<AroundResult>>
   listMessages(params: { conversation_id: string; before?: string; limit?: number }): Promise<Result<ActivityPage & { items: Message[]; has_more: boolean; watermark: string }>>
   snapshotConversation(params: { conversation_id: string; limit?: number }): Promise<Result<ConversationSnapshot>>

@@ -124,14 +124,21 @@ class TranscriptStore:
             return {"items": [self.public(json.loads(row[0])) for row in reversed(rows[:limit])],
                     "has_more": len(rows) > limit, "watermark": self.events.high}
 
-    def all_messages(self, conversation_id: str | None = None) -> list[dict]:
+    def all_messages(self, conversation_id: str | None = None, *,
+                     conversation_ids: list[str] | None = None) -> list[dict]:
         with domain_transaction(self.store) as db:
+            filters, values = [], []
             if conversation_id is not None:
                 self.conversations.get(conversation_id)
-            rows = db.execute("SELECT conversation_id,record FROM desktop_messages "
-                              + ("WHERE conversation_id=? " if conversation_id is not None else "")
-                              + "ORDER BY position",
-                              (conversation_id,) if conversation_id is not None else ())
+                filters.append("conversation_id=?")
+                values.append(conversation_id)
+            if conversation_ids is not None:
+                # One binding even for very large folders. Never decode unrelated records.
+                filters.append("conversation_id IN (SELECT value FROM json_each(?))")
+                values.append(json.dumps(conversation_ids))
+            where = " WHERE " + " AND ".join(filters) if filters else ""
+            rows = db.execute("SELECT conversation_id,record FROM desktop_messages"
+                              + where + " ORDER BY position", values)
             return [{"conversation_id": row[0], **self.public(json.loads(row[1]))} for row in rows]
 
     def model_context(self, conversation_id: str, *,

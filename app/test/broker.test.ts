@@ -525,6 +525,14 @@ describe('fixture core conversation management (minor 3)', () => {
     const found = result<{ hits: Array<{ message_id: string; snippet: string }> }>(await broker.request('search.query', { query: 'HARBOUR' }))
     expect(found.hits.length).toBe(2) // the user's message and the echoed reply
     expect(found.hits[0]!.snippet.toLowerCase()).toContain('harbour')
+    for (const conversation_ids of [[], [thread.id, 'c_missing']]) {
+      expect(result(await broker.request('search.query', { query: 'harbour', conversation_ids })))
+        .toMatchObject({ hits: [], next_cursor: null })
+    }
+    expect(result(await broker.request('search.query', { query: 'harbour', conversation_ids: [conv.id], limit: 1 })))
+      .toMatchObject({ hits: [found.hits[0]], next_cursor: '1' })
+    expect(await broker.request('search.query', { query: 'harbour', conversation_ids: [0] }))
+      .toMatchObject({ ok: false, error: { code: 'bad_request' } })
     expect(await broker.request('search.query', { query: '   ' })).toMatchObject({ ok: false, error: { code: 'bad_request' } })
     // No character cap: a long query is searched, and only a request too big for one frame is refused, by name.
     expect(await broker.request('search.query', { query: 'harbour '.repeat(25_001) })).toMatchObject({ ok: true })

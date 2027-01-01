@@ -202,7 +202,7 @@ second policy layer.
 
 | Method | Params | Result |
 |---|---|---|
-| `search.query` | `{query, conversation_id?, limit (max 50), cursor?}` | `{hits: [{conversation_id, message_id, role, snippet, created_at}], next_cursor?, watermark}`. The visible transcript and artifact names, deletion-aware. A malformed query is `bad_request`, never an empty result. |
+| `search.query` | `{query, conversation_id?, conversation_ids?: string[], limit (max 50), cursor?}` | `{hits: [{conversation_id, message_id, role, snippet, created_at}], next_cursor?, watermark}`. Search visible text and artifact names. The optional list restricts the search before paging, intersects with `conversation_id`, ignores unknown IDs, and matches nothing when empty. A malformed query is `bad_request`, never an empty result. |
 | `messages.around` | `{conversation_id, message_id, before (max 50), after (max 50)}` | `{items, has_before, has_after, activity?, tools?}`, newest last |
 
 ### Attachments

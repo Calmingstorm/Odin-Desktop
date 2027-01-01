@@ -197,6 +197,7 @@ def validate_params(method: str, params: object) -> dict | None:
         "conversations.update": {"title": str, "archived": bool, "generate_title": bool},
         "messages.list": {"before": (str, type(None))},
         "conversation.snapshot": {"limit": int},
+        "search.query": {"conversation_ids": list},
     }
     for key, expected in required.get(method, {}).items():
         if key not in params or type(params[key]) is not expected:

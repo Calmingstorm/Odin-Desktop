@@ -49,6 +49,30 @@ def test_literal_search_all_owner_conversations_and_artifact_name(graph):
         "conversation_id", "message_id", "role", "snippet", "created_at"}
 
 
+def test_folder_limits_transcript_reads_before_search_pagination(graph, monkeypatch):
+    _, events, _, transcript, search = graph
+    a, b, outside = create(graph), create(graph), create(graph)
+    wanted = [transcript.commit(cid, "user", "needle")["id"] for cid in (a, b, a)]
+    for _ in range(3):
+        transcript.commit(outside, "user", "needle outside")
+    public = transcript.public
+
+    def selected_only(message):
+        assert message["id"] in wanted
+        return public(message)
+
+    monkeypatch.setattr(transcript, "public", selected_only)
+    params = {"query": "needle", "limit": 2, "conversation_ids": [b, "gone", a, a]}
+    page = search.query(params)
+    assert len(page["hits"]) == 2 and page["next_cursor"] == "2"
+    tail = search.query({**params, "cursor": page["next_cursor"]})
+    assert tail["next_cursor"] is None and tail["watermark"] == events.high
+    assert [h["message_id"] for h in page["hits"] + tail["hits"]] == wanted[::-1]
+    assert search.query({**params, "conversation_ids": []})["hits"] == []
+    assert search.query({**params, "conversation_id": outside})["hits"] == []
+    assert len(search.query({**params, "conversation_id": b})["hits"]) == 1
+
+
 def test_literal_search_case_insensitive_substring_and_newest_first(graph):
     cid = create(graph)
     earlier = graph[3].commit(cid, "user", "prefix needle suffix")
@@ -77,6 +101,8 @@ def test_snippets_whitespace_context_and_max_page(graph):
     {"query": "valid", "cursor": "-1"}, {"query": "valid", "cursor": "bad"},
     {"query": "valid", "cursor": 1}, {"query": "valid", "cursor": "01"},
     {"query": "valid", "conversation_id": 14},
+    {"query": "valid", "conversation_ids": None}, {"query": "valid", "conversation_ids": "a"},
+    {"query": "valid", "conversation_ids": ["a", 1]}, {"query": "valid", "conversation_ids": [""]},
 ])
 def test_malformed_query_and_paging_are_bad_request_never_empty(graph, params):
     with pytest.raises(ConversationError) as failure:

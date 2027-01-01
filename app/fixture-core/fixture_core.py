@@ -2174,10 +2174,16 @@ class Core:
         except ValueError:
             raise CoreError("bad_request", "invalid search cursor") from None
         only = params.get("conversation_id")
+        scope = params.get("conversation_ids")
+        if "conversation_ids" in params:
+            if not isinstance(scope, list) or not all(
+                    isinstance(cid, str) and cid.strip() for cid in scope):
+                raise CoreError("bad_request", "invalid conversation ids")
+            scope = set(scope)
         needle = query.lower()
         hits = []
         for cid, items in self.messages.items():
-            if only and cid != only:
+            if (only and cid != only) or (scope is not None and cid not in scope):
                 continue
             for m in items:
                 # The visible text, then the names of the files it carries.

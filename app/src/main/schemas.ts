@@ -106,6 +106,7 @@ export const searchSchema = z
     // Odin sets no query limit. The frame limit is the only bound, and the broker refuses a larger request by name.
     query: z.string().trim().min(1),
     conversation_id: coreId.optional(),
+    conversation_ids: z.array(coreId).optional(),
     limit: z.number().int().min(1).max(50).optional(),
     cursor: z.string().max(64).optional()
   })
