@@ -35,6 +35,42 @@ afterEach(() => { component?.unmount(); component = undefined; vi.useRealTimers(
 const send = () => component!.root.find('form')!.fire('submit', { preventDefault: vi.fn() })
 
 describe('Home has no persistent chat until first send', () => {
+  it('shows new answers on Home without reading them, and opens the chosen preview', async () => {
+    const news = { ...chat('news'), title: 'Research notes', unread: 2 }
+    store.state.conversations = [news, { ...news, id: 'old', title: 'Archived', archived: true }, chat('quiet')]
+    const markRead = vi.fn()
+    Object.assign(api, { markRead })
+    api.snapshotConversation.mockResolvedValueOnce(ok({ conversation: news, recent: [], unresolved: [], queued: [],
+      running: null, messages: { items: [{ id: 'reply', role: 'assistant', text: 'I found it.' }] } }))
+    const away = mount((await import('../../src/renderer/src/components/AwayList.vue')).default)
+    try {
+      await flush()
+      expect(away.root.textContent()).toContain('While you were away')
+      expect(away.root.textContent()).toContain('I found it.')
+      expect(away.root.textContent()).not.toContain('Archived')
+      expect(api.snapshotConversation).toHaveBeenCalledExactlyOnceWith({ conversation_id: 'news', limit: 3 })
+      expect(markRead).not.toHaveBeenCalled()
+      await away.root.findAll(n => n.props.class === 'away-item')[0]!.fire('click')
+      expect(store.state.activeId).toBe('news')
+    } finally { away.unmount() }
+  })
+
+  it('opens a folder and starts a chat there without splitting or losing the draft', async () => {
+    Object.assign(api, { setViewPreference: vi.fn(async () => ok(null)) })
+    const { library } = await import('../../src/renderer/src/library')
+    library.folders.push({ id: 'f', name: 'Notes', tint: 'Sage', expanded: false })
+    const list = mount((await import('../../src/renderer/src/components/ConversationList.vue')).default)
+    try {
+      component!.root.find('textarea')!.type('Keep this text')
+      await list.root.named('Notes').fire('click'); await flush()
+      await list.root.button('New chat here').fire('click'); await flush()
+      expect(component!.root.find('textarea')!.value).toBe('Keep this text')
+      await send(); await flush()
+      expect(library.membership.created).toBe('f')
+      expect(api.submit).toHaveBeenCalledWith(expect.objectContaining({ text: 'Keep this text' }))
+    } finally { list.unmount() }
+  })
+
   it('shares the active assistant across the sidebar and Home, separately from the owner', async () => {
     const { activePersonality } = await import('../../src/renderer/src/assistant-name')
     const { displayProfile, pictureFailed } = await import('../../src/renderer/src/stores/display-profile')
