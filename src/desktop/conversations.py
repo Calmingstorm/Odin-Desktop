@@ -34,7 +34,11 @@ _GREETING = re.compile(
     r"guten (?:morgen|tag|abend)|thanks|thank you|danke|vielen dank)(?:[\s,.!?:;]+|$))+", re.I)
 _REQUEST = re.compile(
     r"^(?:(?:please|bitte|(?:can|could|would) you|(?:kannst|könntest) du(?: mir)?|"
-    r"help me(?: with)?)[ ,:]+)+", re.I)
+    r"help me(?: with)?)[ ,:]+|"
+    # "Question: ..." and "Bug: ..." name no topic by themselves.
+    r"(?:(?:quick|short|another|one more|kurze|noch eine) )?(?:question|bug(?: report)?|issue|"
+    r"problem|idea|task|todo|feature request|note|reminder|follow-?up|frage|fehler|aufgabe|idee|"
+    r"notiz)(?::|,| [-–]) +)+", re.I)
 _LINK = re.compile(r"\b(?:[a-z][a-z0-9+.-]{0,24}://|www\.)\S+", re.I)
 # Prose disclosures and short codes aren't necessarily structured credentials.
 _DISCLOSURE = re.compile(
@@ -76,7 +80,7 @@ def _title_phrase(subject: str, *, starts_with_site: bool) -> str:
         # Drop a partial qualifier rather than ending on e.g. "on the remote".
         subject = re.sub(r" (?:on|in|at|with|for|auf|mit) (?:the |a |my )?\S+$", "", subject,
                          flags=re.I)
-    words = subject.strip(" ,").split()
+    words = subject.strip(" ,-–").split()
     while words and words[-1].casefold() in _TRAILING:
         words.pop()
     title = " ".join(words).rstrip(",")
@@ -111,9 +115,10 @@ def _short_title(text: str) -> str | None:
         pieces.append(line[cursor:])
         line = " ".join(re.sub(r'[()“”"\x00-\x1f]', ' ', " ".join(pieces)).split())
         line = _DISCLOSURE.split(line, 1)[0].strip(" ,")
-        if not line or line.lower() in {"my", "mein", "your"}:
+        subject = _REQUEST.sub("", line) or line
+        if not subject or subject.lower() in {"my", "mein", "your"}:
             return "Private message"
-        return _title_phrase(_REQUEST.sub("", line) or line, starts_with_site=starts_with_site)
+        return _title_phrase(subject, starts_with_site=starts_with_site)
     return fallback
 
 
