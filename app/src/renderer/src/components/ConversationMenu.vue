@@ -94,6 +94,7 @@ async function remove(): Promise<void> {
     <div class="menu-backdrop" @click="emit('close')" />
     <div :id="id" ref="menu" class="menu" role="menu" :aria-label="`Actions for ${conversation.title}`" :style="position" @keydown="onKey">
       <button role="menuitem" tabindex="-1" @click="rename">Rename…</button>
+      <button v-if="conversation.title === 'New chat' || conversation.title === 'Chat'" role="menuitem" tabindex="-1" @click="emit('close'); renameConversation(conversation.id, null)">Generate title</button>
       <button role="menuitem" tabindex="-1" @click="thread">New thread from here</button>
       <button role="menuitem" tabindex="-1" @click="mute">{{ isMuted(conversation.id) ? 'Unmute notifications' : 'Mute notifications' }}</button>
       <button v-if="conversation.temporary" role="menuitem" tabindex="-1" @click="emit('close'); keepConversation(conversation.id)">Keep chat</button>

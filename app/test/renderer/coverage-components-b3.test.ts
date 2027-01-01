@@ -198,9 +198,18 @@ describe('B3 conversation controls', () => {
     cls(view.root, 'menu-backdrop').fire('click'); expect(close).toHaveBeenCalledTimes(3)
   })
 
+  it('offers local title generation only for a default title', async () => {
+    const close = vi.fn()
+    const view = await screen('ConversationMenu', { conversation: { ...conversation, title: 'New chat' }, top: 20, left: 250, onClose: close })
+    await view.root.button('Generate title').fire('click')
+    expect(close).toHaveBeenCalledOnce()
+    expect(actions.renameConversation).toHaveBeenCalledExactlyOnceWith('c1', null)
+  })
+
   it('runs only confirmed/changed conversation actions and flips mute/archive intent', async () => {
     const close = vi.fn()
     const view = await screen('ConversationMenu', { conversation, top: 20, left: 250, onClose: close })
+    expect(view.root.textContent()).not.toContain('Generate title')
     for (const title of [null, '', '  Original ', '  New title  ']) {
       dialogModule.ask.mockResolvedValueOnce(title)
       await view.root.button('Rename…').fire('click')

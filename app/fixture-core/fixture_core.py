@@ -2109,6 +2109,11 @@ class Core:
     def m_conv_update(self, params: dict, _writer) -> dict:
         conv = self.require_conversation(params.get("id"))
         self.check_rev(conv, params)
+        if params.get("generate_title"):
+            if conv["title"] not in ("Chat", "New chat") or not any(
+                    m["role"] == "user" and m.get("text") for m in self.messages[conv["id"]]):
+                raise CoreError("bad_request", "Can't generate a title. Use Rename instead.")
+            conv["title"] = "Generated fixture title"
         if "title" in params:
             conv["title"] = str(params["title"])[:200]
         if "archived" in params:

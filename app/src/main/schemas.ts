@@ -91,10 +91,13 @@ export const updateConversationSchema = z
     id: coreId,
     expected_rev: revision,
     title: z.string().trim().min(1).max(200).optional(),
+    generate_title: z.literal(true).optional(),
     archived: z.boolean().optional(),
     temporary: z.literal(false).optional()
   })
   .strict()
+  .refine((v) => !v.generate_title || (v.title === undefined && v.archived === undefined && v.temporary === undefined),
+    { message: 'Generate title must be a separate action' })
 
 export const conversationRevisionSchema = z.object({ command_id: commandId, id: coreId, expected_rev: revision }).strict()
 export const deleteConversationSchema = conversationRevisionSchema.extend({ temporary_only: z.literal(true).optional() })

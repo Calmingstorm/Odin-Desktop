@@ -1507,6 +1507,7 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
     id: string
     expected_rev: number
     title?: string
+    generate_title?: true
     archived?: boolean
     temporary?: false
   }): Promise<Result<{ conversation: Conversation }>>

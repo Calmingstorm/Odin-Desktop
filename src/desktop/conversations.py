@@ -34,8 +34,13 @@ _SENSITIVE = re.compile(
 _PROMPT = re.compile(
     r"^(?:(?:hi|hey|hello)(?: odin)?[,.! ]+)?(?:please )?(?:(?:can|could|would) you )?"
     r"(?:please )?(?:help me (?:with )?)?", re.I)
+_REQUEST = re.compile(
+    r"^(?:please |(?:can|could|would) you |help me |bitte |(?:kannst|könntest) du )", re.I)
+_GERMAN_PROMPT = re.compile(
+    r"^(?:(?:kannst|könntest) du (?:mir )?(?:bitte )?|bitte )", re.I)
 _GREETING = re.compile(
-    r"(?:hi|hey|hello)(?: odin)?|(?:(?:can|could|would) you )?(?:please )?help me", re.I)
+    r"(?:hi|hey|hello|hallo)(?: odin)?|(?:(?:can|could|would) you )?(?:please )?help me", re.I)
+_DEFAULT_TITLES = {"Chat", "New chat"}
 _POWERSHELL_VERB = re.compile(
     r"\b(?:get|set|new|remove|invoke|start|stop|write|read|select)-[a-z]", re.I)
 _COMMAND_START = re.compile(
@@ -48,21 +53,33 @@ _NOT_PROSE = re.compile(
     r"\b(?:code|verification|pass|cvv)\b.{0,12}\d|\b\d{4}\b.{0,12}\bcode\b", re.I)
 
 
+def _has_topic(text: str) -> bool:
+    opener = text.strip()
+    return bool(opener and not _GREETING.fullmatch(opener.rstrip(".,!?").strip()))
+
+
 def _short_title(text: str) -> str | None:
-    """Only use plain prose. Check the entire input before extracting a short subject."""
-    if not text or len(text) > 2048 or any(iter_secret_spans(text)):
+    """Screen the whole composer input, then shorten only the requested subject."""
+    if not text or len(text) > 32_000 or any(iter_secret_spans(text)):
         return None
     prose = " ".join(text.split())
     if _SENSITIVE.search(prose) or _POWERSHELL_VERB.search(prose) or _NOT_PROSE.search(prose):
         return None
-    if any(_COMMAND_START.match(line.lstrip()) for line in text.splitlines()):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if any(_COMMAND_START.match(line) for line in lines):
         return None
-    # Check every line for commands or private material, but only copy the first
-    # subject. Brackets, quotes and ordinary formatting are not part of the title.
-    if any(not char.isalpha() and char not in "0123456789 ,.!?'’:-()“”\"" for char in prose):
+    # Allow percentages and spaced arithmetic in supporting text, not assignments,
+    # phone numbers, command switches or arbitrary punctuation in a sidebar title.
+    plain = re.sub(r"(?<=\d)%|(?<= )[+=](?= )", " ", prose)
+    if any(not char.isalpha() and char not in "0123456789 ,.!?'’:-()“”\"" for char in plain):
         return None
+    # Long pastes often put the actual request after several paragraphs of context.
+    # Never skip ahead to another message or inspect the assistant's reply.
+    if len(prose) > 512 and not _REQUEST.match(prose):
+        prose = next((line for line in lines if _REQUEST.match(line)), prose)
     prose = " ".join(re.sub(r'[()“”"]', ' ', prose).split())
-    subject = re.split(r"[?!:]|\.(?!\d)", _PROMPT.sub("", prose), maxsplit=1)[0].strip(" ,")
+    prose = _GERMAN_PROMPT.sub("", _PROMPT.sub("", prose))
+    subject = re.split(r"[?!:]|\.(?!\d)", prose, maxsplit=1)[0].strip(" ,")
     if sum(char.isdigit() for char in subject) > 4:
         return None
     words = subject.split()
@@ -75,6 +92,8 @@ def _short_title(text: str) -> str | None:
     # words we would display here; the privacy checks above cover the whole input.
     words = words[:8]
     for word in words:
+        if "+" in word or "=" in word:
+            return None
         if len(word) > 20 or (word.isupper() and sum(c.isalpha() for c in word) > 6):
             return None
         if len(word) > 12 and not (word.islower() or word.istitle()):
@@ -181,13 +200,11 @@ class ConversationStore:
                                       (canonical_json(record), record["id"]))
 
     def _changed(self, record: dict, *, user_text: str | None = None) -> dict:
-        if user_text is not None and record.get("_title_pending"):
+        if user_text is not None and record.get("_title_pending") and _has_topic(user_text):
             # Only a greeting or a textless upload defers the decision. A blocked
             # prompt consumes the opportunity, as does a manual rename in update().
-            opener = user_text.strip()
-            if opener and not _GREETING.fullmatch(opener.rstrip(".,!?").strip()):
-                record.pop("_title_pending")
-                record["title"] = _short_title(user_text) or record["title"]
+            record.pop("_title_pending")
+            record["title"] = _short_title(user_text) or record["title"]
         record["rev"] += 1
         record["updated_at"] = now()
         self._write(record)
@@ -264,7 +281,7 @@ class ConversationStore:
                 record["temporary"] = True
             # Only newly created defaults opt in. Never infer eligibility from a legacy
             # title or a manual rename back to the default.
-            if title in {"Chat", "New chat"}:
+            if title in _DEFAULT_TITLES:
                 record["_title_pending"] = True
             db.execute("INSERT INTO desktop_conversations(id,record) VALUES (?,?)",
                        (record["id"], canonical_json(record)))
@@ -291,7 +308,20 @@ class ConversationStore:
                                     "stale_binding")
         return record
 
+    def _opening_title(self, id: str) -> str:
+        rows = self.store.connection.execute(
+            "SELECT text FROM desktop_messages WHERE conversation_id=? AND role='user' "
+            "ORDER BY position", (id,))
+        opener = next((row[0] for row in rows if _has_topic(row[0])), None)
+        title = _short_title(opener) if opener else None
+        if not title or title in _DEFAULT_TITLES:
+            raise ConversationError("bad_request", "Couldn't suggest a safe title from the "
+                                    "opening message. Use Rename to choose one.")
+        return title
+
     def update(self, id: str, expected_rev: int, **changes) -> dict:
+        if "generate_title" in changes and (changes["generate_title"] is not True or len(changes) != 1):
+            raise ConversationError("bad_request", "Generate title must be a separate action")
         if "title" in changes:
             changes["title"] = self._title(changes["title"], None)
         if "archived" in changes and type(changes["archived"]) is not bool:
@@ -300,6 +330,10 @@ class ConversationStore:
             raise ConversationError("bad_request", "Invalid parameter: temporary")
         with domain_transaction(self.store):
             record = self._revision(id, expected_rev)
+            if "generate_title" in changes:
+                if record["title"] not in _DEFAULT_TITLES:
+                    raise ConversationError("bad_request", "This conversation already has a title")
+                changes["title"] = self._opening_title(id)
             if "title" in changes:
                 record.pop("_title_pending", None)
                 record["title"] = changes["title"]
@@ -372,7 +406,8 @@ class ConversationStore:
             "conversations.create": (self.create,
                                      ("title", "parent_id", "from_message_id", "temporary"), ()),
             "conversations.update": (self.update,
-                                     ("id", "expected_rev", "title", "archived", "temporary"),
+                                     ("id", "expected_rev", "title", "archived", "temporary",
+                                      "generate_title"),
                                      ("id", "expected_rev")),
             "conversations.delete": (self.delete, ("id", "expected_rev", "temporary_only"),
                                      ("id", "expected_rev")),

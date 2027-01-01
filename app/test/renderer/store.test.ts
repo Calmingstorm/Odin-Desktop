@@ -695,6 +695,14 @@ describe('conversation management', () => {
     expect(store.state.notice).toMatch(/changed elsewhere/)
   })
 
+  it('asks the engine to generate the title without resending the transcript', async () => {
+    await start()
+    bridge.control.updateResult = { ok: true, result: { conversation: { ...CONVERSATION, rev: 2, title: 'Quarterly results' } } }
+    expect(await store.renameConversation('c1', null)).toBe(true)
+    expect(bridge.calls.update[0]).toEqual({ command_id: expect.any(String), id: 'c1', expected_rev: 1, generate_title: true })
+    expect(store.state.conversations[0]!.title).toBe('Quarterly results')
+  })
+
   it('moves to another conversation when the open one is deleted elsewhere', async () => {
     bridge.control.list = [
       { ...CONVERSATION, activity: { running: null, queued: [] } },

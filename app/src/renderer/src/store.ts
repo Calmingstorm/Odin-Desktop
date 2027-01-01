@@ -752,12 +752,15 @@ async function refreshConversations(): Promise<void> {
   applyList(listed.result.items, Number(listed.result.watermark) || 0, generation)
 }
 
-export async function renameConversation(id: string, title: string): Promise<boolean> {
+export async function renameConversation(id: string, title: string | null): Promise<boolean> {
   const conversation = conversationById(id)
   if (!conversation) return false
+  // Only an explicit Generate title action passes null. Never send message text
+  // across the bridge: the engine can read the original even in a paged chat.
+  const change = title === null ? { generate_title: true as const } : { title }
   const answer = await conversationCommand(
     id,
-    (command_id) => odin.updateConversation({ command_id, id, expected_rev: conversation.rev, title }),
+    (command_id) => odin.updateConversation({ command_id, id, expected_rev: conversation.rev, ...change }),
     settleConversation
   )
   return Boolean(answer?.ok)

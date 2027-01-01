@@ -195,7 +195,8 @@ def validate_params(method: str, params: object) -> dict | None:
         "events.subscribe": {"after": (str, type(None))},
         "conversations.create": {"title": str, "parent_id": (str, type(None)),
                                  "from_message_id": (str, type(None)), "temporary": bool},
-        "conversations.update": {"title": str, "archived": bool, "temporary": bool},
+        "conversations.update": {"title": str, "archived": bool, "temporary": bool,
+                                 "generate_title": bool},
         "conversations.delete": {"temporary_only": bool},
         "messages.list": {"before": (str, type(None))},
         "conversation.snapshot": {"limit": int},
@@ -210,6 +211,9 @@ def validate_params(method: str, params: object) -> dict | None:
                 return failure("bad_request", f"Invalid parameter: {key}")
     if method == "conversations.update" and params.get("temporary", False) is not False:
         return failure("bad_request", "Invalid parameter: temporary")
+    if method == "conversations.update" and "generate_title" in params:
+        if params["generate_title"] is not True or {"title", "archived", "temporary"} & params.keys():
+            return failure("bad_request", "Generate title must be a separate action")
     if method == "conversations.delete" and params.get("temporary_only", True) is not True:
         return failure("bad_request", "Invalid parameter: temporary_only")
     if method in {"messages.list", "conversation.snapshot"} and "limit" in params:

@@ -12,11 +12,14 @@
    history and draft. Several conversations can progress independently; requests
    within one are serialized.
 
-Odin suggests a short title locally from the opening message. If you start with
-just a greeting or an attachment without text, it waits for a topic. It can leave
-the default title in place for commands, sensitive text or other messages it
-can't safely shorten. Use **⋯ → Rename** to choose your own title. Odin won't
-replace it, even if you rename the conversation to **New chat**.
+Odin names new chats locally from the opening message, including long pastes.
+If you start with just a greeting or an attachment without text, it waits for
+a topic. It leaves commands, sensitive text and messages it can't safely
+shorten out of the sidebar title. No extra model request is made.
+
+For an existing **New chat** or **Chat**, choose **⋯ → Generate title** to try
+again using the original opening message. Use **⋯ → Rename** to choose your
+own title. Odin won't automatically replace a manual title, even **New chat**.
 
 **Message** starts at one line and grows with wrapping and inserted newlines up
 to eight visible lines, then scrolls internally. At high zoom or in a short window,

@@ -20,6 +20,14 @@ import {
 const uuid = '0b6f1c1e-9a3e-4a8e-9d43-2f1f0c7d5a10'
 
 describe('bridge request validation', () => {
+  it('accepts title generation only as an explicit revision-bound change', () => {
+    const generate = { command_id: uuid, id: 'c1', expected_rev: 5, generate_title: true }
+    expect(updateConversationSchema.parse(generate)).toEqual(generate)
+    for (const other of [{ generate_title: false }, { generate_title: 1 }, { title: 'Other' }, { archived: false }, { temporary: false }]) {
+      expect(updateConversationSchema.safeParse({ ...generate, ...other }).success).toBe(false)
+    }
+  })
+
   it('only creates temporary chats explicitly and separates cleanup from reset', () => {
     const create = { command_id: uuid, title: 'New chat' }
     const target = { command_id: uuid, id: 'c1', expected_rev: 1 }
