@@ -230,7 +230,11 @@ describe('scrolling to the latest messages', () => {
     expect(mounted.root.textContent()).toContain('1 follow-up queued')
     expect(mounted.root.textContent()).not.toContain('Added to Odin’s context')
     expect(mounted.root.textContent()).toContain('Steer consumed')
-    expect(mounted.root.textContent()).toContain('Waiting for the next checkpoint: Receipt detail')
+    expect(mounted.root.textContent()).toContain('waiting for Odin to read it: Receipt detail')
+    const { activePersonality } = await import('../../src/renderer/src/assistant-name')
+    activePersonality.value = { preset: 'custom', custom_name: 'Freya', presets: {} } as NonNullable<typeof activePersonality.value>
+    await flush()
+    expect(mounted.root.textContent()).toContain('waiting for Freya to read it: Receipt detail')
     const pending = mounted.root.findAll(node => String(node.props.class).includes('awaiting-steer'))
     expect(pending).toHaveLength(1)
     expect(pending[0]!.textContent()).toContain('Steer queued')

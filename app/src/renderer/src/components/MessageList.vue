@@ -174,7 +174,7 @@ const steerText: Record<string, string> = {
   sending: 'sending…',
   'awaiting-receipt': 'sent, waiting for confirmation',
   unknown: 'outcome unknown; it will not be sent again',
-  queued: 'Waiting for the next checkpoint',
+  get queued() { return `waiting for ${assistantName()} to read it` },
   closed: 'not used: the task ended first',
   stale_binding: 'not used: a different task was running',
   'not-delivered': 'not delivered'
