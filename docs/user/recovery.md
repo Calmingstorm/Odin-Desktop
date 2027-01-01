@@ -70,7 +70,7 @@ Use [First run](first-run.md#recover-the-keyring) for keyring recovery. Skills a
 MCP management and retained computer status are supported; see
 [Settings](settings.md#skills-and-mcp-servers) for their controls. **Unavailable**
 still means a service cannot currently be used, not that there are no records or
-a clean bill of health. For a background item, use **Work → Refresh** on the rail
+a clean bill of health. For a background item, use **Work → Refresh** in the sidebar
 and the original schedule's **Runs** in **Scheduled and running work**. Refresh
 and Runs read existing records; Run now executes. An uncertain run remains fenced
 across restart and failure-counter reset. Ordinary missed actions after sleep

@@ -1,6 +1,6 @@
 # Settings
 
-Open **Settings** from the left icon rail or press **Ctrl+,** (**⌘,** on macOS). Choose a section
+Open **Settings** at the bottom of the sidebar or press **Ctrl+,** (**⌘,** on macOS). Choose a section
 in the settings navigation, then **Back to chat** to leave. A chat setup invitation
 or provider-attention notice can open **Models and providers**; the invitation
 can also open **General** for startup and notifications.
@@ -85,9 +85,15 @@ in **Data and privacy**; detailed policies are in More options or Advanced setti
 History, memory and documents may become provider request context. They are not
 a model-training job performed by Desktop, nor a local-only privacy guarantee.
 
-Under **Conversations**, **Live updates** controls whether Odin generates progress
-notes across chats. **Show updates while working** controls whether this device
-previews them without opening the activity list. It does not enable generation.
+Under **Conversations**:
+
+- **Enter while Odin is working** sets whether Enter steers the current task or
+  queues a follow-up. **Ctrl+Enter** (**⌘Enter** on macOS) does the other.
+- **Live updates** controls whether Odin generates progress notes across chats.
+  **Show updates while working** controls whether you see them without opening
+  the activity list. It does not enable generation.
+- **Working captions** are the phrases shown while Odin works, one per line.
+  Clear the box to show only the star.
 
 ### About and support
 
@@ -114,14 +120,17 @@ every desktop, compositor, scale or monitor setup.
 ## Themes
 
 Choose a palette for the current light or dark mode. **System** follows the
-desktop. Each mode remembers its own choice. Select **Odin** to restore the
-original appearance for that mode without deleting any custom themes.
+desktop. Each mode remembers its own choice. Select **Odin** to return to the
+standard look for that mode without deleting any custom themes. **Raven Regrets**
+has the colors of version 1.14 and earlier.
 
 Choose **Design a theme** to copy the selected palette. The preview updates as
 you change colors, text, syntax highlighting, spacing, corners and reading width.
 Name it, resolve any contrast warnings, then choose **Save & apply**. **Reset edits**
 returns to the starting values; **Cancel** discards your draft. Saved custom themes
-can be edited, copied and deleted. These preferences stay on this device.
+can be edited, copied and deleted.
+
+Themes are saved with your profile, like your folders, pins and working captions.
 
 ## Models and providers
 
@@ -444,7 +453,7 @@ command can keep running on that PC.
 
 ## Scheduled and running work
 
-Open the rail's **Work** button for the running-work column beside chat. Open
+Choose **Work** in the sidebar for the running-work column beside chat. Open
 **Settings → Work** for saved schedules and their **Runs**.
 **New schedule**, **Pause/Resume**, **Run now**, **Edit** and **Delete…** have
 different effects: Run now executes; Runs only reads history. Unknown runs must

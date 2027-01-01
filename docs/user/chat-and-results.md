@@ -3,22 +3,30 @@
 ## Start a conversation
 
 1. Open Odin and complete [First run](first-run.md).
-2. Choose **New chat** in the sidebar. Visiting Home to check **While you were
-   away** doesn't create a conversation. Type in **Message**, then choose **Send**
-   or press **Enter** to start one. **Shift+Enter** inserts a newline.
+2. Choose **New chat** in the sidebar to open the start page. Type in **Message**,
+   then choose **Send** or press **Enter**. The conversation starts with that
+   message. **Shift+Enter** inserts a newline.
 3. Watch the pending message and task state. Sending is not task completion.
    Replies shown as answers are committed replies, not unfinished model drafts.
 4. Choose **New chat** for another topic. Each conversation has its own
    history and draft. Several conversations can progress independently; requests
    within one are serialized.
 
-Odin names new chats locally from the opening message, including long pastes.
-If you start with just a greeting or an attachment without text, it waits for
-a topic. It leaves commands, sensitive text and messages it can't safely
-shorten out of the sidebar title. No extra model request is made.
+A first message you haven't sent is kept, also when you close the app. There is
+one, whichever folder you start from. **New chat** brings it back.
+
+The app opens on your latest conversation. If replies arrived while you were
+away, or a first message is still unsent, it opens on the start page instead.
+**While you were away** lists the conversations with unread replies and the ones
+Odin is working in. Choose one to open it, or **Mark all as read**.
+
+Odin names a new conversation after its first topic, on your computer and
+without an extra model request. A greeting, a thank-you or a file without text
+waits for a topic. A pasted log or code gets a plain title such as **Pasted log**.
+Passwords and keys it recognizes stay out of the title.
 
 For an existing **New chat** or **Chat**, choose **⋯ → Generate title** to try
-again using the original opening message. Use **⋯ → Rename** to choose your
+again using the original opening message. Use **⋯ → Rename…** to choose your
 own title. Odin won't automatically replace a manual title, even **New chat**.
 
 **Message** starts at one line and grows with wrapping and inserted newlines up
@@ -30,9 +38,11 @@ Resizing changes the draft's layout, not its text or the selected conversation.
 Open the model button in the composer. Click the model name to search the list,
 or use the effort slider if available. Choose **Save** to change the model for all
 chats. **Cancel** or Escape leaves the saved choice alone. The header shows the
-connection to the local engine, actionable warnings and **Codex usage**. An account
-with only a weekly allowance has no extra empty quota row. Open the corresponding
-header control for a full report. Connected does not mean a request succeeded.
+connection to the local engine and **Usage**. When something needs attention, the
+first warning takes the place of **Connected**, with the number of others beside
+it. An account with only a weekly allowance has no extra empty quota row. Open the
+corresponding header control for a full report. Connected does not mean a request
+succeeded.
 
 **OpenAI is busy. Trying again in …** means OpenAI asked Odin to wait, not
 that your account's allowance is used up. For a chat, Odin tries another ready
@@ -40,11 +50,24 @@ account for that request if possible. Otherwise the countdown shows when Odin
 will try again, within the request's time limit (five minutes by default).
 There's no need to send the message again. **Stop** cancels the wait.
 
-The conversation **Actions** menu offers rename, archive, reset context, delete
-and notification mute. **Show archived** reveals archived rows; archiving is not
-deletion. Read the confirmation before resetting context or deleting history.
+The conversation **Actions** menu (**⋯**) offers rename, archive, reset context,
+pin, folders, delete and notification mute. **Show archived** reveals archived
+rows; archiving is not deletion. Read the confirmation before resetting context
+or deleting history.
 **Thread from here** starts a child conversation with context through that point,
 not a continuously updated copy of its parent.
+
+## Sort conversations into folders
+
+Choose the plus button beside **Folders** in the sidebar and name the folder. Drag
+a conversation onto it, or choose **⋯ → Move to …**. **Move to Recent** takes it
+out again. **New chat here** inside an open folder starts a conversation there.
+
+The folder's own **⋯** changes its color or name. **Ungroup** removes the folder
+and keeps its conversations. A closed folder shows how many replies inside are
+unread, or a dot while Odin works in one of its conversations.
+
+**⋯ → Pin chat** keeps a conversation at the top, under **Pinned**.
 
 ## Attach a file or request knowledge retention
 
@@ -146,8 +169,8 @@ conversation.
 While a conversation runs:
 
 - **Steer the current task** sends text guidance to its next safe boundary. The
-  message is muted while waiting. The checkpoint label disappears when read;
-  an unsuccessful or uncertain delivery keeps its explanation.
+  message is muted and marked **waiting for Odin to read it** until he has. An
+  unsuccessful or uncertain delivery keeps its explanation.
 - **Queue a follow-up** submits a later request without rewriting the current one.
 - **Stop**, or **Ctrl+.** (**⌘.** on macOS) in Message, asks the current request to stop. Completed
   effects remain completed; stopping does not undo a file write or remote action.
@@ -188,7 +211,8 @@ waits for it, also after you leave the chat and come back, so nothing goes twice
   independent copy at the destination you choose.
 - Expand the summary before a reply to inspect activity. Consecutive calls of the
   same tool are grouped. Expand a group, then choose a call for its arguments and
-  output. Progress notes and steering messages keep their place. Receipts remain
+  output. If Odin can use more than one computer, each step names the ones it ran
+  on. Progress notes and steering messages keep their place. Receipts remain
   inspectable even when a stopped or failed request has no answer. **Load more**
   reads retained evidence, not another execution. Binary evidence is a file, not
   decoded prose.
@@ -219,9 +243,11 @@ the underlying report or full evidence is still available.
 
 ## Find earlier messages
 
-Choose **Search** or press **Ctrl+Shift+F** (**⇧⌘F** on macOS). Open a hit to view its surrounding
-history. **Back to latest** returns to current messages. Loading history and
-reading retained output are read operations, not a rerun.
+Choose **Search chats** or press **Ctrl+K** or **Ctrl+Shift+F** (**⌘K** or **⇧⌘F** on
+macOS). Choose a folder in the search window to search only its conversations;
+choose its name above the results to search all of them again. Open a hit to view
+its surrounding history. **Back to latest** returns to current messages. Loading
+history and reading retained output are read operations, not a rerun.
 
 Model context can be compacted or reset without deleting the visible transcript.
 History retention and evidence availability are separate.

@@ -1,8 +1,8 @@
 # Desktop agent turn map
 
 **Queue creates another request. Steer supplies input to this one. Stop signals cancellation.**
-None of their command replies is a model response. This traces the `desktop/tool-activity`
-working tree, including its renderer and Desktop adapter changes, not the fixture core.
+None of their command replies is a model response. This traces the app and the real core,
+not the fixture core.
 
 ## From the composer to a worker
 
@@ -134,10 +134,8 @@ the foreground slot. `src/agents/manager.py:AgentManager.spawn` applies a per-co
 → `src/desktop/work.py` → `AgentManager.send` targets that agent's inbox, which can wake its
 child wait. Chat steering does not. Autonomous loops use `ToolLoopRunner.run_autonomous`.
 
-At inspection `HEAD`, `origin/master` (Uncraftbar/Odin-Desktop) and local `upstream/master`
-(Calmingstorm/Odin-Desktop) pointed to `22140674`. No fetch implied. **Calmingstorm/Odin** is
-the separate engine source: `maintenance/baseline.md` pins 4.13.0; `CHANGELOG.md` records later
-ports through 4.46.1. Follow [maintenance](maintenance.md), not a directory replacement.
+**Calmingstorm/Odin** is the separate engine source: `maintenance/baseline.md` pins 4.13.0 and
+`CHANGELOG.md` records later ports. Follow [maintenance](maintenance.md), not a directory replacement.
 Keep presentation in `app/` and `src/desktop/`; compare retained runner and durability changes
 separately. Check [protocol](protocol.md), `tests/test_desktop_requests.py`,
 `tests/test_desktop_control_core.py`, `tests/test_chat_steering_{runtime,resume,notifications}.py`
