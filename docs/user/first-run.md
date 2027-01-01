@@ -15,8 +15,11 @@ chat shows **Sign in to start chatting**:
    and the message box takes focus. Signing in alone is not readiness: if the
    banner reports **Saved, not effective yet**, read its reason.
 3. **Stop waiting** cancels the wait. **Use another provider** opens **Settings →
-   Models and providers** at **Providers**; **Import from Odin** opens the importer
-   in **General**.
+   Models and providers** at **Providers**.
+
+**Already use Odin?** The line below the buttons opens **Import from Odin** in
+**Settings → General**. It brings over memory, skills and settings, never your
+ChatGPT login: Odin Desktop always signs in on its own.
 
 **Set up later** is offered while no sign-in is waiting; choose **Stop waiting**
 first. After it, a note by the message box says setup isn't finished and offers

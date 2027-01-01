@@ -117,7 +117,6 @@ async function retry(): Promise<void> {
       <template v-if="signIn">
         <button v-if="!waiting" class="primary" data-testid="first-run-sign-in" :disabled="settings.codex.beginning" @click="signInHere">Sign in with ChatGPT</button>
         <button class="ghost" data-testid="first-run-other-provider" @click="openSettings('models', 'providers')">Use another provider</button>
-        <button class="ghost" data-testid="first-run-import" @click="openSettings('general', 'importer')">Import from Odin</button>
       </template>
       <template v-else>
         <button class="ghost" data-testid="first-run-models" @click="openSettings('models')">Open Models and providers</button>
@@ -128,5 +127,7 @@ async function retry(): Promise<void> {
       <!-- Stop waiting first: dismissing must not leave a sign-in polling out of sight. -->
       <button v-if="props.dismissible && invitation && !operational && !keyringFailed" class="ghost" data-testid="first-run-later" :disabled="dismissing || waiting" @click="later">Set up later</button>
     </div>
+    <!-- Not a way to sign in, so it stands apart from the buttons above and says so. -->
+    <p v-if="signIn" class="first-run-import">Already use Odin? <button data-testid="first-run-import" @click="openSettings('general', 'importer')">Bring over its memory, skills and settings.</button> Your ChatGPT login isn’t copied.</p>
   </section>
 </template>

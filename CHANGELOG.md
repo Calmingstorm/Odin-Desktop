@@ -31,6 +31,8 @@ built by [Uncraftbar](https://github.com/Uncraftbar).
 - **Small windows.** The chat list makes room while Work is open. In a narrow window Work covers the chat until you
   close it.
 - **Live updates.** The switch is now only in Settings → General, no longer in the top bar.
+- **Import from Odin.** It now stands apart from the sign-in buttons and says what it always did: your ChatGPT login
+  isn't copied.
 
 ## [1.14.1]
 
