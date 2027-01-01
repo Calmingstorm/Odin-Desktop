@@ -19,6 +19,7 @@ from ..tools.execution_outcome import ToolFailure, is_tool_failure
 from ..web.api._agent_display import agent_display_policy
 from .agent_thread import agent_preview, agent_thread
 from .commands import canonical_json, response_error
+from .protocol import MAX_FRAME
 
 WORK_COLUMNS = {"kind", "id", "manager_generation", "record"}
 KINDS = frozenset({"agent", "task", "workflow", "loop", "process", "schedule"})
@@ -62,6 +63,34 @@ def _ended_unknown(record) -> bool:
 
 def _get(item, key, default=None):
     return item.get(key, default) if isinstance(item, Mapping) else getattr(item, key, default)
+
+
+def _retained_thread(thread):
+    # 1.14.1 returns the complete work records in a single work.list frame.
+    # Keep a quarter of that frame for the cards and other kinds of work.
+    # Count wire bytes, not characters or the journal's ASCII-escaped JSON.
+    def size(value):
+        return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+
+    limit = MAX_FRAME * 3 // (4 * KEEP_FINISHED)
+    if size(thread) <= limit:
+        return thread
+    saved = dict(thread, partial=True, rows=[])
+    if size(saved) > limit // 4:
+        saved["goal"] = saved["goal"][:2000] + "… [shortened]"
+    remaining = limit - size(saved)
+    for row in reversed(thread["rows"]):
+        if size(row) + 1 > remaining:
+            if row["kind"] not in ("error", "result"):
+                break
+            row = dict(row, text=row["text"][:4000] + "… [shortened]")
+        cost = size(row) + 1
+        if cost > remaining:
+            break
+        saved["rows"].append(row)
+        remaining -= cost
+    saved["rows"].reverse()
+    return saved
 
 
 def _card(record):
@@ -391,7 +420,7 @@ class WorkService:
                     # Capture once, after the last callback, not every time
                     # some other work item changes. Never block settlement on UI.
                     try:
-                        result["_thread"] = agent_thread(connection, result, item)
+                        result["_thread"] = _retained_thread(agent_thread(connection, result, item))
                     except Exception:
                         result["_thread"] = {"partial": True, "goal": "", "rows": []}
                 connection.execute("UPDATE desktop_work SET record=? WHERE kind=? AND id=? "

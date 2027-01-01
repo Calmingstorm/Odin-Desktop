@@ -4,6 +4,8 @@ import json
 import pytest
 
 from src.agents.manager import AgentState
+from src.desktop.protocol import encode_frame
+from src.desktop.work import KEEP_FINISHED
 from src.discord.background_task import BackgroundTask
 from src.llm.tool_history import assistant_content
 from tests.test_desktop_work import _controls, agent, bound
@@ -35,6 +37,23 @@ def test_completion_feedback_marks_only_its_answer_and_stays_private(work):
     rows = read(service, card)["thread"]["rows"]
     assert rows[:-1] == thread["rows"]
     assert rows[-1]["kind"] == "result" and "sent_back" not in rows[-1]
+
+
+def test_retained_agents_fit_the_previous_versions_unfiltered_work_list(work):
+    service, parent, _ = work
+    item = agent(service, parent)
+    card = service.register('agent', 'a', parent)
+    item.messages = [{'role': 'assistant', 'content': str(i) + 'x' * 7700} for i in range(15)]
+    item.result = 'Final result ' + '界' * 12000
+    item.transition(AgentState.COMPLETED)
+    service.list()
+    service.agents._agents.clear()
+    # 1.14.1 returns every field of each retained work record in one IPC frame.
+    record = json.loads(service.store.connection.execute('SELECT record FROM desktop_work').fetchone()[0])
+    encode_frame({'t': 'res', 'result': {'items': [record] * KEEP_FINISHED}})
+    saved = read(service, card)['thread']
+    assert saved['partial'] and saved['rows'][-1]['text'] == item.result
+    assert saved['rows'][-2]['text'].startswith('14x')
 
 
 def test_selective_projection_and_durable_terminal_thread(work):
