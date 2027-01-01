@@ -132,7 +132,11 @@ describe('U7: clean Work cards', () => {
         const calls = vi.mocked(window.odin.workList).mock.calls.length
         await vi.advanceTimersByTimeAsync(1500)
         expect(window.odin.workList).toHaveBeenCalledTimes(calls + 1)
-        await view.root.named('Inspect agent: Inspect disks').fire('click')
+        const inspect = view.root.findAll(n => n.props.class === 'agent-row')[0]!
+        expect(inspect.props['aria-label']).toBeUndefined()
+        expect(inspect.props['aria-describedby']).toBeUndefined()
+        expect(inspect.textContent()).toMatch(/^Inspect disks.*Running.*· Inspect agent$/)
+        await inspect.fire('click')
         await flush()
         expect(view.root.textContent()).toContain('Parent chat · Disk chat')
         expect(view.root.find('textarea')?.props['aria-label']).toBe('Steer agent: Inspect disks')
@@ -154,7 +158,7 @@ describe('U7: clean Work cards', () => {
         panelCards = cards
         await view.root.findAll(node => node.tag === 'button' && node.textContent().startsWith('Agents'))[0]!.fire('click')
         await flush()
-        expect(view.root.named('Inspect agent: Inspect disks')).toBeDefined()
+        expect(view.root.findAll(n => n.props.class === 'agent-row')).toHaveLength(1)
       } else {
         expect(cards.filter(text => !text.includes('Inspect disks'))).toEqual(panelCards)
         await view.root.named('Steer agent: Inspect disks').fire('click')

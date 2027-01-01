@@ -45,6 +45,18 @@ async function unfold(): Promise<void> {
 afterEach(() => mounted.unmount())
 
 describe('retained tool details', () => {
+  it('names the disclosure from the displayed summary and current counts, in order', async () => {
+    mounted.unmount()
+    const component = (await import('../../src/renderer/src/components/ToolActivity.vue')).default
+    const entries = reactive<ToolEntry[]>([{ invocation_id: 'one', tool: 'echo', summary: 'echo 60 characters' }])
+    mounted = mount(component, { entries, requestId: 'request', live: true })
+    const button = mounted.root.findAll(n => n.props.class === 'tools-toggle')[0]!
+    expect(button.props['aria-label']).toBeUndefined()
+    expect(button.textContent()).toMatch(/^echo 60 characters\s*1 running\s*· Tool activity$/)
+    entries.push({ ...entry, outcome: 'failure' }); await flush()
+    expect(button.textContent()).toMatch(/^1 other action · 1 command\s*1 running\s*1 failed or uncertain\s*· Tool activity$/)
+  })
+
   it('shows the tool name only once when the summary repeats it', () => {
     const row = mounted.root.findAll((node) => node.props.class === 'tool-row')[0]!
     expect(row.textContent().match(/run_command/g)).toHaveLength(1)

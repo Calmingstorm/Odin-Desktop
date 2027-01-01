@@ -192,10 +192,11 @@ function until(iso: string): string {
   <div v-if="rows.length" class="tools">
     <p class="tool-announcement" role="status" aria-atomic="true">{{ notice }}</p>
     <button class="tools-toggle" :aria-expanded="open" :aria-controls="open ? `${uid}-calls` : undefined"
-      :title="count" :aria-label="`${count}: Tool activity${running ? `, ${running} running` : ''}${failed ? `, ${failed} failed or uncertain` : ''}`" @click="open ? reset() : open = true">
+      :title="count" @click="open ? reset() : open = true">
       <span class="disclosure" aria-hidden="true"></span>{{ summary }}
       <span v-if="running" class="active-count">{{ running }} running</span>
       <span v-if="failed" class="uncertain-count">{{ failed }} failed or uncertain</span>
+      <span class="sr-only"> · Tool activity</span>
     </button>
     <!-- A manual inspection stays open. Only the automatic live preview folds away. -->
     <div v-if="!open && live && revealUpdates && updates.length" class="live-notes">

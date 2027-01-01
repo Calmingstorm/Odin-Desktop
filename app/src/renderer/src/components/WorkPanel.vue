@@ -143,14 +143,15 @@ onBeforeUnmount(() => {
               <small v-else>{{ group.agents.length }} {{ group.agents.length === 1 ? 'agent' : 'agents' }}</small>
             </button>
             <template v-if="!closed.has(group.cid)">
-              <button v-for="item of group.agents" :key="item.id" class="agent-row" :data-agent="item.id" :aria-label="`Inspect agent: ${item.title}`" :aria-describedby="`agent-meta-${item.id}`" @click="work.selected = item.id">
+              <button v-for="item of group.agents" :key="item.id" class="agent-row" :data-agent="item.id" @click="work.selected = item.id">
                 <AgentMark :title="item.title" />
-                <span :id="`agent-meta-${item.id}`" class="agent-summary">
+                <span class="agent-summary">
                   <span class="agent-title"><strong>{{ item.title }}</strong><time>{{ elapsed(item, now) }}</time><Icon name="chevron" :size="13" /></span>
                   <span v-if="preview(item)" class="agent-description">{{ preview(item) }}</span>
                   <span class="agent-stats"><span :class="['agent-state', { active: isActive(item), done: status(item, now) === 'Finished', attention: status(item, now) === 'Needs attention' }]">
                     <i v-if="isActive(item)" class="agent-spin" /><Icon v-else :name="status(item, now) === 'Finished' ? 'check' : 'info'" :size="14" />{{ status(item, now) }}
                   </span><span v-if="typeof metadata(item).tool_count === 'number'">· &nbsp;{{ metadata(item).tool_count }} tool {{ metadata(item).tool_count === 1 ? 'call' : 'calls' }}</span></span>
+                  <span class="sr-only"> · Inspect agent</span>
                 </span>
               </button>
             </template>
