@@ -418,6 +418,7 @@ class CoreService:
         deps = self.engine.deps
         self.side_chats = SideChats(deps.llm_gateway, owner=self.authority.owner_id,
                                     transcript=self.transcript,
+                                    restore_prompt=self.engine.runner.side_chat_prompt,
                                     authorized=self.permissions.is_owner,
                                     current=self.requests.context_is_current,
                                     refresh_prompt=self.engine.runner._refresh_learned_prompt)

@@ -18,7 +18,7 @@ from ..audio.listener import has_audio
 from ..discord.llm_gateway import LLMServingIdentity
 from ..discord.response_guards import scrub_response_secrets
 from ..discord.tool_loop import build_assistant_content
-from ..llm.cache_session import bind_session, current_session_id
+from ..llm.cache_session import bind_session, current_session_id, new_session_id
 from ..llm.errors import LLMContextLengthError, LLMRequestError
 from .conversations import ConversationError, _short_title, domain_transaction, now, require_string
 
@@ -85,25 +85,53 @@ def _draft(text):
     return None
 
 
-def _parent_text(transcript, cid, limit):
-    # Never look through a context reset, even for an old turn that finished
-    # after the reset. Keep only the public text, not artifacts or tool output.
+def _parent_rows(transcript, cid, limit, *, history=False, probe=False):
+    # Same lineage as the main session. A submission gets its request-context
+    # row when execution starts, not when it is queued. A late reply to an old
+    # request does not become current just because it arrived after a reset.
+    # Read newest first and only text; never reload files, tool payloads or media.
+    width = 0 if probe else (32000 if history else 4000)
     with domain_transaction(transcript.store) as db:
         epoch = transcript.conversations._row(cid)['context_position']
-        rows = db.execute('''SELECT m.role, substr(m.text,1,4001) FROM desktop_messages m
+        rows = db.execute('''SELECT m.role, substr(m.text,1,?) FROM desktop_messages m
             LEFT JOIN desktop_request_context c ON c.conversation_id=m.conversation_id
             AND c.request_id=json_extract(m.record,'$.request_id')
-            WHERE m.conversation_id=? AND m.position>? AND (c.request_id IS NULL OR c.context_position=?)
-            ORDER BY m.position DESC LIMIT ?''', (cid, epoch, epoch, limit))
-        items, remaining = [], 12000
-        for role, text in rows:
-            take = min(remaining, 4000)
+            WHERE m.conversation_id=? AND m.position>? AND (NOT ? OR m.role IN ('user','assistant'))
+            AND (json_extract(m.record,'$.request_id') IS NULL OR c.context_position=?)
+            AND length(m.text)>0 ORDER BY m.position DESC LIMIT ?''',
+            (width + 1, cid, epoch, history, epoch, limit))
+        items, remaining = [], 32000 if history else 12000
+
+        def append(role, text):
+            nonlocal remaining
+            take = min(remaining, width)
             items.append({'role': role, 'text': scrub_response_secrets(text[:take]) +
                           ('… [truncated]' if len(text) > take else '')})
             remaining -= min(len(text), take)
+
+        for role, text in rows:
+            if probe:
+                return True
+            append(role, text)
             if not remaining:
                 break
-    return json.dumps({'recent_parent_messages': items[::-1]}, ensure_ascii=False)
+        # A fork owns a frozen copy, not a link to the parent's latest content.
+        if history and not epoch and remaining and len(items) < limit:
+            for role, text in db.execute('''SELECT json_extract(record,'$.role'),
+                    substr(json_extract(record,'$.text'),1,?) FROM desktop_inheritance
+                    WHERE conversation_id=? AND json_extract(record,'$.role') IN ('user','assistant')
+                    AND length(json_extract(record,'$.text'))>0 ORDER BY ordinal DESC LIMIT ?''',
+                    (width + 1, cid, limit - len(items))):
+                if probe:
+                    return True
+                append(role, text)
+                if not remaining:
+                    break
+    return False if probe else items[::-1]
+
+
+def _parent_text(transcript, cid, limit):
+    return json.dumps({'recent_parent_messages': _parent_rows(transcript, cid, limit)}, ensure_ascii=False)
 
 
 def _usage(reply):
@@ -142,10 +170,12 @@ def _validate(params):
 
 
 class SideChats:
-    def __init__(self, gateway, *, owner, authorized, current, refresh_prompt, transcript=None):
+    def __init__(self, gateway, *, owner, authorized, current, refresh_prompt, transcript=None,
+                 restore_prompt=None):
         self.gateway, self.owner = gateway, owner
         self.authorized, self.current, self.refresh_prompt = authorized, current, refresh_prompt
         self.transcript = transcript
+        self.restore_prompt = restore_prompt
         self.latest: OrderedDict[str, _Prefix] = OrderedDict()
         self.threads: dict[str, _Thread] = {}
         self.jobs: set[asyncio.Task] = set()
@@ -176,14 +206,20 @@ class SideChats:
                               default=str).encode('utf-8'))
         if size > _MAX_CONTEXT:
             return
-        pinned = {thread.prefix for thread in self.threads.values()}
-        if size + sum(p.size for p in pinned) > _POOL:
+        if not self._reserve(size):
             return
-        while self.latest and (len(self.latest) >= 12 or
-                sum(p.size for p in pinned.union(self.latest.values())) + size > _POOL):
+        while len(self.latest) >= 12:
             self.latest.popitem(last=False)
         self.latest[cid] = _Prefix(message.request_id, serving, current_session_id(),
                                    system, deepcopy(st.messages), deepcopy(tools), size)
+
+    def _reserve(self, size):
+        pinned = {thread.prefix for thread in self.threads.values()}
+        if size + sum(p.size for p in pinned) > _POOL:
+            return False
+        while self.latest and sum(p.size for p in pinned.union(self.latest.values())) + size > _POOL:
+            self.latest.popitem(last=False)
+        return True
 
     def finished(self, message, text):
         # Only the main answer accepted by the response guards. Pending tool
@@ -201,6 +237,26 @@ class SideChats:
         serving = self.gateway.capture_serving_identity()
         return serving.client is prefix.serving.client and serving == prefix.serving
 
+    def _restore(self, cid):
+        # Only a NEW thread can start from saved text. Never send a pinned
+        # branch to a different provider or install this as a live main prefix.
+        serving = self.gateway.capture_serving_identity()
+        if not serving.client:
+            raise ConversationError('unavailable', 'Connect a model to start a side chat.')
+        rows = _parent_rows(self.transcript, cid, 160, history=True)
+        if not rows:
+            raise ConversationError('stale_binding', 'There are no main messages in the current context yet.')
+        messages = [{'role': row['role'], 'content': row['text']} for row in rows]
+        try:
+            system, tools = self.restore_prompt(cid, self.owner)
+            system = self.refresh_prompt(system, self.owner)
+            size = len(json.dumps([system, messages, tools]).encode('utf-8'))
+        except Exception:
+            raise ConversationError('unavailable', 'Could not prepare the saved conversation.') from None
+        if size > _MAX_CONTEXT or not self._reserve(size):
+            raise ConversationError('busy', 'Dismiss a side chat to make room for a new one.')
+        return _Prefix('', serving, new_session_id(), system, messages, deepcopy(tools), size)
+
     def handle(self, command_id, params, require_conversation):
         cid, action = _validate(params)
         if self.closed or not self.authorized(self.owner):
@@ -216,8 +272,18 @@ class SideChats:
             self.seen.add(command_id)
             self._apply(cid, action, params)
         latest = self.latest.get(cid)
-        return dict(available=self._active(latest), threads=[
-            t.public() for t in reversed(self.threads.values()) if t.cid == cid])
+        available = self._active(latest)
+        state = dict(available=available, threads=[
+            dict(t.public(), available=self._active(t.prefix))
+            for t in reversed(self.threads.values()) if t.cid == cid])
+        if not available and self.restore_prompt and self.transcript:
+            if not self.gateway.capture_serving_identity().client:
+                state['reason'] = 'Connect a model to start a side chat.'
+            elif _parent_rows(self.transcript, cid, 1, history=True, probe=True):
+                state['available'] = True
+            else:
+                state['reason'] = 'There are no main messages in the current context yet.'
+        return state
 
     def _apply(self, cid, action, params):
         thread = self.threads.get(params.get('id'))
@@ -233,9 +299,6 @@ class SideChats:
                 return
             if thread.task:
                 raise ConversationError('busy', 'Wait for this reply or stop it first.')
-        prefix = thread.prefix if thread else self.latest.get(cid)
-        if not self._active(prefix):
-            raise ConversationError('stale_binding', 'Start a new side chat after messaging the current model in main.')
         if len(self.jobs) >= 4:
             raise ConversationError('busy', 'Four side requests are already running.')
         text = params['text'].strip()
@@ -243,7 +306,14 @@ class SideChats:
             if (len(self.threads) >= 32 or
                     sum(t.cid == cid for t in self.threads.values()) >= _MAX_THREADS):
                 raise ConversationError('busy', 'Dismiss a side chat to make room for a new one.')
+            prefix = self.latest.get(cid)
+            if not self._active(prefix) and self.restore_prompt and self.transcript:
+                prefix = self._restore(cid)
+            if not self._active(prefix):
+                raise ConversationError('stale_binding', 'No current main context is available.')
             thread = _Thread(cid, prefix, _short_title(text) or 'Side discussion')
+        elif not self._active(thread.prefix):
+            raise ConversationError('stale_binding', 'The model changed. Start a new side chat.')
         msg = _message('user', text)
         if len(json.dumps([*thread.messages, msg])) > _MAX_HISTORY:
             raise ConversationError('busy', 'This side chat is full. Start another one.')

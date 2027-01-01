@@ -132,10 +132,10 @@ export async function openSideChats(question: string): Promise<boolean> {
   }
   // The bridge enforces context readiness atomically with ask. A refusal
   // keeps the entire slash command in its original draft via runBoxCommand.
-  session.overview = false
+  chooseSide(session, '')
   const accepted = await requestSide(session, 'ask', undefined, question)
   // On first open the mount read yields to admission. A refusal still needs
   // the current availability and any existing threads, not a blank panel.
-  if (!accepted && !session.snapshot && !session.pending && activeSession(session)) void requestSide(session, 'list')
+  if (!accepted && !session.pending && activeSession(session)) void requestSide(session, 'list')
   return accepted
 }

@@ -26,7 +26,8 @@ const draft = computed({
   set: (value: string) => session.value?.drafts.set(thread.value?.id ?? '', value)
 })
 const valid = (text: string) => !!text.trim() && text.trim().length <= MAX_SIDE_TEXT
-const canAsk = computed(() => ready.value && snapshot.value?.available && !busy.value && !thread.value?.running &&
+const available = computed(() => thread.value?.available ?? snapshot.value?.available)
+const canAsk = computed(() => ready.value && available.value && !busy.value && !thread.value?.running &&
   !report.value?.sending && (thread.value || !full.value) && valid(draft.value))
 const last = computed(() => thread.value?.messages.at(-1))
 const report = computed(() => last.value?.draft_to_main ? session.value?.reports.get(last.value.id) : undefined)
@@ -173,7 +174,7 @@ async function deliver(mode: ComposerMode): Promise<void> {
               </div>
             </div>
             <div ref="mirror" class="composer-measurement" aria-hidden="true" />
-            <p v-if="!snapshot.available" class="notice" role="status">Message the main chat first to start a side chat.</p>
+            <p v-if="!available && !session.error" class="notice" role="status">{{ thread ? 'The model changed. Start a new side chat.' : snapshot.reason || 'No main messages are available yet.' }}</p>
             <p v-else-if="!thread && full" class="notice">Delete a side chat to make room.</p>
             <p v-else-if="draft.trim().length > MAX_SIDE_TEXT" class="notice warn">Shorten your message to 16,000 characters.</p>
           </div>

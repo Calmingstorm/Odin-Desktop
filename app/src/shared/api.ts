@@ -88,9 +88,9 @@ export type SideMessage = Pick<Message, 'id' | 'created_at' | 'text'> & {
 }
 export type SideThread = {
   id: string; title: string; revision: number
-  running: boolean; error: string | null; messages: SideMessage[]
+  running: boolean; error: string | null; messages: SideMessage[]; available?: boolean
 }
-export type SideChatState = { available: boolean; threads: SideThread[] }
+export type SideChatState = { available: boolean; reason?: string; threads: SideThread[] }
 
 export type WorkKind = 'agent' | 'task' | 'loop' | 'process' | 'schedule' | 'workflow'
 export type WorkAction = 'stop' | 'cancel' | 'restart' | 'pause' | 'resume' | 'run_now' | 'steer' | 'dismiss'

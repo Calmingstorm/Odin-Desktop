@@ -102,6 +102,13 @@ class _DesktopToolRunner(ToolLoopRunner):
 
     side_chats = None
 
+    def side_chat_prompt(self, cid, owner):
+        """No live request to branch from: assemble only the discussion surface."""
+        prompt = self._prompt_builder.build_chat_prompt(conversation_id=cid, user_id=owner)
+        tools = self._scoped_tools_for_request(user_id=owner, api_allowed=['read_conversation'],
+                                                cache_result=False)
+        return prompt, tools or []
+
     def _request_system_provider(self, st):
         resolve = super()._request_system_provider(st)
 

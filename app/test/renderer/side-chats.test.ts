@@ -63,6 +63,30 @@ async function enter(text: string) {
 }
 
 describe('Composer /btw routing', () => {
+  it('submits the entire question on plain Enter exactly once on an idle, reopened conversation', async () => {
+    store.state.views.c1!.running = null
+    view = mount((await import('../../src/renderer/src/components/Composer.vue')).default); await flush()
+    const text = 'here is my question'
+    const question = { ...thread().messages[0]!, text }
+    let accept!: () => void
+    sideChat.mockImplementationOnce(() => new Promise(resolve => {
+      accept = () => resolve(ok(thread({ messages: [question], running: true })))
+    }))
+    field('Message').type(`/btw ${text}`); await flush()
+    field('Message').fire('keydown', { key: 'Enter', preventDefault() {} }); await flush()
+    expect(work).toMatchObject({ open: true, tab: 'side' })
+    const workView = mount((await import('../../src/renderer/src/components/WorkPanel.vue')).default)
+    try {
+      await flush()
+      expect(composer.box.text).toBe(`/btw ${text}`)
+      accept(); await flush()
+      expect(sideChat).toHaveBeenCalledExactlyOnceWith({ action: 'ask', conversation_id: 'c1', text })
+      expect(workView.root.findAll(n => n.props.class === 'body md').map(n => n.props.innerHTML)).toEqual([text])
+      expect(composer.box.text).toBe('')
+      for (const fn of [createConversation, submit, steer]) expect(fn).not.toHaveBeenCalled()
+    } finally { workView.unmount() }
+  })
+
   it('intercepts even pasted multiline questions on Home without consuming the draft or creating a parent', async () => {
     Object.assign(store.state, { activeId: null, homeDraft: { key: 'local:home:1', temporary: false }, listEpoch: 0, loaded: true })
     view = mount((await import('../../src/renderer/src/components/Composer.vue')).default); await flush()
@@ -92,11 +116,20 @@ describe('Composer /btw routing', () => {
 })
 
 describe('Work side chats', () => {
-  it('keeps a cold-context draft without a fallback and recovers on mount, then asks without a thread id', async () => {
+  it('does not make a pinned thread follow a changed model just because a new branch is available', async () => {
+    sideChat.mockResolvedValueOnce(ok(thread({ available: false })))
+    await panel(); sideField().type('Keep this draft'); await flush()
+    expect(view.root.textContent()).toContain('The model changed')
+    expect(view.root.named('Send side message').props.disabled).toBe(true)
+    await icon('New side chat'); sideField().type('Fresh question'); await flush()
+    expect(view.root.named('Send side message').props.disabled).toBe(false)
+  })
+
+  it('keeps a draft while the parent has no context, then asks without a thread id', async () => {
     sideChat.mockResolvedValueOnce({ ok: true, result: { available: false, threads: [] } })
     store.state.views.c1!.running = null
     await panel(); sideField().type('Kept'); await flush()
-    expect(view.root.textContent()).toContain('Message the main chat first')
+    expect(view.root.textContent()).toContain('No main messages are available yet')
     expect(view.root.named('Send side message').props.disabled).toBe(true)
     await icon('Send side message'); expect(sideChat).toHaveBeenCalledTimes(1)
     view.unmount(); sideChat.mockResolvedValueOnce(ok()); await panel()

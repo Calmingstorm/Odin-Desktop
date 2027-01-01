@@ -189,6 +189,111 @@ def bind_reader(r, journal):
 
 
 @pytest.mark.asyncio
+async def test_reopened_side_uses_only_saved_current_text_and_never_rebinds(rig, journal):
+    db, _, chats, transcript, cid = journal
+    rig.side.transcript = transcript
+    prompts = []
+
+    def restore(parent, owner):
+        prompts.append((parent, owner))
+        return 'Discuss', []
+
+    rig.side.restore_prompt = restore
+    transcript.commit(cid, 'user', 'before reset')
+    with db.transaction() as conn:
+        conn.execute('INSERT INTO desktop_request_context VALUES (?,?,0)', ('old', cid))
+    chats.reset_context(cid, chats.get(cid)['rev'])
+    transcript.commit(cid, 'assistant', 'late answer', request_id='old')
+    transcript.commit(cid, 'user', 'not started', request_id='queued')
+    transcript.commit(chats.create()['conversation']['id'], 'user', 'other chat')
+    assert not rig.call(cid=cid)['available']
+    with pytest.raises(ConversationError, match='no main messages'):
+        rig.call('ask', cid=cid, text='Not yet')
+    assert not rig.side.threads and not rig.side.jobs
+    transcript.commit(cid, 'user', 'Pick a colour', attachments=[{'name': 'attachment secret'}])
+    transcript.commit(cid, 'assistant', 'Blue.')
+    assert rig.call(cid=cid)['available'] and not prompts
+    assert not rig.client._stream_tool_request.await_count
+    before = transcript.read_conversation(cid)
+    ack = rig.call('ask', cid=cid, text='Why that colour?')
+    assert ack['threads'][0]['messages'][0]['text'] == 'Why that colour?'
+    await asyncio.gather(*rig.side.jobs)
+    assert transcript.read_conversation(cid) == before
+    t = rig.call(cid=cid)['threads'][0]
+    assert t['available'] and not t['error'] and prompts == [(cid, 'owner')]
+    assert not rig.side.latest
+    body = rig.client._stream_tool_request.call_args.args[0]
+    assert [m['content'][0]['text'] for m in body['input'][:2]] == ['Pick a colour', 'Blue.']
+    assert len(body['input']) == 4 and body['input'][-1]['content'][0]['text'] == 'Why that colour?'
+    assert 'attachment secret' not in str(body) and 'Blue.' not in str(t)
+    transcript.commit(cid, 'assistant', 'New information')
+    rig.call('ask', t, cid=cid, text='Another question')
+    await asyncio.gather(*rig.side.jobs)
+    follow = rig.client._stream_tool_request.call_args.args[0]
+    assert dict(follow, input=follow['input'][:-2]) == body and body['prompt_cache_key']
+    assert 'New information' not in str(follow)
+    rig.gateway.serving = rig.gateway.serving._replace(model='different')
+    state = rig.call(cid=cid)
+    assert state['available'] and not state['threads'][0]['available']
+    with pytest.raises(ConversationError, match='model changed'):
+        rig.call('ask', state['threads'][0], cid=cid, text='Do not reroute')
+    assert rig.client._stream_tool_request.await_count == 2
+    await rig.side.close()
+
+
+@pytest.mark.asyncio
+async def test_frozen_parent_history_and_live_prefix_take_precedence(rig, journal):
+    _, _, chats, transcript, parent = journal
+    rig.side.transcript = transcript
+    rig.side.restore_prompt = lambda *_: ('Discuss', [])
+    transcript.commit(parent, 'user', 'Inherited text')
+    cid = chats.create(parent_id=parent)['conversation']['id']
+    transcript.commit(parent, 'assistant', 'Later sibling text')
+    rig.call('ask', cid=cid, text='First')
+    await asyncio.gather(*rig.side.jobs)
+    body = rig.client._stream_tool_request.call_args.args[0]
+    assert 'Inherited text' in str(body) and 'Later sibling text' not in str(body)
+    rig.st.message.conversation_id = cid
+    with bind_session('warm'):
+        rig.capture()
+    rig.call('ask', cid=cid, text='Second')
+    await asyncio.gather(*rig.side.jobs)
+    body = rig.client._stream_tool_request.call_args.args[0]
+    assert body['prompt_cache_key'] == 'warm' and 'private tool output' in str(body)
+    rig.side.forget(cid)
+    chats.reset_context(cid, chats.get(cid)['rev'])
+    assert not rig.call(cid=cid)['available']
+    await rig.side.close()
+
+
+@pytest.mark.asyncio
+async def test_ask_before_first_main_request_on_reopen(graph):
+    requests, engine, provider, transcript, cid = graph
+    d = engine.deps
+    side = SideChats(d.llm_gateway, owner=requests.authority.owner_id,
+        transcript=transcript, restore_prompt=engine.runner.side_chat_prompt,
+        authorized=d.permissions.is_owner, current=requests.context_is_current,
+        refresh_prompt=engine.runner._refresh_learned_prompt)
+    transcript.commit(cid, 'user', 'Pick a name')
+    transcript.commit(cid, 'assistant', 'Huginn')
+    requests.submit(dict(client_submission_id='later', conversation_id=cid, text='queued secret'))
+    original = transcript.read_conversation(cid)
+    state = side.handle('cold', dict(action='ask', conversation_id=cid, text='Which raven?'),
+                        requests.conversations._row)
+    assert state['available'] and state['threads'][0]['running']
+    await asyncio.gather(*side.jobs)
+    thread = next(iter(side.threads.values()))
+    assert not thread.error and thread.messages[-1]['text'] == 'An actual guarded answer.'
+    assert len(provider.calls) == 1 and not provider.judges
+    call = provider.calls[0]
+    assert [t['name'] for t in call['tools']] == ['read_conversation']
+    assert 'Huginn' in str(call['messages']) and 'queued secret' not in str(call['messages'])
+    assert call['messages'][-1]['content'] == 'Which raven?'
+    assert transcript.read_conversation(cid) == original and not requests._tasks
+    await side.close()
+
+
+@pytest.mark.asyncio
 async def test_bound_read_live_rows_preserves_cache_and_only_proposes_a_draft(rig, journal):
     r = rig
     _, _, chats, transcript, cid = journal
