@@ -19,7 +19,7 @@ import { odin } from './bridge'
 import { images } from './artifacts'
 import { isUnavailable, resultMessage } from './capability'
 import { NAV } from './settings-form'
-import { claimSendAttempt, forgetConversation, HOME_DRAFT, settleHeld } from './stores/composer'
+import { claimSendAttempt, forgetConversation, HOME_DRAFT, loadDraft, settleHeld } from './stores/composer'
 import { forgetRecording } from './stores/recorder'
 import type {
   ActivityPage,
@@ -432,9 +432,15 @@ async function loadAllOnce(epoch: number): Promise<void> {
   }
   applyList(listed.result.items, Number(listed.result.watermark) || 0, generation, held)
   state.listEpoch = epoch
-  if (!state.homeDraft && !state.conversations.length) await newConversation()
-  if (!state.homeDraft && (!state.activeId || !state.conversations.some((c) => c.id === state.activeId))) {
-    state.activeId = state.conversations.find((c) => !c.archived)?.id ?? state.conversations[0]?.id ?? null
+  if (!state.homeDraft && !state.activeId) {
+    const draft = await loadDraft(HOME_DRAFT)
+    if (epoch !== state.recoveryEpoch) return
+    // A click during the profile read owns navigation. Never mark an unseen reply read at startup.
+    if (!state.homeDraft && !state.activeId) {
+      const chats = state.conversations.filter(c => !c.archived)
+      if (draft || !chats.length || chats.some(c => c.unread > 0)) await newConversation()
+      else state.activeId = chats.reduce((latest, c) => Date.parse(c.updated_at) > Date.parse(latest.updated_at) ? c : latest).id
+    }
   }
   if (state.activeId) await loadConversation(state.activeId)
   state.loaded = true

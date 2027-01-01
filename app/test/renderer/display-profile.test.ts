@@ -227,6 +227,7 @@ describe("an empty chat's pending message", () => {
       getAppState: vi.fn(async () => ({ link: 'ready', coreInstanceId: 'core-1', noTray: false, unreceipted: 0 })),
       getSettings: vi.fn(async () => ok({ autostart: false, notifications: { enabled: true } })),
       listConversations: vi.fn(async () => ok({ items: [{ ...conversation, activity: { running: null, queued: [] } }], watermark: '1' })),
+      getDraft: vi.fn(async () => ok({ text: '' })),
       snapshotConversation: vi.fn(async () => ok({ conversation, watermark: '1', messages: { items: [], has_more: false },
         running: null, queued: [], recent: [], unresolved: [], tools: {}, controls: [] })),
       markRead: vi.fn(async () => ok({ conversation })),

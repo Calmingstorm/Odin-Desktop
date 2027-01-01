@@ -40,6 +40,7 @@ beforeEach(async () => {
     getAppState: async () => ({ link: 'ready', coreInstanceId: 'core-1', noTray: false, unreceipted: 0 }),
     getSettings: async () => ({ ok: true, result: { autostart: false, notifications: { enabled: true } } }),
     listConversations: async () => ({ ok: true, result: { items: [conversation], watermark: '1' } }),
+    getDraft: async () => ({ ok: true, result: { text: '' } }),
     snapshotConversation: async (): Promise<Result<ConversationSnapshot>> => ({ ok: true, result: snapshot }),
     onEvent: () => () => undefined, onAppState: () => () => undefined,
     onReceipt: () => () => undefined, onReset: () => () => undefined, onOpenConversation: () => () => undefined

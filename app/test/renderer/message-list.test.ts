@@ -72,6 +72,7 @@ beforeEach(async () => {
       ok: true,
       result: { items: ['c1', 'c2'].map((id) => ({ ...conversation(id), activity: { running: null, queued: [] } })), watermark: '1' }
     }),
+    getDraft: async () => ({ ok: true, result: { text: '' } }),
     snapshotConversation: (params: { conversation_id: string }) =>
       params.conversation_id === 'c2' && held.has('hold-c2')
         ? new Promise((resolve) => held.set('c2', resolve))

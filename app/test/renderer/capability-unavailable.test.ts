@@ -26,7 +26,7 @@ function bridge() {
     usage: vi.fn(async () => refused()),
     search: vi.fn(async () => refused()),
     workList: vi.fn(async () => refused()),
-    getDraft: vi.fn(async () => ({ ok: true, result: { text: 'retained draft' } })),
+    getDraft: vi.fn(async (id: string) => ({ ok: true, result: { text: id === 'local:home:new' ? '' : 'retained draft' } })),
     onEvent: vi.fn(), onAppState: vi.fn((_listener: (state: AppState) => void) => undefined), onReceipt: vi.fn(), onReset: vi.fn(), onOpenConversation: vi.fn()
   }
 }
