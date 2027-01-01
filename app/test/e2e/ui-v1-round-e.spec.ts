@@ -79,7 +79,7 @@ test('Round E focused screenshots and actual keyboard/image behavior', async ({}
       await info.attach(label, { path, contentType: 'image/png' })
       console.log(`Round E screenshot: ${path}`)
     }
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click()
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
     await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
     await theme(page, 'Dark')
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -173,7 +173,7 @@ test('Round E focused screenshots and actual keyboard/image behavior', async ({}
     await screenshot('models-after-restart')
     checks.push({ name: 'Electron-restart-synthetic-pair-no-warning', outcome: 'passed', beforePid: beforeRestart.pid, afterPid: afterRestart.pid, realProviderBoot: false })
     await page.getByRole('button', { name: /Back to chat/ }).click()
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click()
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
     const listed = await request(app, 'conversations.list')
     expect(listed.ok).toBe(true)
     const cid = (listed.result as { items: { id: string }[] }).items.at(-1)!.id

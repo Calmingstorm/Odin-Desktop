@@ -115,12 +115,14 @@ async function tabTo(target: Locator, reverse = false): Promise<void> {
         const s = getComputedStyle(el)
         const frame = el.matches('.composer-box textarea') ? el.closest('.composer-box') : null
         const frameStyle = frame ? getComputedStyle(frame) : null
-        const line = getComputedStyle(document.documentElement).getPropertyValue('--line').trim()
-        const idleRgb = /^#[0-9a-f]{6}$/i.test(line)
-          ? `rgb(${[1, 3, 5].map((offset) => parseInt(line.slice(offset, offset + 2), 16)).join(', ')})` : null
+        // The same frame without the focus in it. A look may define its colours in any CSS form, so ask the page.
+        const idle = frame?.cloneNode(false) as HTMLElement | undefined
+        if (idle) { idle.style.cssText = 'position: absolute; visibility: hidden'; frame!.after(idle) }
+        const idleBorder = idle ? getComputedStyle(idle).borderTopColor : null
+        idle?.remove()
         return { visible: el.matches(':focus-visible'), outline: s.outlineStyle, width: s.outlineWidth,
           composer: frame ? { focused: frame.matches(':focus-within'), border: frameStyle!.borderTopColor,
-            width: frameStyle!.borderTopWidth, shadow: s.boxShadow, idleRgb } : null }
+            width: frameStyle!.borderTopWidth, shadow: s.boxShadow, idleBorder } : null }
       })
       expect(focus.visible).toBe(true)
       if (focus.composer) {
@@ -128,8 +130,8 @@ async function tabTo(target: Locator, reverse = false): Promise<void> {
         expect(focus.outline).toBe('none')
         expect(focus.composer.shadow).toBe('none')
         expect(focus.composer.focused).toBe(true)
-        expect(focus.composer.idleRgb).not.toBeNull()
-        expect(focus.composer.border).not.toBe(focus.composer.idleRgb)
+        expect(focus.composer.idleBorder).toBeTruthy()
+        expect(focus.composer.border).not.toBe(focus.composer.idleBorder)
         expect(parseFloat(focus.composer.width)).toBeGreaterThanOrEqual(1)
       } else {
         expect(focus.outline).not.toBe('none')
@@ -213,8 +215,7 @@ test('theme choice applies to the page and window, keeps focus and survives a re
   const startDark = await pageDark()
   expect(initial).toMatchObject({ dark: startDark, background: background(startDark) })
   const chosen = startDark ? 'light' : 'dark'
-  await activate(page.getByRole('navigation', { name: 'Odin', exact: true })
-    .getByRole('button', { name: `Switch to ${chosen} theme`, exact: true }))
+  await activate(page.getByRole('button', { name: `Switch to ${chosen} theme`, exact: true }))
   await expect.poll(pageDark).toBe(!startDark)
   expect(await native()).toEqual({ source: chosen, dark: !startDark, background: background(!startDark) })
   const back = page.getByRole('button', { name: `Switch to ${startDark ? 'dark' : 'light'} theme`, exact: true })
@@ -252,7 +253,7 @@ test('settings section audit inventory', async () => {
   const nav = page.getByRole('navigation', { name: 'Settings sections' })
   const labels = await nav.locator('.settings-nav-item').allTextContents()
   const findings: Record<string, unknown> = {}
-  expect(labels).toEqual(['General', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy'])
+  expect(labels).toEqual(['General', 'Themes', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy'])
   for (const label of labels) {
     await settingsSection(label)
     findings[label] = await runAxe()
@@ -271,8 +272,7 @@ test('settings section audit inventory', async () => {
 
 test('keyboard chat, code and results, native attach cancel and save', async () => {
   await launch()
-  const first = page.getByRole('button', { name: 'New conversation', exact: true })
-  await activate(first)
+  await activate(page.getByRole('button', { name: 'New chat', exact: true }))
   await send('file report script keyboard result\n```text\nkeyboard-code\n```')
   await expect(page.locator('.msg.assistant')).toContainText('keyboard result')
   await audit('results')
@@ -375,7 +375,11 @@ print(json.dumps(rows))
 
 test('keyboard menus, modal trapping, restored focus and conversation children', async () => {
   await launch()
-  await activate(page.getByRole('button', { name: 'New conversation', exact: true }))
+  // A chat exists from its first message on.
+  await activate(page.getByRole('button', { name: 'New chat', exact: true }))
+  await expect(page.locator('.conv-row')).toHaveCount(0)
+  await send('keyboard menu topic')
+  await expect(page.locator('.msg.assistant')).toContainText('keyboard menu topic')
   const opener = page.getByRole('button', { name: /Actions for/ }).last()
   await activate(opener)
   const menu = page.getByRole('menu')
@@ -517,10 +521,10 @@ test('real core keyboard status usage and every real settings or unavailable ser
   expect(await ax('real-core-chat')).not.toContain('Echo:')
   await page.keyboard.press('Control+,')
   const nav = page.getByRole('navigation', { name: 'Settings sections' })
-  // Nine stable primary destinations; secondary destinations are audited explicitly below.
+  // Ten stable primary destinations; secondary destinations are audited explicitly below.
   await expect(nav.getByRole('button', { name: 'Data and privacy', exact: true })).toBeVisible()
   const labels = await nav.locator('.settings-nav-item').allTextContents()
-  expect(labels).toEqual(['General', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy'])
+  expect(labels).toEqual(['General', 'Themes', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy'])
   for (const label of labels) {
     // Real Tools has the full catalog, potentially hundreds of controls. Walk
     // backwards from its first status control to the settings navigation rather
@@ -793,8 +797,8 @@ test('a notification for a long reply opens it at its start, even before it rend
   // Leave and come back: the list is rebuilt, and the long reply never renders in it.
   const conversations = page.getByRole('navigation', { name: 'Conversations', exact: true })
   const title = (await conversations.locator('.conv.active').getAttribute('aria-label'))!
-  await activate(page.getByRole('button', { name: 'New conversation', exact: true }))
-  await expect(conversations.locator('.conv.active')).not.toHaveAttribute('aria-label', title)
+  await activate(page.getByRole('button', { name: 'New chat', exact: true }))
+  await expect(conversations.locator('.conv.active')).toHaveCount(0)
   await activate(conversations.getByRole('button', { name: title, exact: true }))
   await expect(page.locator('.msg.assistant').filter({ hasText: 'Echo: short follow-up 16' })).toBeVisible()
   // The case under test: the reply has only its estimated height here, never its rendered one.

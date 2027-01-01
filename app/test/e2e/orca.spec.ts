@@ -206,7 +206,7 @@ test('orca-bridge-named-message-and-native-button-role', async () => {
 
 test('orca-chat-results-attach-cancel-save-copy-report', async () => {
   await launch()
-  await activate(page.getByRole('button', { name: 'New conversation', exact: true }), /New conversation/i)
+  await activate(page.getByRole('button', { name: 'New chat', exact: true }), /New chat/i)
   const completed = speech!.mark()
   await send('file report script keyboard result\n```text\nkeyboard-code\n```')
   await expect(page.locator('.msg.assistant')).toContainText('keyboard result')
@@ -247,7 +247,7 @@ test('orca-chat-results-attach-cancel-save-copy-report', async () => {
 
 test('orca-conversation-child-modal-search', async () => {
   await launch()
-  await activate(page.getByRole('button', { name: 'New conversation', exact: true }), /New conversation/i)
+  await activate(page.getByRole('button', { name: 'New chat', exact: true }), /New chat/i)
   const opener = page.getByRole('button', { name: /Actions for/ }).last()
   let from = speech!.mark()
   await activate(opener, /Actions for/i)

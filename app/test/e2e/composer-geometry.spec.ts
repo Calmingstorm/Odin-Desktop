@@ -157,7 +157,7 @@ test('real Composer: successful send reset and per-conversation draft restoratio
     const textarea = page.getByRole('textbox', { name: 'Message', exact: true })
     const draft = 'Retained draft one\nRetained draft two\nRetained draft three'
     await textarea.fill(draft); await record('draft-before-switch')
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click()
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
     await expect(textarea).toHaveValue(''); await initial(page)
     await textarea.fill('Second conversation draft')
     await page.getByRole('button', { name: 'Composer geometry history', exact: true }).click()
