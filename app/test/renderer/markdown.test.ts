@@ -138,6 +138,13 @@ describe('one line for a list', () => {
       ['`2 ** 3` is 8, and 2 ** 3 too', '2 ** 3 is 8, and 2 ** 3 too'],
       ['Look in **/*.py for it… [shortened]', 'Look in **/*.py for it…'],
       ['The pattern `src/**/*.t… [shortened]', 'The pattern src/**/*.t…'],
+      ['Call `f(**kwargs)… [shortened]', 'Call f(**kwargs)…'],
+      ['**Result:** `2**3 + 4… [shortened]', 'Result: 2**3 + 4…'],
+      ['**`a` is the largest fold… [shortened]', 'a is the largest fold…'],
+      ['**`2**3 + 4… [shortened]', '2**3 + 4…'],
+      ['**Files `**/*.py… [shortened]', 'Files **/*.py…'],
+      ['All of it **… [shortened]', 'All of it…'],
+      ['Run **this:\n\n```sh\nls **/*.md… [shortened]', 'Run **this: ls **/*.md…'],
       ['A lone ` stays when nothing was cut', 'A lone ` stays when nothing was cut'],
       ['```sh\nls **/*.md\n```', 'ls **/*.md']
     ]) expect(previewLine(text!)).toBe(line)

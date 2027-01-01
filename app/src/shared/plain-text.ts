@@ -1,12 +1,10 @@
 // The text a reader sees, without Markdown syntax: for "Copy as plain text" in the renderer and for notification
 // previews in the main process, which parse exactly as the chat view does. Lists keep their markers.
-import MarkdownIt, { type Token } from 'markdown-it'
+import MarkdownIt from 'markdown-it'
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 
-export const plainTextOf = (text: string): string => plainTextOfTokens(md.parse(text, {}))
-
-function plainTextOfTokens(tokens: Token[]): string {
+export function plainTextOf(text: string): string {
   const blocks: string[] = []
   let current = ''
   let rows: string[] | null = null // a table's rows, one per line
@@ -23,7 +21,7 @@ function plainTextOfTokens(tokens: Token[]): string {
     piece.split('\n').forEach((line, i) => listLines.push(indent + (i === 0 && marker ? marker : '  ') + line))
     marker = ''
   }
-  for (const token of tokens) {
+  for (const token of md.parse(text, {})) {
     switch (token.type) {
       case 'inline':
         for (const child of token.children ?? []) {
@@ -79,22 +77,20 @@ function plainTextOfTokens(tokens: Token[]): string {
   return blocks.filter((b) => b !== '').join('\n\n').trim()
 }
 
-/** A text that was cut can end inside a bold or code passage. The parser then leaves the opening mark in the text of the
- * last block: take out that one. Code stays as it is, and so do stars that belong to the text, as in 2 ** 3 or in a path. */
-function dropOpenMarks(tokens: Token[]): Token[] {
-  const pieces = (tokens.filter((token) => token.type === 'inline').at(-1)?.children ?? []).filter((child) => child.type === 'text').reverse()
-  for (const open of [/^(.*)`(?=\S)/s, /^(.*)\*\*(?=[\p{L}\p{N}"'(])/su]) {
-    const piece = pieces.find((child) => open.test(child.content))
-    if (piece) piece.content = piece.content.replace(open, '$1')
+/** A text that was cut can end inside a code or bold passage. Close it, so that the parser reads the part like the whole. */
+function closeMarks(part: string): string {
+  let text = part.replace(/[\s*`]+$/, '')
+  for (const [open, mark] of [[/`(?=\S|$)/, '`'], [/\*\*(?=[\p{L}\p{N}"'(]|$)/u, '**']] as const) {
+    const last = md.parse(text, {}).filter((token) => ['inline', 'fence', 'code_block'].includes(token.type)).at(-1)
+    if (last?.children?.some((child) => child.type === 'text' && open.test(child.content))) text += mark
   }
-  return tokens
+  return text
 }
 
 /** One line of a text for a list: what a reader sees, without line breaks or marks that were cut in half. */
 export function previewLine(text: string, limit = 180): string {
-  const part = text.slice(0, 4 * limit)
-  const tokens = md.parse(part, {})
-  const cut = part.length < text.length || /… \[shortened\]$/.test(part)
-  const line = plainTextOfTokens(cut ? dropOpenMarks(tokens) : tokens).replace(/\s+/g, ' ').trim()
-  return line.length > limit ? `${line.slice(0, limit).trimEnd()}…` : line.replace(/… \[shortened\]$/, '…')
+  const part = text.slice(0, 4 * limit).replace(/… \[shortened\]$/, '')
+  const cut = part.length < text.length
+  const line = plainTextOf(cut ? closeMarks(part) : part).replace(/\s+/g, ' ').trim()
+  return cut || line.length > limit ? `${line.slice(0, limit).trimEnd()}…` : line
 }
