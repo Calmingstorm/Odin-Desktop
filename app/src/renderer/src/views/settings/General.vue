@@ -96,6 +96,7 @@ const THEMES: Array<{ value: Appearance; label: string }> = [
 // The app's own settings, kept by the app rather than the core: startup and desktop notifications (D13).
 const notifications = computed(() => state.notifications)
 const preferenceState = reactive<Record<string, string>>({})
+const changedEnter = ref(false)
 let preferenceTail: Promise<unknown> = Promise.resolve()
 let preferenceFence = 0
 async function localPreference(key: string, action: () => Promise<{ ok: boolean; result?: unknown; error?: { message: string } }>, adopt: (value: unknown) => void): Promise<boolean> {
@@ -189,13 +190,13 @@ async function quiet(key: 'start' | 'end'): Promise<void> {
   </SettingsSection>
   <SettingsSection title="Conversations">
     <SettingsRow label="Enter while Odin is working" control-id="composer-enter-mode" :description="`Click follows Enter. ${shortcutLabel('Enter')} or ${shortcutLabel('click')} does the other action. Shift+Enter adds a new line.`">
-      <select id="composer-enter-mode" aria-describedby="composer-enter-mode-description" :value="enterMode" @change="saveEnterMode(($event.target as HTMLSelectElement).value)">
+      <select id="composer-enter-mode" aria-describedby="composer-enter-mode-description" :value="enterMode" @change="changedEnter = true; saveEnterMode(($event.target as HTMLSelectElement).value)">
         <option value="steer">Steer the current task</option>
         <option value="queue">Queue a follow-up</option>
       </select>
       <template #note>
         <p v-if="enterStatus === 'failed'" role="alert">The shortcut could not be saved to your profile.</p>
-        <p v-else-if="enterStatus === 'saved'" role="status">Saved.</p>
+        <p v-else-if="changedEnter && enterStatus === 'saved'" role="status">Saved.</p>
       </template>
     </SettingsRow>
     <LiveUpdatesSwitch />

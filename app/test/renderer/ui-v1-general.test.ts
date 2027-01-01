@@ -30,6 +30,10 @@ describe('UI v1 General and explicit Advanced presentation', () => {
     select().value = 'queue'; select().fire('change'); await flush()
     expect(odin.setViewPreference).toHaveBeenCalledExactlyOnceWith('enter', 'queue')
     expect(root.textContent()).toContain('Saved.')
+    mounted!.unmount()
+    ;({ root } = await general())
+    expect(select().value).toBe('queue')
+    expect(root.textContent()).not.toContain('Saved.')
     mounted!.unmount(); vi.resetModules()
     odin.viewPreferences = { enter: 'queue' }
     ;({ root } = await general())
