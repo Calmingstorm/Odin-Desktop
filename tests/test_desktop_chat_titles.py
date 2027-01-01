@@ -4,9 +4,115 @@ import unittest
 from pathlib import Path
 
 from src.desktop.commands import JournalStore
-from src.desktop.conversations import ConversationError, ConversationStore
+from src.desktop.conversations import ConversationError, ConversationStore, _short_title
 from src.desktop.events import EventJournal
 from src.desktop.transcript import TranscriptStore
+
+
+class ShortTitleTests(unittest.TestCase):
+    def test_everyday_openers(self):
+        for text, expected in (
+            ("Hey Odin, good morning", None),
+            ("hi", None),
+            ("Good evening", None),
+            ("What's up?", "What's up"),
+            ("Can you check how the home server is doing and tell me if anything needs attention?",
+             "Check how the home server is doing"),
+            ("Check my server", "Check my server"),
+            ("can you look at why plex is buffering on the tv",
+             "Look at why plex is buffering on the tv"),
+            ("Restart plex on the server please", "Restart plex on the server"),
+            ("Please run the tests in ~/projects/app and fix what fails",
+             "Run the tests in ~/projects/app"),
+            ("run the nightly backup now", "Run the nightly backup now"),
+            ("Update all docker containers on server-2",
+             "Update all docker containers on server-2"),
+            ("ssh into the server and check disk space",
+             "Ssh into the server and check disk space"),
+            ("What's the weather tomorrow in Springfield?",
+             "What's the weather tomorrow in Springfield"),
+            ("Write me a python script that renames all photos by date",
+             "Write me a python script"),
+            ("git pull the latest master and tell me what changed", "Git pull the latest master"),
+            ("Why does my npm install fail with EACCES?",
+             "Why does my npm install fail with EACCES"),
+            ("Summarize this PDF for me", "Summarize this PDF for me"),
+            ("make me a picture of a raven over a fjord",
+             "Make me a picture of a raven over a fjord"),
+            ("Set a reminder for 5pm to call mom", "Set a reminder for 5pm to call mom"),
+            ("Remind me tomorrow at 9 to take out the trash",
+             "Remind me tomorrow at 9 to take out the trash"),
+            ("What is the difference between RAID 5 and RAID 6?",
+             "What is the difference between RAID 5 and RAID 6"),
+            ("Help me plan a 3 day trip to Chicago", "Plan a 3 day trip to Chicago"),
+            ("Fix the login bug on my website", "Fix the login bug on my website"),
+            ("Explain how OAuth tokens work", "Explain how OAuth tokens work"),
+            ("Generate an API key for the new service", "Generate an API key for the new service"),
+            ("Set up a minecraft server with 8gb ram", "Set up a minecraft server with 8gb ram"),
+            ("My PC keeps freezing when I open Chrome, can you look at the logs?",
+             "My PC keeps freezing when I open Chrome"),
+            ("How much did I spend on AWS last month?", "How much did I spend on AWS last month"),
+            ("Find all files larger than 1GB on my desktop",
+             "Find all files larger than 1GB on my desktop"),
+            ("install htop on the macbook", "Install htop on the macbook"),
+            ("compare these two configs & tell me which is better", "Compare these two configs"),
+            ("what's eating my RAM?", "What's eating my RAM"),
+            ("Look at https://github.com/foo/bar/issues/12 and tell me what you think",
+             "Look at github.com"),
+            ("Convert video.mkv to mp4", "Convert video.mkv to mp4"),
+            ("Kannst du bitte prüfen, ob das Backup gelaufen ist?",
+             "Prüfen, ob das Backup gelaufen ist"),
+            ("Is the server up?", "Is the server up"),
+            ("Create a budget spreadsheet for 2027", "Create a budget spreadsheet for 2027"),
+            ("tell me a joke", "Tell me a joke"),
+            ("Thanks!", None),
+            ("ok do it", "Ok do it"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_short_title(text), expected)
+
+    def test_topic_boundaries_and_fallbacks(self):
+        for text, expected in (
+            ("\n---\nHi Odin!\nPlease check disk space.\nOther context", "Check disk space"),
+            ("Guten Morgen, Odin! Könntest du mir bitte helfen?", "Helfen"),
+            ("Can you help me?", "Help me"),
+            ("Backup", "Backup"),
+            ("Check the shared project folder on the remote server",
+             "Check the shared project folder"),
+            ("Look through the monthly expense reports on the desktop",
+             "Look through the monthly expense reports"),
+            ("Compare backups and", "Compare backups"),
+            ("a" * 5000, "Pasted text"),
+            ("```python\nprint('hello')\n```", "Pasted code"),
+            ("def backup():\n    pass", "Pasted code"),
+            ("Traceback (most recent call last):\n...", "Pasted log"),
+            ("2026-12-30 10:20:30 ERROR connection failed", "Pasted log"),
+            ("[ERROR] Service unavailable", "Pasted log"),
+            ("Check the logs\n[ERROR] Service unavailable", "Check the logs"),
+        ):
+            with self.subTest(text=text[:60]):
+                self.assertEqual(_short_title(text), expected)
+
+    def test_remove_private_values_before_shortening(self):
+        key = "sk-" + "a" * 40
+        for text, expected in (
+            (f"Check {key} for errors", "Check for errors"),
+            (f"Use {key} to replace {key}", "Use to replace"),
+            ("Review these credentials password=hidden", "Review these credentials"),
+            ('Check token="private value"', "Check"),
+            ("My password is private", "Private message"),
+            ("Hi Odin, my password is private", "Private message"),
+            (f"Hallo Odin, {key}", "Private message"),
+            ("Authorization: Bearer private", "Private message"),
+            ("Verify code 123456", "Verify"),
+            (key, "Private message"),
+            ("Visit https://user:private@www.example.org:8443/private?key=hidden#page",
+             "Visit example.org"),
+            ("Read www.example.org/private", "Read example.org"),
+            ("Read https://[oops/private", "Read link"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_short_title(text), expected)
 
 
 class ChatTitleTests(unittest.TestCase):
@@ -21,7 +127,7 @@ class ChatTitleTests(unittest.TestCase):
     def test_title_reaches_events_list_and_snapshot(self):
         for text, expected in (
             ("Can you fix the ChatGPT model picker?", "Fix the ChatGPT model picker"),
-            ("Please check the 2-step setup\non Windows 11", "Check the 2-step setup on Windows 11"),
+            ("Please check the 2-step setup\non Windows 11", "Check the 2-step setup"),
             ("Hey Odin. Compare GPT-5.2 and Codex", "Compare GPT-5.2 and Codex"),
             ("Review the GitHub project: fix scrolling", "Review the GitHub project"),
             ('Please change the "New chat" button (on Windows)',
@@ -39,14 +145,14 @@ class ChatTitleTests(unittest.TestCase):
                 listed = next(c for c in self.chats.list()["items"] if c["id"] == cid)
                 self.assertEqual(listed["title"], expected)
 
-    def test_full_size_pastes_use_the_request_not_the_background(self):
+    def test_full_size_pastes_use_the_first_line_with_words(self):
         background = 'Die Zahlen sind gestiegen. Der Anteil ist 10% und 1 + 1 = 2.\n' * 200
         first = 'Please compare the quarterly results. '
         context = 'More notes. ' * 3000
         for text, expected in (
             (background + '\nBitte vergleiche die beiden Berichte.\nVielen Dank.',
-             'Vergleiche die beiden Berichte'),
-            (background + 'Could you check the totals?', 'Check the totals'),
+             'Die Zahlen sind gestiegen'),
+            (background + 'Could you check the totals?', 'Die Zahlen sind gestiegen'),
             ((first + context)[:32_000], 'Compare the quarterly results'),
             ('Compare the 10% increase.\n' + background, 'Compare the 10% increase'),
         ):
@@ -54,7 +160,8 @@ class ChatTitleTests(unittest.TestCase):
                 cid = self.chats.create('New chat')['conversation']['id']
                 self.transcript.commit(cid, 'user', text)
                 self.assertEqual(self.chats.get(cid)['title'], expected)
-                self.assertEqual(self.events.between('0')[-1]['payload']['conversation']['title'], expected)
+                event = self.events.between('0')[-1]
+                self.assertEqual(event['payload']['conversation']['title'], expected)
 
     def test_explicit_generation_uses_the_opener_and_respects_revisions(self):
         legacy = self.chats.create('New chat')['conversation']
@@ -80,25 +187,26 @@ class ChatTitleTests(unittest.TestCase):
             self.chats.update(cid, self.chats.get(cid)['rev'], generate_title=True)
         self.assertEqual(self.chats.get(cid)['title'], 'Keep this name')
 
-    def test_late_private_text_never_titles_even_on_explicit_request(self):
-        prefix = 'Please explain the results. ' + 'More background. ' * 850
-        for tail in ('My password is hidden', 'git status', 'Read example.org',
-                     'Get-Process Odin', 'rm -rf /tmp/foo', 'Verify code 123456',
-                     'x=private', 'sk-' + 'a' * 30, 'a' * 32000):
-            with self.subTest(tail_length=len(tail)):
-                cid = self.chats.create('New chat')['conversation']['id']
-                self.transcript.commit(cid, 'user', prefix + '\n' + tail)
-                self.transcript.commit(cid, 'user', 'Use this instead')
-                before = self.chats.get(cid)
-                self.assertEqual(before['title'], 'New chat')
-                cursor = self.events.high
-                with self.assertRaisesRegex(ConversationError, 'Use Rename'):
-                    self.chats.update(cid, before['rev'], generate_title=True)
-                self.assertEqual(self.chats.get(cid), before)
-                self.assertEqual(self.events.high, cursor)
+    def test_explicit_generation_waits_for_a_topic_and_uses_the_same_scrubber(self):
+        cid = self.chats.create('New chat')['conversation']['id']
+        self.transcript.commit(cid, 'user', 'Thank you!')
+        before = self.chats.get(cid)
+        cursor = self.events.high
+        with self.assertRaisesRegex(ConversationError, 'Use Rename'):
+            self.chats.update(cid, before['rev'], generate_title=True)
+        self.assertEqual(self.chats.get(cid), before)
+        self.assertEqual(self.events.high, cursor)
+        text = 'Please explain the results password=hidden\nMy password is hidden'
+        self.transcript.commit(cid, 'user', text)
+        auto = self.chats.get(cid)
+        self.assertEqual(auto['title'], 'Explain the results')
+        renamed = self.chats.update(cid, auto['rev'], title='Chat')['conversation']
+        explicit = self.chats.update(cid, renamed['rev'], generate_title=True)['conversation']
+        self.assertEqual(explicit['title'], auto['title'])
 
     def test_wait_for_a_topic_but_respect_a_manual_default(self):
-        for opener in ("", "Hello", "Can you help me?", "Hey Odin!"):
+        for opener in ("", "Hello", "Hey Odin, good morning", "Hey Odin!", "Vielen Dank!",
+                       "Thanks!", "Guten Abend!"):
             with self.subTest(opener=opener):
                 cid = self.chats.create()["conversation"]["id"]
                 self.transcript.commit(cid, "user", opener, attachments=[] if opener else [{}])
@@ -111,14 +219,3 @@ class ChatTitleTests(unittest.TestCase):
         self.chats.update(cid, self.chats.get(cid)["rev"], title="New chat")
         self.transcript.commit(cid, "user", "Plan the release")
         self.assertEqual(self.chats.get(cid)["title"], "New chat")
-
-    def test_blocked_messages_never_fall_back_to_later_prose(self):
-        for opener in ("Review this\nMy password is hidden", "Get-Process Odin", "git status",
-                       "Read example.org", "Check the logs\nrm -rf /tmp/foo", "Verify 123456",
-                       "My code is 1234", "Check the server at 10.1.1.1",
-                       "Check this output\n  cat private", "Your 1234 code"):
-            with self.subTest(opener=opener):
-                cid = self.chats.create()["conversation"]["id"]
-                self.transcript.commit(cid, "user", opener)
-                self.transcript.commit(cid, "user", "Plan the release")
-                self.assertEqual(self.chats.get(cid)["title"], "Chat")

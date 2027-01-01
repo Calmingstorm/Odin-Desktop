@@ -198,6 +198,11 @@ second policy layer.
 | `conversations.reset_context` | `{id, expected_rev}` | `{conversation}`. Odin's model context restarts; the visible transcript stays. A `notice` message records it. |
 | `conversations.mark_read` | `{id, through_message_id}` | `{conversation}` with its new `unread` |
 
+New `Chat` and `New chat` conversations get a local title from the first user topic in the
+same revision and `conversation.updated` event. Greetings, thanks and textless uploads leave
+the title pending. A manual rename cancels automatic titling, even back to a default title.
+`generate_title` uses the same selection on existing messages, never a provider call.
+
 ### Search and jump
 
 | Method | Params | Result |

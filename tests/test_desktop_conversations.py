@@ -71,20 +71,20 @@ def test_first_local_user_commit_titles_once_in_the_same_revision(graph, default
     assert conversations.get(cid)["title"] == "New chat"
 
 
-@pytest.mark.parametrize("text", [
-    "Check the logs\nrm -rf /tmp/foo", "git status", "Read my files\nGet-Process -Name Odin",
-    "Please run docker ps", "Get-Process", "echo hello", "`whoami`", "/resume", "make install",
-    "My password is something", "Authorization: Bearer example", "Explain my API key",
-    "Read https://example.com", "Check my inbox. My token is hidden", "a" * 5000,
-    "Please check 10.1.1.1", "Verify code 123456", "Build the page\nPassword: example",
-    "Read example.com", "Check the logs\nGet-Process Odin", "Review this --debug",
+@pytest.mark.parametrize("text,expected", [
+    ("Check the logs\nrm -rf /tmp/foo", "Check the logs"),
+    ("Please run docker ps", "Run docker ps"),
+    ("My password is something", "Private message"),
+    ("Explain my API key", "Explain my API key"),
+    ("Read https://example.com/private", "Read example.com"),
+    ("Check my inbox. My token is hidden", "Check my inbox"),
 ])
-def test_unsafe_first_message_does_not_title_or_retry(graph, text):
+def test_first_topic_sets_a_short_title_once(graph, text, expected):
     _, _, conversations, transcript = graph
     cid = conversations.create()["conversation"]["id"]
     transcript.commit(cid, "user", text)
     transcript.commit(cid, "user", "Help me plan the release")
-    assert conversations.get(cid)["title"] == "Chat"
+    assert conversations.get(cid)["title"] == expected
 
 
 def test_never_retitle_a_legacy_record_custom_chat_or_manual_default(graph):

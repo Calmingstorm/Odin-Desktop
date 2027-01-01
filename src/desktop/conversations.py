@@ -6,6 +6,7 @@ import re
 import unicodedata
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from ..llm.secret_scrubber import iter_secret_spans
@@ -25,83 +26,90 @@ def now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
-_SENSITIVE = re.compile(
-    r"\b(?:passwords?|passwd|pwd|passphrases?|secrets?|tokens?|credentials?|bearer|auth|"
-    r"authorization|keys?|apikey|pin|otp|passcode|cookie|mnemonic|seed|recovery|login|"
-    r"pass phrase|kennwort|passwort|geheimnis|schlüssel|commands?|execute|run|shell|sudo|"
-    r"bash|powershell|cmd|curl|wget|ssh|kubectl|systemctl|echo|chmod|chown|git|docker ps|"
-    r"make (?:install|test|build|clean|all)|npm|pip|npx|whoami|ipconfig)\b", re.I)
-_PROMPT = re.compile(
-    r"^(?:(?:hi|hey|hello)(?: odin)?[,.! ]+)?(?:please )?(?:(?:can|could|would) you )?"
-    r"(?:please )?(?:help me (?:with )?)?", re.I)
-_REQUEST = re.compile(
-    r"^(?:please |(?:can|could|would) you |help me |bitte |(?:kannst|könntest) du )", re.I)
-_GERMAN_PROMPT = re.compile(
-    r"^(?:(?:kannst|könntest) du (?:mir )?(?:bitte )?|bitte )", re.I)
-_GREETING = re.compile(
-    r"(?:hi|hey|hello|hallo)(?: odin)?|(?:(?:can|could|would) you )?(?:please )?help me", re.I)
 _DEFAULT_TITLES = {"Chat", "New chat"}
-_POWERSHELL_VERB = re.compile(
-    r"\b(?:get|set|new|remove|invoke|start|stop|write|read|select)-[a-z]", re.I)
-_COMMAND_START = re.compile(
-    r"(?:docker|python|node|yarn|apt|cat|rm|ls|cp|mv|cd|dir|del|sh|ps|kill|ping|grep|find|"
-    r"mkdir|export|printf|net|sc|ip|brew|service|type|touch|tar|bash)(?:\s|$)", re.I)
-_NOT_PROSE = re.compile(
-    # A dot touching a letter suggests a hostname or filename. A single decimal
-    # point is fine, but not a chain of dotted numbers or a command-line switch.
-    r"[^\W\d]\.\w|\w\.[^\W\d]|\d\.\d+\.\d|(?<!\w)-|-(?!\w)|"
-    r"\b(?:code|verification|pass|cvv)\b.{0,12}\d|\b\d{4}\b.{0,12}\bcode\b", re.I)
+_TITLE_LIMIT = 48
+_GREETING = re.compile(
+    r"^(?:(?:hi|hey|hello|hallo|moin|servus|odin|good (?:morning|afternoon|evening)|"
+    r"guten (?:morgen|tag|abend)|thanks|thank you|danke|vielen dank)(?:[\s,.!?:;]+|$))+", re.I)
+_REQUEST = re.compile(
+    r"^(?:(?:please|bitte|(?:can|could|would) you|(?:kannst|könntest) du(?: mir)?|"
+    r"help me(?: with)?)[ ,:]+)+", re.I)
+_LINK = re.compile(r"\b(?:[a-z][a-z0-9+.-]{0,24}://|www\.)\S+", re.I)
+# Prose disclosures and short codes aren't necessarily structured credentials.
+_DISCLOSURE = re.compile(
+    r"\b(?:(?:password|passwd|passphrase|passwort|kennwort|api[ _-]?key|secret|token|"
+    r"authorization|pin|otp|code) *(?:[:=]|(?:is|ist)\b)|bearer |(?:code|pin|verify) \d{4,}|"
+    r"\d{4,} code\b)", re.I)
+_LOG = re.compile(
+    r"^(?:Traceback \(|\[?\d{4}-\d\d-\d\d[T ]|\[?\d\d:\d\d:\d\d|"
+    r"\[?(?:DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL|CRITICAL)\b[:\] ]|\w+Error:)")
+_CODE = re.compile(
+    r"^(?:```|~~~|\$ |#!|[\[{]|(?:def|class|import|from \S+ import|const|let|function) \w|"
+    r"\w+(?:\.\w+)*\(|\w+ *=|-----BEGIN )")
+_TRAILING = set(
+    "a an the and or but that to for of with from in at by on my your & "
+    "der die das den dem des ein eine und oder mit für auf von zu im am dass".split())
 
 
-def _has_topic(text: str) -> bool:
-    opener = text.strip()
-    return bool(opener and not _GREETING.fullmatch(opener.rstrip(".,!?").strip()))
+def _site(match: re.Match) -> str:
+    link = match.group()
+    try:
+        host = urlsplit(link if "://" in link else "//" + link).hostname
+    except ValueError:  # Even a malformed link must not prevent a message commit.
+        return "link"
+    return (host or "link").removeprefix("www.").rstrip(".,!;)")
+
+
+def _title_phrase(subject: str) -> str:
+    # Preserve dots inside filenames, hostnames and version numbers.
+    subject = re.split(r"[.!?:;](?: |$)| (?:and|&) tell me\b", subject, maxsplit=1, flags=re.I)[0]
+    subject = re.sub(r" (?:please|bitte)$", "", subject, flags=re.I)
+    if len(subject) > _TITLE_LIMIT:
+        # Keep paired comparisons ("between X and Y") together.
+        boundary = r", | (?:that|but|dass|aber) "
+        if not re.search(r"\b(?:between|zwischen)\b", subject, re.I):
+            boundary += r"| (?:and|und|&) "
+        subject = re.split(boundary, subject, maxsplit=1, flags=re.I)[0]
+    if len(subject) > _TITLE_LIMIT:
+        subject = subject[:_TITLE_LIMIT + 1].rpartition(" ")[0]
+        # Drop a partial qualifier rather than ending on e.g. "on the remote".
+        subject = re.sub(r" (?:on|in|at|with|for|auf|mit) (?:the |a |my )?\S+$", "", subject,
+                         flags=re.I)
+    words = subject.strip(" ,").split()
+    while words and words[-1].casefold() in _TRAILING:
+        words.pop()
+    title = " ".join(words).rstrip(",")
+    return title[:1].upper() + title[1:] if title else "Pasted text"
 
 
 def _short_title(text: str) -> str | None:
-    """Screen the whole composer input, then shorten only the requested subject."""
-    if not text or len(text) > 32_000 or any(iter_secret_spans(text)):
-        return None
-    prose = " ".join(text.split())
-    if _SENSITIVE.search(prose) or _POWERSHELL_VERB.search(prose) or _NOT_PROSE.search(prose):
-        return None
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if any(_COMMAND_START.match(line) for line in lines):
-        return None
-    # Allow percentages and spaced arithmetic in supporting text, not assignments,
-    # phone numbers, command switches or arbitrary punctuation in a sidebar title.
-    plain = re.sub(r"(?<=\d)%|(?<= )[+=](?= )", " ", prose)
-    if any(not char.isalpha() and char not in "0123456789 ,.!?'’:-()“”\"" for char in plain):
-        return None
-    # Long pastes often put the actual request after several paragraphs of context.
-    # Never skip ahead to another message or inspect the assistant's reply.
-    if len(prose) > 512 and not _REQUEST.match(prose):
-        prose = next((line for line in lines if _REQUEST.match(line)), prose)
-    prose = " ".join(re.sub(r'[()“”"]', ' ', prose).split())
-    prose = _GERMAN_PROMPT.sub("", _PROMPT.sub("", prose))
-    subject = re.split(r"[?!:]|\.(?!\d)", prose, maxsplit=1)[0].strip(" ,")
-    if sum(char.isdigit() for char in subject) > 4:
-        return None
-    words = subject.split()
-    if (len(words) < 2 or not any(char.isalpha() for char in subject)
-            or subject.lower() in {"help me", "thank you", "hello odin", "hi odin"}):
-        return None
-    if _COMMAND_START.match(subject):
-        return None
-    # Mixed case is normal for product names (ChatGPT, GitHub). Only inspect
-    # words we would display here; the privacy checks above cover the whole input.
-    words = words[:8]
-    for word in words:
-        if "+" in word or "=" in word:
-            return None
-        if len(word) > 20 or (word.isupper() and sum(c.isalpha() for c in word) > 6):
-            return None
-        if len(word) > 12 and not (word.islower() or word.istitle()):
-            return None
-    while len(" ".join(words)) > 52:
-        words.pop()
-    title = " ".join(words).rstrip(",")
-    return title[:1].upper() + title[1:]
+    """Choose the first topic, leaving greetings and textless uploads pending."""
+    fallback = "Pasted text" if text.strip() else None
+    for raw in text.splitlines():
+        line = _GREETING.sub("", raw.strip())
+        if not line and raw.strip():
+            fallback = None
+            continue
+        if _LOG.match(line):
+            return "Pasted log"
+        if _CODE.match(line):
+            return "Pasted code"
+        if not any(char.isalpha() for char in line):
+            continue
+        # Remove whole links' private parts first, then scrub before cutting a key
+        # in half or losing the quotes around a credential value.
+        line = _LINK.sub(_site, line)
+        pieces, cursor = [], 0
+        for start, end in iter_secret_spans(line):
+            pieces.append(line[cursor:start])
+            cursor = end
+        pieces.append(line[cursor:])
+        line = " ".join(re.sub(r'[()“”"\x00-\x1f]', ' ', " ".join(pieces)).split())
+        line = _DISCLOSURE.split(line, 1)[0].strip(" ,")
+        if not line or line.lower() in {"my", "mein", "your"}:
+            return "Private message"
+        return _title_phrase(_REQUEST.sub("", line) or line)
+    return fallback
 
 
 class ConversationError(ValueError):
@@ -200,11 +208,11 @@ class ConversationStore:
                                       (canonical_json(record), record["id"]))
 
     def _changed(self, record: dict, *, user_text: str | None = None) -> dict:
-        if user_text is not None and record.get("_title_pending") and _has_topic(user_text):
-            # Only a greeting or a textless upload defers the decision. A blocked
-            # prompt consumes the opportunity, as does a manual rename in update().
-            record.pop("_title_pending")
-            record["title"] = _short_title(user_text) or record["title"]
+        if user_text is not None and record.get("_title_pending"):
+            title = _short_title(user_text)
+            if title:
+                record.pop("_title_pending")
+                record["title"] = title
         record["rev"] += 1
         record["updated_at"] = now()
         self._write(record)
@@ -308,8 +316,7 @@ class ConversationStore:
         rows = self.store.connection.execute(
             "SELECT text FROM desktop_messages WHERE conversation_id=? AND role='user' "
             "ORDER BY position", (id,))
-        opener = next((row[0] for row in rows if _has_topic(row[0])), None)
-        title = _short_title(opener) if opener else None
+        title = next(filter(None, (_short_title(row[0]) for row in rows)), None)
         if not title or title in _DEFAULT_TITLES:
             raise ConversationError("bad_request", "Couldn't suggest a safe title from the "
                                     "opening message. Use Rename to choose one.")
