@@ -129,6 +129,20 @@ describe('the list of agents', () => {
 })
 
 describe('an agent page', () => {
+  it('resumes reading the open agent and keeps its draft after a lost connection', async () => {
+    store.state.app.link = 'ready'
+    const root = await open()
+    root.find('textarea')!.type('Keep this steering message')
+    store.state.app.link = 'reconnecting'
+    workList.mockRejectedValueOnce(new Error('disconnected'))
+    await vi.advanceTimersByTimeAsync(1300); await flush()
+    shown = thread([{ kind: 'update', text: 'Back online' }])
+    store.state.app.link = 'ready'
+    await flush()
+    expect(text(root)).toContain('Back online')
+    expect(root.find('textarea')!.value).toBe('Keep this steering message')
+  })
+
   it('shows the run in order, with its tool calls together and the answer that was sent back', async () => {
     shown = { ...thread([
       { kind: 'update', text: 'Looking at the disks.' }, call('a'), call('b', 'failed'),

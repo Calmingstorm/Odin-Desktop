@@ -82,6 +82,11 @@ function tick(): void {
   else void read()
 }
 defineExpose({ read })
+// Reload even when the agent card itself hasn't changed. A failed poll stops
+// the timer, and reconnect otherwise refreshes only the list of cards.
+watch(() => [state.app.link, state.recoveryEpoch] as const, ([link]) => {
+  if (link === 'ready') void read()
+})
 watch(() => [props.item.state, metadata(props.item).last_consumed_sequence, metadata(props.item).inbox_sequence, props.item.settlement?.state].join('|'), () => void read(), { immediate: true })
 onBeforeUnmount(() => { epoch++; clearTimeout(timer) })
 
