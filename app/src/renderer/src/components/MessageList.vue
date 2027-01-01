@@ -372,6 +372,7 @@ async function older(): Promise<void> {
   pinned = false
   historyPaging.value = true
   olderUsed.value = true
+  const highlight = state.highlightId
   // Measure only what was inserted above the old first row. Live replies below
   // it and reader movement during the fetch must not count towards the shift.
   const anchor = content.value?.querySelector?.<HTMLElement>(':scope > :is(.msg, .activity-turn)')
@@ -380,7 +381,7 @@ async function older(): Promise<void> {
   try {
     await loadOlder(id)
     await nextTick()
-    if (state.activeId === id && scroller.value === el && !jump.value && !state.highlightId && (!anchor || anchor.isConnected)) {
+    if (state.activeId === id && scroller.value === el && !jump.value && state.highlightId === highlight && (!anchor || anchor.isConnected)) {
       const shift = offset() - before
       if (shift) el.scrollTop += shift
     }

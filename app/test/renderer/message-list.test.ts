@@ -176,7 +176,9 @@ describe('scrolling to the latest messages', () => {
     expect(scroller.scrollTop).toBe(7500)
   })
 
-  it('preserves the reading anchor when older messages load and retains the exhausted-history control', async () => {
+  it.each([null, 'c1-0'])('preserves the reading anchor when older messages load with highlight %s', async highlight => {
+    store.state.highlightId = highlight
+    await flush()
     await settle()
     let land!: (answer: Result<{ items: Message[]; has_more: boolean }>) => void
     const listMessages = vi.fn(() => new Promise<Result<{ items: Message[]; has_more: boolean }>>((resolve) => { land = resolve }))
