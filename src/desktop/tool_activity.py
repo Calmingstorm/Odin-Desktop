@@ -58,8 +58,7 @@ def activity_label(tool, arguments):
                     label += f" from line {line}"
                 return label
     elif tool == "manage_process":
-        payload = arguments.get("payload")
-        action = payload.get("action") if isinstance(payload, dict) else None
+        action = arguments.get("action")
         if isinstance(action, str) and action in _PROCESS:
             return _PROCESS[action]
     elif tool == "apply_patch":

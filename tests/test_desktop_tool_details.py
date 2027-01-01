@@ -165,7 +165,7 @@ def test_action_labels_do_not_quote_commands_or_private_inputs():
     batch = {"command": "cd project; git status -sb; git diff"}
     assert activity_label("run_command", batch) == "Check repository status"
     assert activity_label("run_script", {"script": "private"}) == "run_script"
-    assert activity_label("manage_process", {"payload": {"action": "poll", "pid": 123}}) == (
+    assert activity_label("manage_process", {"action": "poll", "pid": 123}) == (
         "Check process output")
     assert activity_label("read_file", {"path": r"C:\private\test.py", "start_line": 17}) == (
         "Read test.py from line 17")
