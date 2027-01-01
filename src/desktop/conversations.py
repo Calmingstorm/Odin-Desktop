@@ -37,7 +37,7 @@ _REQUEST = re.compile(
     r"help me(?: with)?)[ ,:]+|"
     # "Question: ..." and "Bug: ..." name no topic by themselves.
     r"(?:(?:quick|short|another|one more|kurze|noch eine) )?(?:question|bug(?: report)?|issue|"
-    r"problem|idea|task|todo|feature request|note|reminder|follow-?up|frage|fehler|aufgabe|idee|"
+    r"problem|idea|task|todo|feature request|note|reminder|follow-?up|code|frage|fehler|aufgabe|idee|"
     r"notiz)(?::|,| [-–]) +)+", re.I)
 _LINK = re.compile(
     r"(?:\b(?:[a-z][a-z0-9+.-]{0,24}://|www\.)|(?<![\w:/])//|"
@@ -46,13 +46,35 @@ _LINK = re.compile(
 _KEY = re.compile(r"\b(?:sk-|github_pat_|glpat-)[a-zA-Z0-9_-]{16,}")
 # Prose disclosures and short codes aren't necessarily structured credentials.
 _DISCLOSURE = re.compile(
-    r"\b(?:(?:\w{1,64}_)?(?:password|passwd|pwd|passphrase|passwort|kennwort|api[ _-]?key|"
-    r"secret|token|authorization|pin|otp|code) *(?:[:=]|(?:is|ist)\b)|"
-    r"(?:password|passwd|pwd|passphrase|passwort|kennwort|api[ _-]?key|token) "
-    r"(?!(?:manager|hashing|reset|policy|requirements|rotation|expiry|limit|usage|count|for|on|in|to)\b)|"
-    r"(?:password|passphrase|api[ _-]?key|token) (?:for|on|in) .{1,96}?(?: (?:is|ist)\b|[:=])|"
-    r"bearer |(?:code|pin|verify) \d{4,}|"
-    r"\d{4,} code\b)", re.I)
+    r"\b(?:bearer |verify \d{4,}|\d{4,} code\b|"
+    r"(?P<label>(?:\w{1,64}_)?(?:password|passwd|pwd|passphrase|passwort|kennwort|api[ _-]?key|"
+    r"secret|token|authorization|pin|otp|code))\b)", re.I)
+_PREDICATE = re.compile(
+    r"(?: (?:for|on|in|für) .{1,96}?)? (?:is|ist) +([^ ]+)", re.I)
+_PROSE = set(
+    "wrong not expired invalid slow missing too still gone lost broken incorrect weak strong "
+    "falsch nicht abgelaufen ungültig langsam zu noch weg verloren kaputt schwach stark".split())
+
+
+def _before_disclosure(line: str) -> str:
+    for match in _DISCLOSURE.finditer(line):
+        label = match['label']
+        if label and not line.startswith('--', max(0, match.start() - 2)):
+            end = match.end()
+            if predicate := _PREDICATE.match(line, end):
+                if predicate[1].rstrip('.,!?:;').casefold() in _PROSE:
+                    continue
+            elif assignment := re.compile(r' *[:=] *([^ ]*)').match(line, end):
+                if label.casefold() == 'code' and not any(c.isdigit() for c in assignment[1]):
+                    continue
+            elif word := re.compile(r' +([^ ]+)').match(line, end):
+                value = word[1].rstrip('.,!?:;')
+                if value.isalpha() and not any(c.isupper() for c in value[1:]):
+                    continue
+            else:
+                continue
+        return line[:match.start()].strip(' ,-')
+    return line
 _LOG = re.compile(
     r"^(?:Traceback \(|\[?\d{4}-\d\d-\d\d[T ]|\[?\d\d:\d\d:\d\d|"
     r"\[?(?:DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL|CRITICAL)\b[:\] ]|\w+Error:)")
@@ -122,7 +144,7 @@ def _short_title(text: str) -> str | None:
             cursor = end
         pieces.append(line[cursor:])
         line = " ".join(re.sub(r'[()“”"\x00-\x1f]', ' ', " ".join(pieces)).split())
-        line = _DISCLOSURE.split(line, 1)[0].strip(" ,-")
+        line = _before_disclosure(line)
         subject = _REQUEST.sub("", line) or line
         if not subject or subject.lower() in {"my", "mein", "your"}:
             return "Private message"
