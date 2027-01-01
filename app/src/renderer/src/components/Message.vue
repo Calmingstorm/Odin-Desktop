@@ -20,8 +20,6 @@ const props = defineProps<{
   highlight?: boolean
   /** Copy and thread actions; off in the view around a search result. */
   actions?: boolean
-  /** Side messages aren't transcript positions, so they cannot start threads. */
-  copyOnly?: boolean
   /** How each audio attachment was heard (request.audio_receipts), by attachment position. */
   audio?: AudioReceipt[]
 }>()
@@ -157,7 +155,6 @@ function onImageError(ref: string): void {
         <span class="copied" role="status" aria-atomic="true">{{ copied }}</span>
         <button ref="copyButton" class="msg-action" :aria-label="`Copy ${messageLabel}`" :aria-expanded="copyOpen" :aria-controls="`copy-${message.id}`" @click="copyOpen = !copyOpen">Copy</button>
         <button
-          v-if="!copyOnly"
           class="msg-action"
           :aria-label="`Thread from here: ${messageLabel}`"
           title="Start a new thread that carries this conversation's context up to here"

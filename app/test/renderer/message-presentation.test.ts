@@ -25,6 +25,12 @@ const message = (patch: Partial<ChatMessage> = {}): ChatMessage => ({
 })
 
 describe('message authorship and app avatar', () => {
+  it('offers both transcript actions without a separate side-message mode', () => {
+    expect(Reflect.get(Message, 'props')).not.toHaveProperty('copyOnly')
+    mounted = mount(Message, { message: message({ role: 'user' }), conversationId: 'chat', actions: true })
+    expect(mounted.root.button('Thread from here')).toBeDefined()
+    expect(mounted.root.button('Copy')).toBeDefined()
+  })
   it('places uploaded photos before the caption, keeps voice indices and falls back on decode errors', async () => {
     const photo = { ref: 'a_' + '1'.repeat(32), name: 'photo.png', mime: 'image/png', size: 12 }
     const audio = { ref: 'voice', name: 'speech.webm', mime: 'audio/webm', size: 17, voice_note: true }
