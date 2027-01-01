@@ -49,7 +49,7 @@ async function launch(real = false, scenario?: string, profile?: string): Promis
   app = await electron.launch({ executablePath: require('electron'), args: [appDir, '--force-renderer-accessibility'],
     cwd: appDir, env, chromiumSandbox: true, colorScheme: null })
   page = await app.firstWindow()
-  await expect(page.locator('.link.ready')).toContainText('Connected')
+  await expect(page.locator('.link.ready')).toBeVisible()
   launchEvidence = await app.evaluate(({ BrowserWindow }) => {
     // Electron's diagnostic method exists at runtime but is absent from its public TypeScript surface.
     const contents = BrowserWindow.getAllWindows()[0]!.webContents as unknown as {
@@ -413,7 +413,12 @@ test('keyboard menus, modal trapping, restored focus and conversation children',
   await page.keyboard.press('Escape')
   await expect(opener).toBeFocused()
   await page.keyboard.press('Enter')
-  await page.keyboard.press('ArrowDown')
+  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  const entries = await menu.getByRole('menuitem').allTextContents()
+  for (const entry of entries.slice(1, entries.indexOf('New thread from here') + 1)) {
+    await page.keyboard.press('ArrowDown')
+    await expect(menu.getByRole('menuitem', { name: entry, exact: true })).toBeFocused()
+  }
   await expect(menu.getByRole('menuitem', { name: 'New thread from here' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.locator('.inherited')).toContainText('continued from')
@@ -431,7 +436,11 @@ test('keyboard running task steer queue stop and guarded resume', async () => {
   await send('slow keyboard task')
   await expect(page.locator('.working')).toBeVisible()
   await send('keyboard steer')
-  await expect(page.locator('.steer-state')).toContainText('Added to Odin’s context')
+  const steer = page.locator('.steer-message')
+  await expect(steer).toContainText('keyboard steer')
+  await expect(steer.locator('.steer-state')).toHaveText('waiting for Odin to read it')
+  // Once Odin has read it, it is a message like any other.
+  await expect(steer.locator('.steer-state')).toHaveCount(0)
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveAccessibleDescription(/Enter to steer .* Ctrl\+Enter to queue/)
   await send('queued keyboard follow up', 'Control+Enter')
   await expect(page.locator('.queued')).toBeVisible()
@@ -479,8 +488,9 @@ test('200 percent zoom reflow, reduced motion and keyboard view menu', async () 
   await launch()
   await send('slow reflow keyboard')
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await expect(page.locator('.spinner')).toBeVisible()
-  expect(await page.locator('.spinner').evaluate((el) => getComputedStyle(el).animationName)).toBe('none')
+  const mark = page.locator('.working .orbit')
+  await expect(mark).toBeVisible()
+  expect(await mark.evaluate((el) => [el, ...el.querySelectorAll('*')].map((part) => getComputedStyle(part).animationName).filter((name) => name !== 'none'))).toEqual([])
   await nativeKey('ctrl+0', 'Odin')
   await nativeKey('ctrl+plus', 'Odin')
   await expect.poll(async () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor())).toBeGreaterThan(1)
@@ -797,9 +807,9 @@ test('a notification for a long reply opens it at its start, even before it rend
   // Leave and come back: the list is rebuilt, and the long reply never renders in it.
   const conversations = page.getByRole('navigation', { name: 'Conversations', exact: true })
   const title = (await conversations.locator('.conv.active').getAttribute('aria-label'))!
-  await activate(page.getByRole('button', { name: 'New chat', exact: true }))
+  await activate(page.locator('button.new-conversation'))
   await expect(conversations.locator('.conv.active')).toHaveCount(0)
-  await activate(conversations.getByRole('button', { name: title, exact: true }))
+  await activate(conversations.locator('.conv').filter({ hasText: title }))
   await expect(page.locator('.msg.assistant').filter({ hasText: 'Echo: short follow-up 16' })).toBeVisible()
   // The case under test: the reply has only its estimated height here, never its rendered one.
   expect(await long.evaluate((el) => (el as HTMLElement).offsetHeight)).toBeLessThan(200)
@@ -844,39 +854,83 @@ test('work panel keyboard controls, focus return and target names', async () => 
   await expect(page.locator('.work-panel')).toHaveCount(0)
 })
 
-test('narrow window: Work sits above the chat, so no covered control stays in the keyboard order', async () => {
+/** Every control Tab reaches is the topmost element at its own centre: nothing focusable is under another surface. */
+async function tabThrough(steps: number): Promise<Set<string>> {
+  const visited = new Set<string>()
+  for (let n = 0; n < steps; n++) {
+    await page.keyboard.press('Tab')
+    const stop = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null
+      if (!el || el === document.body) return null
+      const box = el.getBoundingClientRect()
+      const top = box.width && box.height ? document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) : el
+      const name = `${el.tagName} ${el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 40)}`
+      return { name, covered: !!top && top !== el && !el.contains(top), area: el.closest('.work-panel') ? 'work' : el.closest('main.main') ? 'chat' : 'elsewhere' }
+    })
+    if (!stop) continue
+    expect(stop.covered, `a focused control is covered by another element: ${stop.name}`).toBe(false)
+    visited.add(stop.area)
+  }
+  return visited
+}
+
+async function resizeTo(width: number, height: number): Promise<void> {
+  await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]!.setContentSize(size[0]!, size[1]!), [width, height])
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width)
+}
+
+test('smaller window: the chat list makes room for Work and comes back after it', async () => {
   await launch()
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(800, 720))
-  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThanOrEqual(900)
+  await resizeTo(900, 720)
   const workButton = page.locator('.work-toggle')
+  const list = page.locator('.sidebar')
+  await expect(list).toBeVisible()
   await activate(workButton)
   await expect(page.getByRole('button', { name: 'Refresh work', exact: true })).toBeFocused()
-  await expect(page.locator('.work-panel')).toBeVisible()
+  await expect(list).toBeHidden()
   const message = page.getByRole('textbox', { name: 'Message', exact: true })
   await expect(message).toBeVisible()
   const work = (await page.locator('.work-panel').boundingBox())!
   const chat = (await page.locator('main.main').boundingBox())!
-  expect(work.y + work.height).toBeLessThanOrEqual(chat.y + 1)
-  // Every control Tab reaches is the topmost element at its own centre: nothing focusable is under the panel.
-  for (let n = 0; n < 40; n++) {
-    await page.keyboard.press('Tab')
-    const covered = await page.evaluate(() => {
-      const el = document.activeElement as HTMLElement | null
-      if (!el || el === document.body) return null
-      const box = el.getBoundingClientRect()
-      if (!box.width || !box.height) return null
-      const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-      return top && (top === el || el.contains(top)) ? null : `${el.tagName} ${el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 40)}`
-    })
-    expect(covered, 'a focused control is covered by another element').toBeNull()
-  }
+  expect(chat.x).toBeLessThanOrEqual(1)
+  expect(chat.width).toBeGreaterThan(400)
+  expect(work.x).toBeGreaterThanOrEqual(chat.x + chat.width - 1)
+  expect(work.height).toBeGreaterThan(600)
+  expect(await tabThrough(40)).toEqual(new Set(['work', 'chat']))
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-  await audit('work-narrow')
+  await audit('work-beside-chat')
   await page.locator('.work-panel').getByRole('button', { name: 'Close work', exact: true }).focus()
   await page.keyboard.press('Escape')
-  await expect(workButton).toBeFocused()
   await expect(page.locator('.work-panel')).toHaveCount(0)
-  await expect(message).toBeVisible()
+  await expect(list).toBeVisible()
+  await expect(workButton).toBeFocused()
+  // Opening the list while Work is open trades places with it.
+  await activate(workButton)
+  await expect(list).toBeHidden()
+  await activate(page.getByRole('button', { name: 'Open sidebar', exact: true }))
+  await expect(list).toBeVisible()
+  await expect(page.locator('.work-panel')).toHaveCount(0)
+})
+
+test('narrow window: Work covers the chat as a dialog and keeps the keyboard inside', async () => {
+  await launch()
+  await resizeTo(720, 720)
+  await activate(page.getByRole('button', { name: 'Open sidebar', exact: true }))
+  await activate(page.locator('.work-toggle'))
+  const dialog = page.getByRole('dialog', { name: 'Work', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toHaveAttribute('aria-modal', 'true')
+  await expect(page.getByRole('button', { name: 'Refresh work', exact: true })).toBeFocused()
+  const box = (await dialog.boundingBox())!
+  expect([box.x, box.y, box.width, box.height].map(Math.round)).toEqual([0, 0, 720, 720])
+  expect(await tabThrough(20)).toEqual(new Set(['work']))
+  await page.keyboard.press('Shift+Tab')
+  expect(await page.evaluate(() => !!document.activeElement?.closest('.work-panel'))).toBe(true)
+  await audit('work-narrow')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.work-panel')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Open sidebar', exact: true })).toBeFocused()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
 })
 
 test('keyboard and accessibility tree preserve honest unknown work outcomes and steer boundaries', async () => {
@@ -918,7 +972,8 @@ test('rejected assistant drafts never enter DOM or real AX tree, structural anno
   expect(await page.locator('body').textContent()).not.toContain('UNPUBLISHED_REJECTED_A11Y_DRAFT')
   expect(await ax('rejected-draft-working')).not.toContain('UNPUBLISHED_REJECTED_A11Y_DRAFT')
   await send('private steer content')
-  await expect(page.locator('.steer-state')).toContainText('Added to Odin’s context')
+  await expect(page.locator('.steer-message')).toContainText('private steer content')
+  await expect(page.locator('.steer-state')).toHaveCount(0)
   await activate(page.getByRole('button', { name: 'Stop the current task', exact: true }))
   await expect(page.locator('.working')).toHaveCount(0)
   await send('committed privacy keyboard result')
@@ -956,7 +1011,11 @@ test('delayed history pagination and search retain focused controls and the curr
   await expect(page.locator('.hit')).toHaveCount(1)
   await activate(page.locator('.hit'))
   await expect(page.locator('#m-history-110')).toBeFocused()
-  await tabTo(search)
+  // Opening a hit closes the search. It opens again on top of the message that was found.
+  await expect(search).toHaveCount(0)
+  await page.keyboard.press('Control+Shift+f')
+  await expect(search).toBeFocused()
+  await page.keyboard.insertText('History anchor 110')
   await page.keyboard.press('Enter')
   await expect(page.locator('.search-note').first()).toContainText('Searching')
   await expect(page.locator('#m-history-110')).toBeVisible()

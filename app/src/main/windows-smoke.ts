@@ -92,7 +92,7 @@ export async function windowsRealCoreSmoke(win: BrowserWindow, broker: Broker, r
     }
     if (phase === 'first') {
       await configureCannedProvider(broker, env.ODIN_SMOKE_PROVIDER_BASE_URL ?? '')
-      await until(async () => (await text('.link-text')).includes('Connected'), 'the connection indicator')
+      await until(() => run<boolean>('Boolean(document.querySelector(".link.ready"))'), 'the connection indicator')
       await click('button.new-conversation')
       await until(() => run('document.querySelector(".composer textarea")?.disabled === false'), 'the Home composer')
       assert.equal(await run<number>('document.querySelectorAll(".conv-row").length'), 0)

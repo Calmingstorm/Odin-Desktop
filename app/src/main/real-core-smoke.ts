@@ -11,6 +11,8 @@ import { reportPlainText } from '../shared/report-text'
 import { assertAdvancedInventory, advancedPresentation } from './advanced-capture-contract'
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+/** The link's own state. A warning takes the place of the word "Connected" in the bar. */
+const CONNECTED = 'Boolean(document.querySelector(".link.ready"))'
 interface SmokeMessage { id: string; role: string; text: string; request_id?: string; attachments?: unknown[]; artifacts?: unknown[] }
 
 // The engine's sentence for a request the provider rejects (src/error_presentation.py
@@ -440,14 +442,14 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
 
   let conversationId = ''
   if (!process.env.ODIN_SMOKE_PROVIDER_BASE_URL) {
-  await until(async () => (await text('.status')).includes('Connected') &&
+  await until(async () => await run<boolean>(CONNECTED) &&
     await run<boolean>(`['Status', 'Full /usage report'].every(label => Array.from(document.querySelectorAll('.chat-status .report-actions button')).some(e => e.textContent.trim() === label && !e.disabled))`), 'connected status bar and report actions')
   const compactStatus = await text('.status')
   assert(!compactStatus.includes(status.version), 'engine version belongs in General About, not the compact status bar')
   for (const provider of status.providers) {
     if (['degraded', 'unavailable', 'error', 'failed'].includes(provider.health)) {
-      assert(compactStatus.includes(`${provider.name} ${provider.health}`), 'status bar must retain actionable provider failures')
-    } else assert(!compactStatus.includes(`${provider.name} ${provider.health}`), 'status bar must omit routine provider badges')
+      assert(compactStatus.toLowerCase().includes(`${provider.name} ${provider.health}`), 'status bar must retain actionable provider failures')
+    } else assert(!compactStatus.toLowerCase().includes(`${provider.name} ${provider.health}`), 'status bar must omit routine provider badges')
   }
   screens.push({ screen: 'Status', text: await text('.status') })
   // A fresh profile opens on the start page and has no chat before its first message. A profile with a chat opens
@@ -576,7 +578,7 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
     if (await run('Boolean(document.querySelector(".first-run button"))')) {
       await run('Array.from(document.querySelectorAll(".first-run button")).find(b => b.textContent.trim() === "Retry")?.click()')
     }
-    await until(async () => (await text('.link-text')).includes('Connected'), 'real ready connection indicator')
+    await until(() => run<boolean>(CONNECTED), 'real ready connection indicator')
     // The seeded profile has one chat, and the app opens it.
     await until(() => run('document.querySelectorAll(".conv-row").length === 1 && Boolean(document.querySelector(".conv.active")) && !document.querySelector(".composer textarea")?.disabled'), 'the seeded real conversation')
     await until(async () => !(await text('.composer')).includes('Loading this conversation'), 'snapshot catch-up')

@@ -65,7 +65,7 @@ function page(options: { phase: 'first' | 'relaunch'; toolRuns?: boolean; draft?
   }
   const run = vi.fn(async (script: string) => {
     if (script === 'Boolean(window.odin)') return true
-    if (script.includes('.link-text')) return 'Connected'
+    if (script === 'Boolean(document.querySelector(".link.ready"))') return true
     if (script === 'document.querySelectorAll(".conv-row").length') return state.rows
     if (script === 'Boolean(document.querySelector("button.new-conversation"))') return true
     if (script === 'document.querySelector("button.new-conversation").click()') { state.open = false; return undefined }

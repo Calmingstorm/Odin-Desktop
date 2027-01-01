@@ -236,8 +236,7 @@ function fixture(provider = false, seeded = false, fault = '') {
   const text = (selector: string): string => {
     if (selector === 'Advanced settings') return 'Advanced settings'
     if (['Save listener setup', 'Save trigger source and secret', 'Clear per-trigger secret'].includes(selector)) return selector
-    if (selector === '.status') return [fault === 'disconnected-status' ? 'Disconnected' : 'Connected', 'Status', 'Usage',
-      fault === 'missing-provider-failure' ? '' : 'codex unavailable', fault === 'routine-provider-badge' ? 'ollama disabled' : '',
+    if (selector === '.status') return ['Status', 'Usage', fault === 'missing-provider-failure' ? 'Connected' : 'Codex unavailable', fault === 'routine-provider-badge' ? 'ollama disabled' : '',
       fault === 'old-status-version' ? '0.1.0.dev1' : ''].filter(Boolean).join(' ')
     if (selector === 'Status' || selector === 'Usage') return selector
     if (selector === '.conv.active .conv-title' || selector === '.conv-title') return title
@@ -251,7 +250,6 @@ function fixture(provider = false, seeded = false, fault = '') {
     if (selector === '.message-scroll') return messages.length ? messages.map(m => m.text).join('\n') : seeded && title === 'Chat' ? 'Harmless catch-up notice Due: yesterday late by 1 Omitted slots: 1' : 'Ask Odin anything.'
     if (selector === '.composer .panel-text') return panelText
     if (selector === '.report-body') return reportPage ? 'no rerun' : 'produced once'
-    if (selector === '.link-text') return 'Connected'
     if (selector === '.work-panel') return seeded ? 'Harmless completed task The outcome is not confirmed. ' + (cancelled ? 'Stopped' : '') : 'No work'
     if (selector === `.work-panel .work-state.cancelled[id$="-${encodeURIComponent('task:w_1')}-state"]`) return cancelled ? 'Stopped' : ''
     if (selector === '.tool-output pre') return fullOutput()
@@ -298,6 +296,7 @@ function fixture(provider = false, seeded = false, fault = '') {
     if (selector === '.search-panel') return searching ? 1 : 0
     if (absent.has(selector)) return 0
     if (selector.endsWith(' .capability-unavailable')) return selector.startsWith('section[aria-label="Computer use"]') ? 1 : 0
+    if (selector === '.link.ready') return fault === 'disconnected-status' ? 0 : 1
     if (selector === '.conv-row') return conversations.length
     if (selector === '.conv.active') return title ? 1 : 0
     if (selector === '.msg') return seeded ? 2 : messages.length
@@ -445,7 +444,7 @@ describe('real-core driver with entirely inert stateful ports', () => {
     expect(evidence.reads['conversation.snapshot'].recent[0]).toMatchObject({ outcome: 'failed', unknown_effects: 0 })
     expect(f.operations.filter(op => op[0] === 'submit').map(op => op[1])).toEqual(['/status', '/usage', submission])
     expect(f.operations.filter(op => op[0] === 'report')).toEqual([['report', 'Status'], ['report', 'Usage']])
-    expect(evidence.screens.find((screen: any) => screen.screen.endsWith(' / Status')).text).toBe('Connected Status Usage codex unavailable')
+    expect(evidence.screens.find((screen: any) => screen.screen.endsWith(' / Status')).text).toBe('Status Usage Codex unavailable')
     expect(f.skillRuns).toBe(2); expect(f.mcp).toBe(false)
     expect(evidence.screens.at(-1).screen).toContain('Search / committed transcript')
     expect(evidence.screens.map((screen: any) => screen.screen)).toEqual(expect.arrayContaining([

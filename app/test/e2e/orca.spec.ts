@@ -77,7 +77,7 @@ async function launch(scenario = 'privacy', real = false): Promise<void> {
   app = await electron.launch({ executablePath: process.env.ODIN_ORCA_ELECTRON ?? require('electron'), cwd: appDir, env,
     args: [appDir, '--force-renderer-accessibility', `--ozone-platform=${platform}`], chromiumSandbox: true })
   page = await app.firstWindow()
-  await expect(page.locator('.link.ready')).toContainText('Connected')
+  await expect(page.locator('.link.ready')).toBeVisible()
   launchEvidence = await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0]!
     window.show()
