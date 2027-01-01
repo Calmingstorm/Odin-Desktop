@@ -72,8 +72,8 @@ async function toggleTheme(): Promise<void> {
 <template>
   <div class="chat-status">
     <StatusBar />
-    <HeaderPopover id="usage-details" class="chat-context" heading="Codex usage" close-label="Close usage details"
-      aria-label="Codex usage" :title="quota ? `Codex usage · ${quota.account} · ${quota.window}: ${quota.label}` : 'Codex usage'">
+    <HeaderPopover id="usage-details" class="chat-context" heading="Usage" close-label="Close usage details"
+      aria-label="Usage" :title="quota ? `Usage · ${quota.account} · ${quota.window}: ${quota.label}` : 'Usage'">
       <template #trigger>
         <svg v-if="quota && quota.left !== null" class="meter" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <circle cx="12" cy="12" r="9" stroke="var(--rim)" />
@@ -82,7 +82,7 @@ async function toggleTheme(): Promise<void> {
         <svg v-else width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
           <path d="M3 15V9M9 15V3M15 15V6" />
         </svg>
-        <span class="usage-label">Codex usage</span>
+        <span class="usage-label">Usage</span>
       </template>
       <template #default="{ close }">
         <template v-if="usage">

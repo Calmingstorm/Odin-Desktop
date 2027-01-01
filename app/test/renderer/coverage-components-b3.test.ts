@@ -409,7 +409,7 @@ describe('B3 tool details and chat status', () => {
     status.core = { phase: 'ready', model: { main: 'Local', effort: 'high', provider: 'local' } }
     status.usage = { period: '24h', context: { used: measured(20), budget: measured(100) }, quota: [{ account: 'Primary', window: 'week', used_percent: measured(30), resets_at: '2026-10-08T10:00:00Z' }], tokens: measured(2000) }
     const view = await screen('ChatStatus')
-    const trigger = view.root.named('Codex usage')
+    const trigger = view.root.named('Usage')
     const panel = view.root.findAll((node) => node.props.id === trigger.props.popovertarget)[0]!
     expect(panel.props.role).toBe('dialog')
     expect(panel.textContent()).toContain(`resets ${new Date(status.usage.quota[0].resets_at).toLocaleString()}`)

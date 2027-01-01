@@ -11,8 +11,14 @@ const current = computed(() => state.app.link === 'ready' && status.epoch === st
 const core = computed(() => (current.value &&
   (!state.app.coreInstanceId || status.core?.core_instance_id === state.app.coreInstanceId) ? status.core : null))
 const problems = computed(() => (core.value?.providers ?? []).filter((p) => ['degraded', 'unavailable', 'error', 'failed'].includes(p.health)))
-const unknownEffects = computed(() => Object.values(state.views).reduce((sum, view) => sum +
-  (view?.unresolved.reduce((total, outcome) => total + outcome.unknown_effects, 0) ?? 0), 0))
+const unknownEffects = computed(() => Object.entries(state.views).map(([id, view]) => ({
+  id, count: view?.unresolved.reduce((sum, outcome) => sum + outcome.unknown_effects, 0) ?? 0
+})))
+function unknownMessage(skipChat?: string | null): string {
+  const n = unknownEffects.value.reduce((sum, chat) => chat.id === skipChat ? sum : sum + chat.count, 0)
+  return n ? `${n} ${n === 1 ? 'action with an unknown outcome' : 'actions with unknown outcomes'}` : ''
+}
+const history = computed(() => unknownMessage())
 const warnings = computed(() => {
   const messages: string[] = []
   if (current.value && status.coreError) messages.push(status.coreError)
@@ -22,8 +28,16 @@ const warnings = computed(() => {
   if (state.app.cleanupWarning) messages.push('Cleanup needs attention')
   return messages
 })
-const attention = computed(() => [...warnings.value, ...problems.value.map((p) => `${p.name} ${p.health}`)].join(' · '))
-const description = computed(() => [link.value, attention.value].filter(Boolean).join(' · '))
+function issues(outcomes: string): string[] {
+  return [...warnings.value, outcomes, ...problems.value.map((p) => `${p.name} ${p.health}`)].filter(Boolean)
+}
+// Never hide a lost connection behind a warning from a loaded chat.
+const alerts = computed(() => issues(history.value))
+const headline = computed(() => state.app.link === 'ready' && alerts.value.length ? alerts.value[0] : link.value)
+const more = computed(() => alerts.value.length - (state.app.link === 'ready' ? 1 : 0))
+const attention = computed(() => alerts.value.length > 0 || state.app.link === 'core-failed' || (state.app.link !== 'ready' && !!state.app.linkProblem))
+// MessageList already announces new unknown outcomes in the active chat.
+const announcement = computed(() => [link.value, ...issues(unknownMessage(state.activeId))].join(' · '))
 
 function report(close: () => void): void {
   close()
@@ -33,13 +47,14 @@ function report(close: () => void): void {
 
 <template>
   <div class="status">
-    <span class="sr-only" role="status" aria-atomic="true">{{ description }}</span>
-    <HeaderPopover id="connection-details" :class="['link', state.app.link]" heading="Connection to Odin"
-      close-label="Close connection details" :aria-label="`${link} · Connection details${attention ? ' · Needs attention' : ''}`" :title="description">
+    <span class="sr-only" role="status" aria-atomic="true">{{ announcement }}</span>
+    <HeaderPopover id="connection-details" :class="['link', state.app.link, { 'has-warning': attention }]" heading="Connection to Odin"
+      close-label="Close connection details" :aria-label="`${headline}${more > 0 ? ` +${more}` : ''} · Connection details`">
       <template #trigger>
-        <span class="led" aria-hidden="true"></span>
-        <span class="link-text">{{ link }}</span>
-        <span v-if="state.app.link === 'core-failed' || state.app.linkProblem && state.app.link !== 'ready'" class="attention" aria-hidden="true">!</span>
+        <span v-if="attention" class="attention" aria-hidden="true">!</span>
+        <span v-else class="led" aria-hidden="true"></span>
+        <span class="link-text" aria-hidden="true" :title="[link, ...alerts].join(' · ')">{{ headline }}</span>
+        <span v-if="more > 0" class="more" aria-hidden="true">+{{ more }}</span>
       </template>
       <template #default="{ close }">
         <p>This link is to the Odin engine on this computer. It doesn’t check remote hosts or whether a model can answer.</p>
@@ -49,7 +64,7 @@ function report(close: () => void): void {
           <div v-if="core?.model"><dt>Main model</dt><dd>{{ core.model.main }}</dd></div>
         </dl>
         <p v-for="(message, index) in warnings" :key="index" class="warning">{{ message }}</p>
-        <p v-if="unknownEffects">Chat history: {{ unknownEffects }} {{ unknownEffects === 1 ? 'action with an unknown outcome' : 'actions with unknown outcomes' }} in loaded chats. Review in the affected chat.</p>
+        <p v-if="history" class="warning">Chat history: {{ history }} in loaded chats. Review in the affected chat.</p>
         <button v-for="p in problems" :key="p.name" type="button" class="provider warning"
           :title="`Review ${p.name} in Models and providers`" @click="close(); openSettings('models')">{{ p.name }} {{ p.health }}</button>
         <p v-if="current && status.usageUnavailable && status.usageError">{{ status.usageError }}</p>
@@ -64,9 +79,10 @@ function report(close: () => void): void {
 <style scoped>
 .status { min-width: 0; }
 .status :deep(.link) { max-width: 100%; color: var(--warn); }
-.status :deep(.link.ready) { color: var(--muted); }
+.status :deep(.link.ready:not(.has-warning)) { color: var(--muted); }
 .status :deep(.link.core-failed) { color: var(--bad); }
-.link-text { color: inherit; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
+.link-text { color: inherit; max-width: 30ch; overflow: hidden; text-overflow: ellipsis; }
+.more { flex: none; font-weight: 600; }
 .led {
   --light: currentColor;
   flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--light);

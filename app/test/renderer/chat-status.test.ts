@@ -16,6 +16,7 @@ describe('chat header status', () => {
   beforeEach(() => {
     vi.stubGlobal('window', { odin: {} })
     state.view = 'chat'
+    state.activeId = null
     state.appearance = 'system'
     state.dark = true
     state.notice = ''
@@ -34,7 +35,7 @@ describe('chat header status', () => {
 
   it('connects each compact trigger to its native popover and leaves model controls to the composer', async () => {
     const header = mount(ChatStatus)
-    for (const [label, id] of [['Connected · Connection details', 'connection-details'], ['Codex usage', 'usage-details']] as const) {
+    for (const [label, id] of [['Connected · Connection details', 'connection-details'], ['Usage', 'usage-details']] as const) {
       const trigger = header.root.named(label)
       expect(trigger.props).toMatchObject({ popovertarget: id, 'aria-expanded': false, 'aria-controls': id, 'aria-haspopup': 'dialog' })
       const panel = details(header.root, id)
@@ -46,7 +47,9 @@ describe('chat header status', () => {
     }
     expect(details(header.root, 'connection-details').textContent()).toContain('gpt-6.1-sol')
     expect(header.root.findAll((n) => n.props['aria-controls'] === 'header-model-dialog' || n.props.role === 'switch')).toHaveLength(0)
-    expect(header.root.named('Codex usage').props.title).toContain('66% left')
+    expect(header.root.named('Usage').textContent()).toBe('Usage')
+    expect(header.root.named('Usage').props.title).toBe('Usage · Primary · Weekly limit: 66% left')
+    expect(details(header.root, 'usage-details-title').textContent()).toBe('Usage')
     header.unmount()
   })
 
@@ -57,7 +60,7 @@ describe('chat header status', () => {
     const panel = details(header.root, 'usage-details')
     expect(panel.textContent()).toContain('Weekly limit')
     expect(panel.textContent()).not.toMatch(/secondary|5-hour|Unknown/)
-    expect(header.root.named('Codex usage').props.title).toContain('77% left')
+    expect(header.root.named('Usage').props.title).toContain('77% left')
     status.usage!.quota = [{ ...empty, window: 'primary' }, { ...empty, window: '300m', used_percent: measured(0) },
       { ...empty, window: '10080m', used_percent: measured(100) }]
     await flush()
@@ -67,6 +70,7 @@ describe('chat header status', () => {
     status.usage!.quota = [empty]
     await flush()
     expect(panel.textContent()).toContain('No quota reported.')
+    expect(header.root.named('Usage').props.title).toBe('Usage')
     header.unmount()
   })
 
@@ -159,7 +163,7 @@ describe('chat header status', () => {
     expect(panel.textContent()).toContain('0 of 100 tokens')
     expect(panel.textContent()).toContain('~20 tokens · estimated')
     expect(panel.textContent()).toContain('Unknown')
-    expect(header.root.named('Codex usage').find('circle')).toBeUndefined()
+    expect(header.root.named('Usage').find('circle')).toBeUndefined()
     status.usage!.quota.push({ account: 'Second', window: '300m', used_percent: { kind: 'estimated', value: 81 }, resets_at: null })
     await flush()
     expect(panel.textContent()).toContain('Second · 5-hour limit')
@@ -194,7 +198,11 @@ describe('chat header status', () => {
     const bar = mount(StatusBar)
     await flush()
     expect(bar.root.findAll((node) => node.tag === 'button' && String(node.props.class).includes('provider')).map((n) => n.textContent())).toEqual(['degraded degraded', 'unavailable unavailable'])
-    expect(bar.root.named('Connected · Connection details · Needs attention').props.title).toContain('degraded degraded')
+    const trigger = bar.root.named('2 awaiting receipt +4 · Connection details')
+    expect(trigger.textContent()).toContain('2 awaiting receipt')
+    expect(trigger.textContent()).toContain('+4')
+    expect(trigger.textContent()).not.toContain('Connected')
+    expect(trigger.findAll(n => n.props.class === 'link-text')[0]!.props.title).toContain('degraded degraded')
     expect(bar.root.textContent()).toContain('2 awaiting receipt')
     expect(bar.root.textContent()).toContain('3 actions with unknown outcomes')
     expect(bar.root.textContent()).toContain('Cleanup needs attention')
@@ -204,13 +212,48 @@ describe('chat header status', () => {
     bar.unmount()
   })
 
-  it('keeps unconfirmed history out of the live link indicator', () => {
+  it('keeps unknown outcomes visible without repeating the active chat announcement', async () => {
+    state.activeId = 'chat'
     state.views = { chat: { unresolved: [{ unknown_effects: 7 }] } as NonNullable<typeof state.views[string]> }
     const bar = mount(StatusBar)
-    const button = bar.root.named('Connected · Connection details')
-    expect(button.props.title).toBe('Connected')
-    expect(button.textContent()).not.toContain('!')
+    const button = bar.root.named('7 actions with unknown outcomes · Connection details')
+    expect(button.textContent()).toContain('7 actions with unknown outcomes')
+    const live = bar.root.findAll(n => n.props.role === 'status')[0]!
+    expect(live.textContent()).not.toContain('unknown outcome')
     expect(details(bar.root, 'connection-details').textContent()).toContain('7 actions with unknown outcomes')
+    state.activeId = null
+    await flush()
+    expect(live.textContent()).toContain('7 actions with unknown outcomes')
+    state.views = {}
+    await flush()
+    expect(button.textContent()).toBe('Connected')
+    bar.unmount()
+  })
+
+  it('shows the first warning and a compact sign, keeping all details in one live region', async () => {
+    status.core!.phase = 'starting'
+    state.app.cleanupWarning = { id: 'notice', at: '', records: [] }
+    status.core!.providers = [{ name: 'ollama', health: 'error' }]
+    const bar = mount(StatusBar)
+    const button = bar.root.named('Odin is starting +2 · Connection details')
+    expect(button.props.class).toContain('has-warning')
+    expect(button.findAll(n => n.props.class === 'attention')[0]!.props['aria-hidden']).toBe('true')
+    expect(button.findAll(n => n.props.class === 'led')).toHaveLength(0)
+    expect(bar.root.findAll(n => n.props.role === 'status').map(n => n.textContent())).toEqual([
+      'Connected · Odin is starting · Cleanup needs attention · ollama error'
+    ])
+    status.core!.phase = 'ready'
+    await flush()
+    expect(button.textContent()).toContain('Cleanup needs attention')
+    state.app.cleanupWarning = null
+    await flush()
+    expect(button.textContent()).toContain('ollama error')
+    expect(button.textContent()).not.toContain('+')
+    state.app.unreceipted = 1
+    state.app.link = 'reconnecting'
+    await flush()
+    expect(button.props['aria-label']).toBe('Reconnecting +1 · Connection details')
+    expect(button.textContent()).not.toContain('ollama')
     bar.unmount()
   })
 
