@@ -222,6 +222,7 @@ describe('chat header status', () => {
     expect(details(bar.root, 'connection-details').textContent()).toContain('Codex unavailable')
     for (const [provider, providers, headline] of [
       ['ollama', [{ name: 'codex', health: 'degraded' }], 'Codex degraded'],
+      ['codex', [{ name: 'ollama', health: 'unavailable', unusable: true }], 'Ollama unavailable'],
       ['compat', [{ name: 'compat', health: 'unavailable' }, { name: 'codex', health: 'unavailable' }], 'OpenAI-compatible unavailable'],
       ['', [{ name: 'codex', health: 'unavailable' }], 'Codex unavailable']
     ] as const) {

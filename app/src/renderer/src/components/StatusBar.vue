@@ -18,7 +18,7 @@ const problems = computed(() => (core.value?.providers ?? [])
     health: p.health,
     // Codex starts switched on, so without an account it stays "unavailable". While another provider
     // answers, that is a detail and not a warning.
-    unused: p.health === 'unavailable' && !!core.value?.model?.provider && core.value.model.provider !== p.name
+    unused: !p.unusable && p.health === 'unavailable' && !!core.value?.model?.provider && core.value.model.provider !== p.name
   })))
 const unknownEffects = computed(() => Object.entries(state.views).map(([id, view]) => ({
   id, count: view?.unresolved.reduce((sum, outcome) => sum + outcome.unknown_effects, 0) ?? 0

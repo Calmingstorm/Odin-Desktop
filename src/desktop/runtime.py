@@ -227,6 +227,7 @@ class RuntimeService:
         facts = collect_status(observed)
         facts["version"] = VERSION
         # An absent client may mean lazy construction, not a disabled setting.
+        unusable = set()
         for name, section in (("codex", "openai_codex"), ("ollama", "ollama"),
                               ("compat", "openai_compatible")):
             client_name = "compatible_client" if name == "compat" else f"{name}_client"
@@ -239,6 +240,7 @@ class RuntimeService:
                     try:
                         if not guard.is_usable(f"llm_{name}"):
                             facts["providers"][name] = "unavailable"
+                            unusable.add(name)
                         elif not guard.is_available(f"llm_{name}"):
                             facts["providers"][name] = "degraded"
                     except Exception:
@@ -263,7 +265,8 @@ class RuntimeService:
             "capabilities": list(getattr(self.core, "capabilities", ())),
             "model": {"main": facts["model"], "effort": facts["reasoning_effort"],
                       "provider": facts["serving_provider"]},
-            "providers": [{"name": name, "health": health}
+            "providers": [{"name": name, "health": health,
+                           **({"unusable": True} if name in unusable else {})}
                           for name, health in facts["providers"].items()],
             "limits": {name: limits.get(name) for name in
                        ("chunk_bytes", "attachment_bytes", "attachments_per_turn")},

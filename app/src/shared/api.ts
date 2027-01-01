@@ -50,7 +50,7 @@ export interface CoreStatus {
   first_run?: FirstRunStatus
   webhook_ingress?: WebhookIngressStatus
   model?: { main: string; effort: string; provider: string }
-  providers?: Array<{ name: string; health: string }>
+  providers?: Array<{ name: string; health: string; unusable?: boolean }>
   limits?: { chunk_bytes: number; attachment_bytes: number; attachments_per_turn: number }
   /** The text Odin's /status shows. */
   summary?: string
