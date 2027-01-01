@@ -87,6 +87,17 @@ def test_first_topic_sets_a_short_title_once(graph, text, expected):
     assert conversations.get(cid)["title"] == expected
 
 
+def test_title_generation_cannot_be_combined_with_a_rename(graph):
+    _, _, conversations, transcript = graph
+    cid = conversations.create()["conversation"]["id"]
+    with pytest.raises(ConversationError, match="separate action"):
+        conversations.update(cid, 1, title="Other", generate_title=True)
+    transcript.commit(cid, "user", "Compare notes", request_id="first")
+    page = transcript.handle("messages.list", {"conversation_id": cid, "limit": 1})
+    assert page["items"][0]["text"] == "Compare notes" and "activity" not in page
+    assert conversations.get(cid)["title"] == "Compare notes"
+
+
 def test_never_retitle_a_legacy_record_custom_chat_or_manual_default(graph):
     _, _, conversations, transcript = graph
     custom = conversations.create("Project")["conversation"]

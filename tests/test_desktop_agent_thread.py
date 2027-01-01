@@ -5,7 +5,8 @@ import pytest
 
 from src.agents.manager import AgentState
 from src.llm.tool_history import assistant_content
-from tests.test_desktop_work import _controls, agent, bound, work as work
+from tests.test_desktop_work import _controls, agent, bound
+from tests.test_desktop_work import work as work
 
 
 def read(service, record):
@@ -60,7 +61,8 @@ def test_selective_projection_and_durable_terminal_thread(work):
         {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": "one", "content": "file output",
              "status": "succeeded", "audio_blocks": [b"private bytes"]},
-            {"type": "tool_result", "tool_use_id": "two", "content": "held", "status": "not_executed"}]},
+            {"type": "tool_result", "tool_use_id": "two", "content": "held",
+             "status": "not_executed"}]},
         {"role": "assistant", "content": assistant_content("Report text", [])}])
     item.result = "Report text"
     item.ended_at = item.created_at + 20
@@ -76,7 +78,8 @@ def test_selective_projection_and_durable_terminal_thread(work):
     assert saved["rows"][2]["status"] == "not_executed"
     assert service.list({"previews": True})["items"][0]["preview"] == "Report text"
     assert "do not show" not in json.dumps(saved)
-    assert service.store.connection.execute("SELECT COUNT(*) FROM desktop_conversations").fetchone()[0] == 1
+    count = service.store.connection.execute("SELECT COUNT(*) FROM desktop_conversations")
+    assert count.fetchone()[0] == 1
 
 
 @pytest.mark.asyncio
@@ -92,10 +95,12 @@ async def test_exactly_once_and_speaker_provenance(work):
     [line] = read(service, card)["thread"]["rows"]
     assert line["kind"] == "steer" and line["queued"] and line["text"] == "From user"
     assert item.last_consumed_sequence == 0
-    await controls.dispatch("work.control", bound(card, "steer", control_command_id="two", text="From parent"))
+    correction = bound(card, "steer", control_command_id="two", text="From parent")
+    await controls.dispatch("work.control", correction)
     assert item.drain_inbox()
     rows = read(service, card)["thread"]["rows"]
-    assert [(r["kind"], r["text"]) for r in rows] == [("steer", "From user"), ("parent", "From parent")]
+    assert [(r["kind"], r["text"]) for r in rows] == [
+        ("steer", "From user"), ("parent", "From parent")]
     assert not any(r.get("queued") for r in rows)
 
 
@@ -103,11 +108,55 @@ def test_fail_closed_foreign_chat_wrong_public_id_and_successor(work):
     service, parent, _ = work
     first = agent(service, parent)
     card = service.register("agent", "a", parent)
+    assert service.list({"agent_id": card["id"]})["error"]["code"] == "bad_request"
     assert read(service, dict(card, conversation_id="another")) == {"items": []}
     assert read(service, dict(card, id="a")) == {"items": []}
     agent(service, parent, created_at=first.created_at + 10).goal = "other generation"
     result = read(service, card)
     assert result["thread"] is None and "other generation" not in json.dumps(result)
+
+
+def test_running_preview_report_and_error_are_distinct(work):
+    service, parent, _ = work
+    item = agent(service, parent)
+    card = service.register("agent", "a", parent)
+    assert service.register("agent", "a", parent) == card
+    item.phase = "executing_tool"
+    item.messages = [{"role": "assistant", "content": assistant_content("", [
+        {"id": "one", "name": "run_script", "input": {"interpreter": "python3"}}])}]
+    assert service.list({"previews": True})["items"][0]["preview"] == "Run a Python script"
+    item.messages.extend([
+        {"role": "assistant", "content": assistant_content("", [
+            {"id": "two", "name": "report_to_parent", "input": {"message": "Build passed"}}])},
+        {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "two", "content": "accepted"}]},
+    ])
+    thread = read(service, card)["thread"]
+    assert thread["preview"] == "Build passed"
+    assert thread["rows"][-1] == {"kind": "report", "text": "Build passed"}
+    item.error = "Disconnected"
+    assert read(service, card)["thread"]["rows"][-1] == {"kind": "error", "text": item.error}
+
+
+def test_unavailable_tool_blocks_do_not_expose_private_data(work):
+    service, parent, _ = work
+    item = agent(service, parent)
+    card = service.register("agent", "a", parent)
+    item.messages = [
+        {"role": "assistant", "content": "x" * 256_001},
+        {"role": "assistant", "content": [None] * 120 + [
+            {"type": "tool_use", "id": "bad", "name": None},
+            {"type": "tool_use", "id": "raw", "name": "custom", "input": {"data": b"private"}},
+        ]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "raw",
+                                      "content": [b"private"]}]},
+    ]
+    thread = read(service, card)["thread"]
+    assert thread["partial"] and thread["preview"] == item.goal
+    update, call = thread["rows"]
+    assert update["text"] == "[Large block omitted]"
+    assert call["arguments"] == "[Arguments unavailable]" and call["output"] == ""
+    assert "private" not in json.dumps(thread)
 
 
 def test_long_tool_history_is_bounded_and_newest_result_survives(work):

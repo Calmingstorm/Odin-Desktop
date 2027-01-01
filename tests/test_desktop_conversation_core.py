@@ -49,6 +49,11 @@ async def test_conversation_admission_receipt_and_transcript_survive_core_restar
                 cid = answer["result"]["conversation"]["id"]
             listing = await request(reader, writer, "conversations.list")
             assert len(listing["result"]["items"]) == 1
+            for scope, count in (([cid, "deleted"], 1), ([], 0)):
+                found = await request(reader, writer, "search.query", {
+                    "query": "visible", "conversation_ids": scope})
+                assert len(found["result"]["hits"]) == count
+                assert found["result"]["next_cursor"] is None
             snapshot = await request(
                 reader, writer, "conversation.snapshot", {"conversation_id": cid})
             assert [m["text"] for m in snapshot["result"]["messages"]["items"]] == [

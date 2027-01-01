@@ -119,7 +119,8 @@ def agent_thread(db, record, item):
                 status = "pending"
                 if result:
                     status = ("outcome_unknown" if result.get("uncertain_outcome") else
-                              result.get("status") or ("failed" if result.get("is_error") else "succeeded"))
+                              result.get("status") or
+                              ("failed" if result.get("is_error") else "succeeded"))
                 call = {"kind": "call", "id": _text(block.get("id"), 180),
                         "tool": _text(name, 180), "summary": _text(activity_label(name, args), 180),
                         "arguments": _inputs(name, args), "status": _text(status, 64),
