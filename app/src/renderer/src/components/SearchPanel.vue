@@ -94,7 +94,8 @@ function close(): void { state.search.open = false }
 
 function browse(id = ''): void {
   folderId.value = id
-  query.value = ''
+  if (id) query.value = ''
+  else submit() // Leaving a folder looks for the same word everywhere.
   if (results.value) results.value.scrollTop = 0
   box.value?.focus()
 }
