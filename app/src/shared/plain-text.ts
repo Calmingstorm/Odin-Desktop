@@ -77,13 +77,20 @@ export function plainTextOf(text: string): string {
   return blocks.filter((b) => b !== '').join('\n\n').trim()
 }
 
-/** A text that was cut can end inside a code or bold passage. Close it, so that the parser reads the part like the whole. */
+/** A text that was cut can end inside a code, link or bold passage. Close it, so that the parser reads the part like the whole. */
 function closeMarks(part: string): string {
-  let text = part.replace(/[\s*`]+$/, '')
-  for (const [open, mark] of [[/`(?=\S|$)/, '`'], [/\*\*(?=[\p{L}\p{N}"'(]|$)/u, '**']] as const) {
+  let text = part.trimEnd()
+  /** Whether the parser left such a mark in the plain text of the last block. */
+  const left = (mark: RegExp): boolean => {
     const last = md.parse(text, {}).filter((token) => ['inline', 'fence', 'code_block'].includes(token.type)).at(-1)
-    if (last?.children?.some((child) => child.type === 'text' && open.test(child.content))) text += mark
+    return last?.children?.some((child) => child.type === 'text' && mark.test(child.content)) ?? false
   }
+  if (text.endsWith('`') && left(/`$/)) text = text.replace(/\s*`+$/, '')
+  if (left(/`(?=\S|$)/)) text += '`'
+  else if (left(/\]\(\S*$/)) text += ')'
+  else if (text.endsWith('*') && left(/\*/)) text = text.replace(/\s*\*+$/, '')
+  if (left(/(?<![\p{L}\p{N}*])\*(?=[\p{L}\p{N}"'(])/u)) text += '*'
+  if (left(/\*\*(?=[\p{L}\p{N}"'([]|$)/u)) text += '**'
   return text
 }
 

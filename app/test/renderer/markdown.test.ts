@@ -144,6 +144,13 @@ describe('one line for a list', () => {
       ['**`2**3 + 4… [shortened]', '2**3 + 4…'],
       ['**Files `**/*.py… [shortened]', 'Files **/*.py…'],
       ['All of it **… [shortened]', 'All of it…'],
+      ['Cleared `dist/*`… [shortened]', 'Cleared dist/*…'],
+      ['**Only `src/**/*`… [shortened]', 'Only src/**/*…'],
+      ['**Sorted*… [shortened]', 'Sorted…'],
+      ['As *planned*… [shortened]', 'As planned…'],
+      ['As *plan… [shortened]', 'As plan…'],
+      ['**Not *yet… [shortened]', 'Not yet…'],
+      ['See [the report](https://example.com/a… [shortened]', 'See the report…'],
       ['Run **this:\n\n```sh\nls **/*.md… [shortened]', 'Run **this: ls **/*.md…'],
       ['A lone ` stays when nothing was cut', 'A lone ` stays when nothing was cut'],
       ['```sh\nls **/*.md\n```', 'ls **/*.md']
