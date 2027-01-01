@@ -336,8 +336,10 @@ class RuntimeService:
                     item = work.get(name, {})
                     if type(item.get("total")) is not int or item.get("unknown_generations"):
                         continue
-                    estimated = not complete or item.get("estimated") or item.get("legacy_estimated")
-                    directions[name] = _number(item["total"], "estimated" if estimated else "measured")
+                    estimated = (not complete or item.get("estimated")
+                                 or item.get("legacy_estimated"))
+                    directions[name] = _number(item["total"],
+                                               "estimated" if estimated else "measured")
                 if all(item["value"] is not None for item in directions.values()):
                     estimated = any(item["kind"] == "estimated" for item in directions.values())
                     tokens = _number(sum(item["value"] for item in directions.values()),
