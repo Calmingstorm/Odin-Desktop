@@ -447,9 +447,10 @@ export async function realCoreSmoke(win: BrowserWindow, broker: Broker, out: str
   const compactStatus = await text('.status')
   assert(!compactStatus.includes(status.version), 'engine version belongs in General About, not the compact status bar')
   for (const provider of status.providers) {
+    const badge = `${provider.name === 'compat' ? 'openai-compatible' : provider.name} ${provider.health}`
     if (['degraded', 'unavailable', 'error', 'failed'].includes(provider.health)) {
-      assert(compactStatus.toLowerCase().includes(`${provider.name} ${provider.health}`), 'status bar must retain actionable provider failures')
-    } else assert(!compactStatus.toLowerCase().includes(`${provider.name} ${provider.health}`), 'status bar must omit routine provider badges')
+      assert(compactStatus.toLowerCase().includes(badge), 'status bar must retain actionable provider failures')
+    } else assert(!compactStatus.toLowerCase().includes(badge), 'status bar must omit routine provider badges')
   }
   screens.push({ screen: 'Status', text: await text('.status') })
   // A fresh profile opens on the start page and has no chat before its first message. A profile with a chat opens

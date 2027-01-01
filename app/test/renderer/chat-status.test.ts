@@ -212,6 +212,27 @@ describe('chat header status', () => {
     bar.unmount()
   })
 
+  it('warns about a provider nobody set up only while no other provider answers', async () => {
+    status.core!.providers = [{ name: 'codex', health: 'unavailable' }, { name: 'ollama', health: 'ok' }, { name: 'compat', health: 'disabled' }]
+    status.core!.model = { main: 'qwen3:8b', effort: 'medium', provider: 'ollama' }
+    const bar = mount(StatusBar)
+    const trigger = bar.root.named('Connected · Connection details')
+    expect(trigger.props.class).not.toContain('has-warning')
+    expect(bar.root.findAll(n => n.props.role === 'status')[0]!.textContent()).toBe('Connected')
+    expect(details(bar.root, 'connection-details').textContent()).toContain('Codex unavailable')
+    for (const [provider, providers, headline] of [
+      ['ollama', [{ name: 'codex', health: 'degraded' }], 'Codex degraded'],
+      ['compat', [{ name: 'compat', health: 'unavailable' }, { name: 'codex', health: 'unavailable' }], 'OpenAI-compatible unavailable'],
+      ['', [{ name: 'codex', health: 'unavailable' }], 'Codex unavailable']
+    ] as const) {
+      status.core!.model = { main: 'any', effort: 'medium', provider }
+      status.core!.providers = [...providers]
+      await flush()
+      expect(trigger.props['aria-label']).toBe(`${headline} · Connection details`)
+    }
+    bar.unmount()
+  })
+
   it('keeps unknown outcomes visible without repeating the active chat announcement', async () => {
     state.activeId = 'chat'
     state.views = { chat: { unresolved: [{ unknown_effects: 7 }] } as NonNullable<typeof state.views[string]> }

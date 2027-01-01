@@ -21,7 +21,7 @@ export type ModelStatus = { model_catalogue?: Record<string, ModelRow[]>; servin
 export type ModelOption = { ref: string; label: string; disabled: boolean }
 
 const enabledPaths: Record<ModelProvider, string> = { codex: 'openai_codex.enabled', compat: 'openai_compatible.enabled', ollama: 'ollama.enabled' }
-const providerNames: Record<ModelProvider, string> = { codex: 'Codex', compat: 'OpenAI-compatible', ollama: 'Ollama' }
+export const providerNames: Record<ModelProvider, string> = { codex: 'Codex', compat: 'OpenAI-compatible', ollama: 'Ollama' }
 export function modelProvider(model: string): ModelProvider {
   return model.startsWith('compat:') ? 'compat' : model.startsWith('ollama:') ? 'ollama' : 'codex'
 }

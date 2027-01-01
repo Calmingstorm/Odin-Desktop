@@ -2,6 +2,7 @@
 // The header's local connection indicator and actionable status details.
 import { computed } from 'vue'
 import { COMMANDS } from '../commands'
+import { providerNames, type ModelProvider } from '../model-picker'
 import { openSettings, state } from '../store'
 import { linkLabel, status } from '../stores/status'
 import HeaderPopover from './HeaderPopover.vue'
@@ -12,7 +13,13 @@ const core = computed(() => (current.value &&
   (!state.app.coreInstanceId || status.core?.core_instance_id === state.app.coreInstanceId) ? status.core : null))
 const problems = computed(() => (core.value?.providers ?? [])
   .filter(p => ['degraded', 'unavailable', 'error', 'failed'].includes(p.health))
-  .map(p => ({ ...p, name: p.name.charAt(0).toUpperCase() + p.name.slice(1) })))
+  .map(p => ({
+    name: providerNames[p.name as ModelProvider] ?? p.name.charAt(0).toUpperCase() + p.name.slice(1),
+    health: p.health,
+    // Codex starts switched on, so without an account it stays "unavailable". While another provider
+    // answers, that is a detail and not a warning.
+    unused: p.health === 'unavailable' && !!core.value?.model?.provider && core.value.model.provider !== p.name
+  })))
 const unknownEffects = computed(() => Object.entries(state.views).map(([id, view]) => ({
   id, count: view?.unresolved.reduce((sum, outcome) => sum + outcome.unknown_effects, 0) ?? 0
 })))
@@ -31,7 +38,7 @@ const warnings = computed(() => {
   return messages
 })
 function issues(outcomes: string): string[] {
-  return [...warnings.value, outcomes, ...problems.value.map((p) => `${p.name} ${p.health}`)].filter(Boolean)
+  return [...warnings.value, outcomes, ...problems.value.filter((p) => !p.unused).map((p) => `${p.name} ${p.health}`)].filter(Boolean)
 }
 // Never hide a lost connection behind a warning from a loaded chat.
 const alerts = computed(() => issues(history.value))
