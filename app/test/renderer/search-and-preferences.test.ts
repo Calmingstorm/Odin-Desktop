@@ -150,3 +150,32 @@ it('finds local and advanced settings by presentation copy, never schema values 
   expect(document.getElementById).toHaveBeenCalledWith('settings-curated-attachments.retention_hours')
   expect(focus).toHaveBeenCalledTimes(2)
 })
+it('opens the first result with Enter, asks again while a search waits or failed, and closes beside the panel', async () => {
+  view = mount((await import('../../src/renderer/src/components/SearchPanel.vue')).default)
+  const { root } = view
+  const input = root.find('input')!, dialog = root.find('dialog')!
+  const enter = async () => { dialog.fire('keydown', { key: 'Enter', target: input, preventDefault() {} }); await flush() }
+  vi.useFakeTimers()
+  search.mockImplementationOnce((query: string) => { state.search.query = query; state.search.hits = []; state.search.error = 'The index is busy.' })
+  input.type('back'); await flush()
+  await enter()
+  expect(search).toHaveBeenCalledExactlyOnceWith('back') // no need to wait for the typing pause
+  await vi.advanceTimersByTimeAsync(300); await flush()
+  expect(search).toHaveBeenCalledTimes(1)
+  search.mockImplementation((query: string) => { Object.assign(state.search, { query, error: '', hits: [hit('two')] }) })
+  await enter()
+  expect(search).toHaveBeenCalledTimes(2)
+  const clicked = vi.fn()
+  Object.assign(Host.prototype, { click: clicked })
+  await enter()
+  expect(clicked).toHaveBeenCalledOnce()
+  expect(active!.textContent()).toContain('Message two')
+  expect(search).toHaveBeenCalledTimes(2)
+  Reflect.deleteProperty(Host.prototype, 'click')
+  Object.assign(dialog, { getBoundingClientRect: () => ({ left: 100, right: 500, top: 50, bottom: 400 }) })
+  const beside = (clientX: number, clientY: number) => dialog.fire(Object.keys(dialog.props).includes('onClick') ? 'click' : 'clickSelf', { target: dialog, currentTarget: dialog, clientX, clientY })
+  beside(300, 200)
+  expect(state.search.open).toBe(true)
+  beside(90, 200)
+  expect(state.search.open).toBe(false)
+})

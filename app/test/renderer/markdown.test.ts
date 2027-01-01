@@ -81,6 +81,10 @@ describe('copy as plain text', () => {
     expect(plainTextOf(text)).toBe('Title\n\nSome bold and a link.\n\nls -la\n\na\tb\n1\t2')
   })
 
+  it('keeps the line breaks inside a paragraph', () => {
+    expect(plainTextOf('First line\nsecond `line`  \nthird')).toBe('First line\nsecond line\nthird')
+  })
+
   it('keeps list markers and nesting, one item per line', () => {
     const text = 'Steps:\n\n1. Pull\n2. Build\n   - fast\n   - clean\n3. Ship\n\n- one\n- two'
     expect(plainTextOf(text)).toBe('Steps:\n\n1. Pull\n2. Build\n  - fast\n  - clean\n3. Ship\n\n- one\n- two')

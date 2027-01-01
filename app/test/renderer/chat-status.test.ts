@@ -298,4 +298,19 @@ describe('chat header status', () => {
     expect(header.root.textContent()).not.toMatch(/Usage read failed|Status could not be read/)
     header.unmount()
   })
+  it('names a limit it does not know as Odin reported it, and says when the theme was not saved', async () => {
+    status.usage!.quota = [{ account: 'Pro', window: 'monthly credits', used_percent: measured(10), resets_at: null }]
+    const setAppearance = vi.fn().mockRejectedValueOnce(new Error('closed')).mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'no' } })
+    vi.stubGlobal('window', { odin: { setAppearance } })
+    const header = mount(ChatStatus)
+    expect(details(header.root, 'usage-details').textContent()).toContain('monthly credits')
+    for (let tries = 1; tries <= 2; tries++) {
+      state.notice = ''
+      header.root.named('Switch to light theme').fire('click'); await flush()
+      expect(setAppearance).toHaveBeenCalledTimes(tries)
+      expect(state.notice).toBe('Could not save the theme.')
+      expect(state.appearance).toBe('system')
+    }
+    header.unmount()
+  })
 })

@@ -104,6 +104,61 @@ describe('retained tool details', () => {
   })
 })
 
+describe('reads that fail or come late', () => {
+  const toggle = (value: Entry) => (mounted.setup.toggle as (value: Entry) => Promise<void>)(value)
+  const replace = (answer: unknown) => vi.mocked(window.odin.toolDetail).mockImplementation(answer as typeof window.odin.toolDetail)
+
+  it('says when Odin could not be reached and reads again on request', async () => {
+    replace(async () => { throw new Error('closed') })
+    await toggle(entry); await flush()
+    expect(mounted.root.textContent()).toContain('Could not reach Odin to read this call.')
+    replace(async () => detail('second try'))
+    mounted.root.button('Retry reading').fire('click'); await flush()
+    expect(mounted.root.textContent()).toContain('second try')
+    expect(mounted.root.textContent()).not.toContain('Could not reach Odin')
+  })
+
+  it('keeps the loaded pages when the next page of output cannot be read', async () => {
+    const paged = detail('first lines') as { ok: true; result: ToolDetail }
+    paged.result.output = { cursor: 'page-1' }
+    replace(async () => paged)
+    const toolOutput = vi.fn().mockRejectedValueOnce(new Error('closed')).mockResolvedValueOnce({ ok: true, result: { text: 'the rest', next_cursor: null } })
+    Object.assign(window.odin, { toolOutput })
+    await toggle(entry); await flush()
+    const more = mounted.setup.more as (id: string, tool: string) => Promise<void>
+    await more('invocation', 'run_command'); await flush()
+    expect(mounted.root.textContent()).toContain('Could not reach Odin to read this page. Try again.')
+    await more('invocation', 'run_command'); await flush()
+    expect(toolOutput).toHaveBeenCalledTimes(2)
+    expect(mounted.root.textContent()).not.toContain('Could not reach Odin')
+  })
+
+  it('waits for the saved output of a call that just ended, three times at most', async () => {
+    vi.useFakeTimers()
+    try {
+      mounted.unmount()
+      const component = (await import('../../src/renderer/src/components/ToolActivity.vue')).default
+      mounted = mount(component, { entries: [{ ...entry, duration_ms: 125_000 }], requestId: 'request', live: true })
+      await open()
+      const reads = vi.mocked(window.odin.toolDetail)
+      const early = { ok: true, result: { tool: 'run_command', arguments: {}, pending: true, output: {}, previews: [] } }
+      replace(async () => early)
+      await toggle(entry)
+      for (const wait of [100, 300, 900]) await vi.advanceTimersByTimeAsync(wait)
+      await vi.advanceTimersByTimeAsync(10_000); await flush()
+      expect(reads).toHaveBeenCalledTimes(4)
+      expect(mounted.root.textContent()).toContain('No final output has been saved yet.')
+      expect(mounted.root.textContent()).toContain('2m 5s')
+      await toggle(entry); reads.mockClear() // folded
+      replace(async () => reads.mock.calls.length < 2 ? early : detail('saved now'))
+      await toggle(entry); await vi.advanceTimersByTimeAsync(100); await flush()
+      expect(mounted.root.textContent()).toContain('saved now')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(reads).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
+})
+
 describe('unsettled calls (1.0.5 L10)', () => {
   it('keeps an inspected call visible as siblings arrive and ignores late replies after folding a group', async () => {
     const component = (await import('../../src/renderer/src/components/ToolActivity.vue')).default

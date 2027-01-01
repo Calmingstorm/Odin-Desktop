@@ -176,6 +176,61 @@ describe('header main model atomic switcher', () => {
     expect(choice('header-model', 'gpt-6.1-sol').props['aria-pressed']).toBe(true)
     expect(bridge.editLeaf).not.toHaveBeenCalled()
   })
+  it('picks by keyboard: arrows walk the enabled models, Enter takes the first match, and neither sends the message', async () => {
+    let active: Host | null = null
+    const methods = { focus(this: Host) { active = this }, querySelectorAll(this: Host) { return this.findAll(node => node.tag === 'button' && !node.props.disabled) } }
+    Object.assign(Host.prototype, { __v_skip: true, ...methods })
+    try {
+      settings.meta.fields[0].desired = 'compat:no-effort'
+      await open(); await browse()
+      const search = mounted!.root.find('input')!
+      const press = async (target: Host, key: string, extra = {}) => { const preventDefault = vi.fn(); (target === search ? search : control('header-model')).fire('keydown', { key, target, preventDefault, ...extra }); await flush(); return preventDefault }
+      const enabled = ['gpt-6.1-sol', 'gpt-6-luna']
+      expect(await press(search, 'ArrowDown')).toHaveBeenCalledOnce()
+      expect(active!.props.value).toBe(enabled[0]) // the switched-off model is passed over
+      await press(active!, 'ArrowDown'); expect(active!.props.value).toBe(enabled[1])
+      await press(active!, 'ArrowDown'); expect(active).toBe(search)
+      await press(search, 'ArrowUp'); expect(active!.props.value).toBe(enabled[1])
+      await press(active!, 'ArrowUp'); await press(active!, 'ArrowUp'); expect(active).toBe(search)
+      expect(await press(search, 'a')).not.toHaveBeenCalled()
+      search.type('luna'); await flush()
+      expect(await press(search, 'Enter', { isComposing: true })).toHaveBeenCalledOnce()
+      expect(control('header-model')).toBeDefined()
+      search.type('nothing like it'); await flush()
+      await press(search, 'Enter'); expect(control('header-model')).toBeDefined()
+      search.type('luna'); await flush()
+      expect(await press(search, 'Enter')).toHaveBeenCalledOnce()
+      expect(control('header-model')).toBeUndefined()
+      expect(mounted!.root.textContent()).toContain('gpt-6-luna')
+      expect(bridge.editLeaf).not.toHaveBeenCalled()
+    } finally { for (const name of ['__v_skip', ...Object.keys(methods)]) Reflect.deleteProperty(Host.prototype, name) }
+  })
+  it('opens where there is more room, inside the window, and closes when focus leaves it', async () => {
+    const trigger = mounted!.root.named('gpt-6.1-sol · High · Change main model and reasoning effort')
+    let rect = { top: 640, bottom: 670, right: 700 }
+    Object.assign(trigger, { getBoundingClientRect: () => rect })
+    Object.assign(mounted!.root.find('div')!, { contains: (node: Host) => node === trigger })
+    Object.assign(window, { innerWidth: 1000, innerHeight: 720 })
+    const dialog = () => mounted!.root.findAll(node => node.props.role === 'dialog')[0]
+    await open()
+    expect(dialog()!.props.style).toEqual({ right: '300px', bottom: '86px', maxHeight: '622px' })
+    await open()
+    rect = { top: 20, bottom: 50, right: 990 }
+    Object.assign(window, { innerWidth: 320 })
+    await open()
+    expect(dialog()!.props.style).toEqual({ right: '12px', top: '56px', maxHeight: '652px' })
+    const wrapper = mounted!.root.find('div')!
+    wrapper.fire('focusout', { relatedTarget: null }); wrapper.fire('focusout', { relatedTarget: trigger }); await flush()
+    expect(dialog()).toBeDefined()
+    wrapper.fire('focusout', { relatedTarget: new Host('textarea') }); await flush()
+    expect(dialog()).toBeUndefined()
+  })
+  it('takes the provider mark from the model when the core names a provider it does not know', async () => {
+    mounted!.unmount()
+    mounted = mount((await import('../../src/renderer/src/components/HeaderModelSwitcher.vue')).default, { model: { main: 'ollama:qwen3', effort: '', provider: 'new-provider' } })
+    expect(mounted.setup.serving).toBe('ollama')
+    expect(mounted.root.find('button')!.textContent()).toBe('qwen3')
+  })
   it('uses filtered single-name options, model-valid efforts and the existing atomic owner', async () => {
     expect(mounted!.root.named('gpt-6.1-sol · High · Change main model and reasoning effort').textContent()).toBe('gpt-6.1-sol · High')
     await open(); await browse()

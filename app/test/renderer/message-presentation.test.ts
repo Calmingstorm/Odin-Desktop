@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { h, ref } from 'vue'
 import type { ArtifactRef, Message as ChatMessage } from '../../src/shared/api'
 import Message from '../../src/renderer/src/components/Message.vue'
 import appIcon from '../../resources/icon.svg'
@@ -114,5 +115,24 @@ describe('message authorship and app avatar', () => {
     await flush()
     expect(mounted.root.find('article')!.props['aria-label']).toMatch(/^You message at /)
     expect(mounted.root.findAll((n) => n.props.class === 'avatar')[0]!.find('img')).toBeUndefined()
+  })
+  it('lets go of a picture that left the message and of the rest with it', async () => {
+    const released: string[] = []
+    const { images } = await import('../../src/renderer/src/artifacts')
+    const acquire = vi.spyOn(images, 'acquire').mockImplementation((a) => ({ url: Promise.resolve(`blob:${a.ref}`), release: () => { released.push(a.ref) } }))
+    const picture = (ref: string) => ({ ...artifact('image'), ref, name: ref })
+    const current = ref(message({ role: 'assistant', artifacts: [picture('one'), picture('two')] }))
+    mounted = mount({ render: () => h(Message, { message: current.value, conversationId: 'chat' }) })
+    await flush()
+    mounted.root.named('Expand one').fire('click'); await flush()
+    expect(mounted.root.find('dialog')).toBeDefined()
+    current.value = message({ role: 'assistant', artifacts: [picture('two'), picture('three')] }); await flush()
+    expect(released).toEqual(['one'])
+    expect(mounted.root.find('dialog')).toBeUndefined() // the enlarged one is gone
+    expect(mounted.root.findAll((n) => n.tag === 'img' && String(n.props.src).startsWith('blob:')).map((n) => n.props.src)).toEqual(['blob:two', 'blob:three'])
+    expect(acquire).toHaveBeenCalledTimes(3)
+    mounted.unmount(); mounted = undefined
+    expect(released).toEqual(['one', 'two', 'three'])
+    acquire.mockRestore()
   })
 })

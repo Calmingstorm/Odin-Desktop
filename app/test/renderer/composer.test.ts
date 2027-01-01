@@ -398,5 +398,25 @@ describe('review round 3: a paste that fails part-way gives its places back', ()
     await composer.addPasted('c1', [image('c.png'), image('d.png')])
     expect(composer.attachmentsFor('c1').map((a) => a.name)).toEqual(['c.png', 'd.png'])
   })
-})
+  it('says so when the picker fails or refuses, and is ready again at once', async () => {
+    await composer.stageForBox('c1', async () => {
+      expect(composer.composer.staging.c1).toBe(1)
+      throw new Error('the window closed')
+    })
+    expect(composer.composer.errors).toEqual(['Could not add that attachment.'])
+    expect(composer.composer.staging).toEqual({})
+    Object.assign(bridge.api, { pickFiles: async () => ({ ok: false, error: { code: 'internal', message: 'The file picker could not open.' } }) })
+    await composer.pickFiles('c1')
+    expect(composer.composer.errors).toEqual(['The file picker could not open.'])
+    expect(composer.attachmentsFor('c1')).toEqual([])
+  })
 
+  it('never puts a start page draft over words that wait in the chat', () => {
+    composer.box.owner = composer.HOME_DRAFT
+    composer.box.text = 'from the start page'
+    composer.composer.drafts.c1 = 'already here'
+    expect(composer.adoptHomeDraft(composer.HOME_DRAFT, 'c1')).toBe(false)
+    expect(composer.composer.drafts.c1).toBe('already here')
+    expect(composer.box.text).toBe('from the start page')
+  })
+})

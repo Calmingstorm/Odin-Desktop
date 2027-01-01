@@ -148,4 +148,71 @@ describe('profile appearance', () => {
       expect(view.root.textContent()).not.toContain('saved for')
     } finally { view.unmount() }
   })
+  it('changes the mode, says when that was not saved and keeps it while a theme is designed', async () => {
+    const Themes = (await import('../../src/renderer/src/views/settings/Themes.vue')).default
+    const { state } = await import('../../src/renderer/src/store')
+    const before = state.appearance, setAppearance = vi.fn(async (appearance: string) => ({ ok: true, result: { appearance } }) as unknown)
+    vi.stubGlobal('window', { odin: { setAppearance, setViewPreference: async () => ({ ok: true }) } })
+    const view = mount(Themes)
+    try {
+      view.root.button('light').fire('click'); await flush()
+      expect(setAppearance).toHaveBeenCalledExactlyOnceWith('light')
+      expect(view.root.button('light').props['aria-pressed']).toBe(true)
+      for (const answer of [Promise.reject(new Error('closed')), Promise.resolve({ ok: false, error: { code: 'internal', message: 'no' } })]) {
+        setAppearance.mockReturnValueOnce(answer)
+        view.root.button('dark').fire('click'); await flush()
+        expect(view.root.textContent()).toContain('Could not change appearance.')
+        expect(view.root.button('light').props['aria-pressed']).toBe(true)
+        expect(view.root.button('dark').props.disabled).toBe(false)
+      }
+      view.root.findAll(node => node.props.id === 'design-theme')[0]!.fire('click'); await flush()
+      await (view.setup.switchMode as (mode: string) => Promise<void>)('dark')
+      expect(setAppearance).toHaveBeenCalledTimes(3)
+    } finally { view.unmount(); state.appearance = before }
+  })
+
+  it('designs by name, color, font and slider, resets on request and edits the saved theme in place', async () => {
+    const Themes = (await import('../../src/renderer/src/views/settings/Themes.vue')).default
+    const view = mount(Themes)
+    const labelled = (label: string) => view.root.findAll(node => node.props['aria-label'] === label)[0]!
+    const select = (label: string) => view.root.findAll(node => node.tag === 'label' && node.textContent().startsWith(label))[0]!.find('select')!
+    const choose = (label: string, value: string) => select(label).fire('change', { target: { value } })
+    const blocked = () => view.root.button('Save & apply').props.disabled
+    try {
+      view.root.findAll(node => node.props.id === 'design-theme')[0]!.fire('click'); await flush()
+      const name = view.root.find('input')!
+      name.type('  '); await flush()
+      expect(view.root.textContent()).toContain('Give the theme a name.')
+      name.type('fjord'); await flush()
+      expect(view.root.textContent()).toContain('That name is already in use')
+      name.type('Night desk'); await flush()
+      expect(blocked()).toBe(false)
+      labelled('Accent color').type(presets.dark[1]!.accent); await flush()
+      expect(labelled('Accent hex').props.value).toBe(presets.dark[1]!.accent)
+      labelled('Accent hex').type('zz'); await flush()
+      expect(blocked()).toBe(true)
+      expect(labelled('Accent hex').props['aria-invalid']).toBe(true)
+      view.root.button('Reset edits').fire('click'); await flush()
+      expect(labelled('Accent hex').props['aria-invalid']).toBe(false)
+      expect(view.root.find('input')!.props.value).toBe('Odin copy')
+      view.root.find('input')!.type('Night desk')
+      choose('Interface font', 'Mono'); choose('Interface font', 'toString')
+      choose('Reply font', 'Serif'); choose('Reply font', '__proto__')
+      const round = view.root.findAll(node => node.props.type === 'range')[0]!
+      const size = Number(round.props.max)
+      round.fire('input', { target: { valueAsNumber: size } }); await flush()
+      expect(view.root.findAll(node => node.tag === 'output')[0]!.textContent()).toContain(String(size))
+      view.root.button('Save & apply').fire('click'); await flush()
+      const theme = decodeThemes(saved).custom[0]!
+      expect(theme).toMatchObject({ name: 'Night desk', font: 'Mono', readingFont: 'Serif' })
+      view.root.named('Edit Night desk').fire('click'); await flush()
+      view.root.find('input')!.type('Day desk')
+      view.root.button('Save & apply').fire('click'); await flush()
+      expect(decodeThemes(saved).custom).toEqual([{ ...theme, name: 'Day desk' }])
+      view.root.named('Delete Day desk').fire('click'); await flush()
+      view.root.button('Cancel').fire('click'); await flush()
+      expect(view.root.named('Edit Day desk')).toBeDefined()
+      expect(decodeThemes(saved).custom).toHaveLength(1)
+    } finally { view.unmount() }
+  })
 })

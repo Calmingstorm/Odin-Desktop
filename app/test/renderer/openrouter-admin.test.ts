@@ -245,4 +245,21 @@ describe('Codex per-account refresh', () => {
     expect(root.button('Rename').props.disabled).toBe(false)
     expect(root.button('Refresh sign-in').props.disabled).toBe(true)
   })
+  it('says that routing cannot be saved with an Odin that has no such call', async () => {
+    delete bridge.openrouterSelect
+    const root = await router()
+    field(root, 'openrouter-model').type('author/model'); await flush()
+    root.find('form')!.fire('submit', { preventDefault: () => undefined }); await flush()
+    expect(root.textContent()).toMatch(/OpenRouter selection (?:is|are) unavailable/)
+    expect(root.button('Save routing').props.disabled).toBe(true)
+  })
+  it('offers the saved routing options beside the model', async () => {
+    const option = { path: 'openai_compatible.openrouter.sort', label: 'sort', description: '', type: 'string', enum: ['price', 'throughput'], constraints: {}, default: 'price',
+      nullable: false, sensitivity: 'public', apply_mode: 'live_read', consumers: [], save_effect: '', desired: 'price', effective: 'price', configured: true, pending_restart: false, apply_state: 'applied' }
+    bridge.settingsSchema!.mockResolvedValue(ok({ revision: 'rev-router', fields: [option], status: { counts: {}, desired_revision: 'rev-router', effective_revision: null } }))
+    const root = await router()
+    const options = root.findAll((node) => node.tag === 'details' && node.textContent().startsWith('Routing options'))
+    expect(options).toHaveLength(1)
+    expect(options[0]!.textContent()).toContain('Routing priority')
+  })
 })

@@ -824,3 +824,66 @@ describe('day dividers (1.0.5 L3)', () => {
       ['day', 'evening', 'late', 'day', 'morning'])
   })
 })
+describe('what stands beside the messages', () => {
+  const request = (id: string, role: Message['role'] = 'assistant'): Message => ({ ...message(id), role, request_id: 'turn-1' })
+
+  it('puts the agents a task started above its first answer, once', async () => {
+    const { work } = await import('../../src/renderer/src/stores/work')
+    const agent = (id: string, conversation_id = 'c1', turn_id = 'turn-1') => ({ kind: 'agent', id, title: `Agent ${id}`, state: 'running', conversation_id, detail: { turn_id } })
+    store.state.views.c1!.messages = [request('ask', 'user'), request('first'), request('second')]
+    work.items = [agent('a'), agent('b'), agent('elsewhere', 'c2'), agent('loose', 'c1', ''), { ...agent('task'), kind: 'task' }] as never
+    await flush()
+    const rows = scroller.findAll((node) => node.tag === 'article' || node.props.class === 'agent-shortcut')
+    expect(rows.map((node) => node.tag === 'article' ? node.textContent() : 'agents')).toEqual(['ask', 'agents', 'first', 'second'])
+    expect(rows[1]!.textContent()).toContain('2 agents')
+    work.items = []
+  })
+
+  it('offers another try when a chat could not be read', async () => {
+    const { odin } = window as unknown as { odin: { snapshotConversation: unknown } }
+    const good = odin.snapshotConversation
+    odin.snapshotConversation = async () => ({ ok: false, error: { code: 'internal', message: 'The database is busy.', disposition: 'not_dispatched' } })
+    await store.select('c2'); await flush()
+    expect(mounted.root.textContent()).toContain("Couldn't load from Odin: The database is busy.")
+    odin.snapshotConversation = good
+    mounted.root.button('Retry').fire('click'); await flush()
+    expect(mounted.root.textContent()).toContain('c2-49')
+    expect(mounted.root.textContent()).not.toContain("Couldn't load")
+  })
+
+  it('leads from a continued thread back to where it began', async () => {
+    Object.assign(store.state.conversations.find((c) => c.id === 'c1')!, { inherited_from: { conversation_id: 'c2', title: 'The first talk' } }); await flush()
+    expect(mounted.root.textContent()).toContain('A thread continued from “The first talk”.')
+    await mounted.root.button('Open the original').fire('click'); await flush()
+    expect(store.state.activeId).toBe('c2')
+  })
+
+  it('falls back to the person mark on every kind of row when your picture cannot be read', async () => {
+    const { displayProfile } = await import('../../src/renderer/src/stores/display-profile')
+    const view = store.state.views.c1!, picture = 'data:image/png;base64,bWluZQ=='
+    store.state.pending = [{ client_submission_id: 'p', conversation_id: 'c1', text: 'On its way', status: 'sending' }]
+    store.applyEvent({ seq: 2, cursor: '2', type: 'request.started', at: '2026-10-05T00:00:00Z', entity: { kind: 'request', id: 'r' }, payload: { conversation_id: 'c1', request_id: 'r', generation: 1 } })
+    store.applyEvent({ seq: 3, cursor: '3', type: 'control.receipt', at: '2026-10-05T00:00:01Z', entity: { kind: 'request', id: 'r' },
+      payload: { conversation_id: 'c1', request_id: 'r', generation: 1, kind: 'steer', control_command_id: 's', disposition: 'queued', text: 'Also check backups' } })
+    displayProfile.user = picture; await flush()
+    const avatars = () => scroller.findAll((node) => node.props.class === 'avatar-picture')
+    expect(view.running?.request_id).toBe('r')
+    expect(avatars()).toHaveLength(2) // the steer and the message on its way
+    avatars()[1]!.fire('error'); await flush()
+    expect(avatars()).toHaveLength(0)
+    displayProfile.user = `${picture}=`; await flush()
+    avatars()[0]!.fire('error'); await flush()
+    expect(avatars()).toHaveLength(0)
+    displayProfile.user = null
+  })
+
+  it('stops counting a finished scroll as the reader\'s', async () => {
+    await settle()
+    scroller.fire('wheelPassive', { deltaY: -900 })
+    scroller.scrollTop = 1000; scroller.fire('scrollPassive')
+    scroller.fire('scrollend')
+    scroller.scrollTop = 4500; scroller.fire('scrollPassive') // the browser moved it: no wish to follow again
+    scroller.scrollHeight += 300; resize(); await flush(); await settle()
+    expect(scroller.scrollTop).toBe(4500)
+  })
+})

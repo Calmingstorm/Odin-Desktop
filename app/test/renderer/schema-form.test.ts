@@ -17,6 +17,7 @@ function field(path: string, extra: Partial<ConfigField>): ConfigField {
 }
 
 let store: SettingsStore
+let SchemaForm: typeof import('../../src/renderer/src/components/SchemaForm.vue')['default']
 let root: Host
 /** What the core holds, by path. */
 let core: Record<string, unknown>
@@ -75,7 +76,7 @@ beforeEach(async () => {
   }
   store = await import('../../src/renderer/src/stores/settings')
   await store.loadSettings()
-  const SchemaForm = (await import('../../src/renderer/src/components/SchemaForm.vue')).default
+  SchemaForm = (await import('../../src/renderer/src/components/SchemaForm.vue')).default
   root = mount({ render: () => h(SchemaForm, { fields: store.settings.meta!.fields }) }).root
   await flush()
 })
@@ -121,5 +122,36 @@ describe('review round 4: the settings form never drops or erases what the user 
     await land()
     expect(writes.map((w) => w.value)).toEqual(['value-a'])
     expect(secret().props.value).toBe('value-b')
+  })
+})
+describe('every kind of field saves what was entered', () => {
+  const shown = (path: string, extra: Partial<ConfigField>): Host => {
+    const entry = field(path, extra)
+    store.settings.meta!.fields.push(entry)
+    root = mount({ render: () => h(SchemaForm, { fields: store.settings.meta!.fields.filter((f) => f.path === path) }) }).root
+    return root
+  }
+  it('a choice at once, a list and a number when the field is left or confirmed', async () => {
+    shown('log.level', { enum: ['info', 'debug'], desired: 'info' }).find('select')!.fire('change', { target: { value: 'debug' } }); await flush(); await land()
+    const list = shown('mail.folders', { type: 'array', desired: ['INBOX'] }).find('textarea')!
+    list.fire('input', { target: { value: 'INBOX\nSent' } }); list.fire('blur'); await flush(); await land()
+    const count = shown('agents.limit', { type: 'integer', desired: 5, constraints: { minimum: 1, maximum: 9 } }).find('input')!
+    expect(count.props).toMatchObject({ type: 'number', min: 1, max: 9 })
+    count.fire('input', { target: { value: '7' } }); count.fire('keydown', { key: 'Enter' }); await flush(); await land()
+    expect(writes).toEqual([{ path: 'log.level', value: 'debug' }, { path: 'mail.folders', value: ['INBOX', 'Sent'] }, { path: 'agents.limit', value: 7 }])
+  })
+
+  it('clears a saved secret and pins or follows the picture model', async () => {
+    const secretsClear = vi.fn(async (_params: unknown) => ({ ok: true, result: { set: false } }))
+    const imageModelIntent = vi.fn(async (_params: unknown) => ({ ok: false, error: { code: 'internal', message: 'The file is locked.', disposition: 'not_dispatched' } }))
+    Object.assign(window.odin, { secretsClear, imageModelIntent })
+    shown('mail.password', { sensitivity: 'sensitive', secret_route: 'secrets.set', desired: true }).button('Clear').fire('click'); await flush()
+    expect(secretsClear).toHaveBeenCalledExactlyOnceWith({ path: 'mail.password' })
+    store.settings.meta!.image_models = { image_model: { status: 'follow', default: 'picture-2', effective: 'picture-2' } } as never
+    const model = shown('image.openai.image_model', { desired: 'picture-2' })
+    expect(model.textContent()).toContain("Follows Odin's default (picture-2)")
+    model.button('Pin this value').fire('click'); await flush()
+    expect(imageModelIntent).toHaveBeenCalledExactlyOnceWith({ expected_revision: 'img-1', operations: { image_model: 'pin' } })
+    expect(model.textContent()).toContain('The file is locked.')
   })
 })

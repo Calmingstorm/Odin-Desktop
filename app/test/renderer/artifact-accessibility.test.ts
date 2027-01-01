@@ -125,4 +125,20 @@ describe('artifact keyboard controls and live status', () => {
     expect(api.copyText).not.toHaveBeenCalled()
     expect(api.saveArtifact).not.toHaveBeenCalled()
   })
+  it('says when a page or the clipboard could not be reached, and goes back a page', async () => {
+    api.reportPage.mockRejectedValueOnce(new Error('closed'))
+    mounted = mount(ReportViewer, { artifact })
+    await flush()
+    const said = () => mounted.root.findAll((n) => n.props.role === 'status')[0]!.textContent()
+    expect(said()).toBe('Could not load page 1 of Disk audit.md. Try again.')
+    api.reportPage.mockResolvedValueOnce(page(1)).mockResolvedValueOnce(page(2)).mockResolvedValueOnce(page(1))
+    for (const [name, now] of [['Retry', 1], ['Next', 2], ['Previous', 1]] as const) {
+      await mounted.root.button(name).fire('click'); await flush()
+      expect(said()).toBe(`Disk audit.md: page ${now} of 3 loaded.`)
+    }
+    api.copyText.mockRejectedValueOnce(new Error('closed'))
+    await mounted.root.button('Copy page').fire('click'); await flush()
+    expect(said()).toBe('Could not copy Disk audit.md. Try again.')
+    expect(mounted.root.button('Copy page').props['aria-disabled']).toBe(false)
+  })
 })

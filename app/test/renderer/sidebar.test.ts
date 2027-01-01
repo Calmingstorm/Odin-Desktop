@@ -65,6 +65,8 @@ describe('the sidebar', () => {
     named(root, 'Close sidebar').fire('click')
     expect(collapse).toHaveBeenCalledOnce()
     expect(named(root, 'Settings').props.title).toBe('Settings (Ctrl+,)')
+    named(root, 'Settings').fire('click')
+    expect(state.view).toBe('settings')
     expect(named(root, 'Work').props['aria-expanded']).toBe(false)
     // Icons are decorative; each button's name is its label.
     expect(root.findAll((host) => host.tag === 'svg').every((svg) => svg.props['aria-hidden'] === 'true')).toBe(true)
@@ -204,5 +206,38 @@ describe('the sidebar', () => {
     expect(state.view).toBe('chat')
     expect(work.open).toBe(true)
     unmount()
+  })
+  it('closes the chat list over a small window with Escape, unless something in it used the key', async () => {
+    const { root, unmount } = shell(720)
+    const key = vi.mocked(window.addEventListener).mock.calls.find(([type]) => type === 'keydown')![1] as (event: unknown) => void
+    const sidebar = root.find('aside')!
+    named(root, 'Open sidebar').fire('click'); await flush()
+    expect(root.find('main')!.props.inert).toBe(true)
+    key({ key: 'Escape', defaultPrevented: true }); await flush()
+    expect(sidebar.style.display).not.toBe('none')
+    key({ key: 'Escape', defaultPrevented: false }); await flush()
+    expect(sidebar.style.display).toBe('none')
+    expect(root.find('main')!.props.inert).toBe(false)
+    named(root.find('header')!, 'Search chats').fire('click')
+    expect(state.search.open).toBe(true)
+    state.search.open = false
+    unmount()
+  })
+
+  it('greets in an empty chat until something is on its way there', async () => {
+    state.conversations = [{ id: 'c', title: 'Disks', rev: 1, parent_id: null, unread: 0, archived: false, updated_at: '2027-01-01T00:00:00Z' }]
+    state.views = { c: { hasData: true, messages: [], running: null, queued: [], unresolved: [], recent: [] } } as never
+    state.activeId = 'c'
+    const { root, unmount } = shell(1280)
+    await flush()
+    const greets = () => (root.find('main')!.props.class as string).includes('home')
+    try {
+      expect(root.find('h1')!.textContent()).toBe('New chat')
+      state.pending = [{ client_submission_id: '1', conversation_id: 'other', text: 'x', status: 'sending' }]; await flush()
+      expect(greets()).toBe(true)
+      state.pending = [{ client_submission_id: '2', conversation_id: 'c', text: 'x', status: 'sending' }]; await flush()
+      expect(greets()).toBe(false)
+      expect(root.find('h1')!.textContent()).toBe('Disks')
+    } finally { unmount(); state.pending = []; state.conversations = []; state.views = {} }
   })
 })

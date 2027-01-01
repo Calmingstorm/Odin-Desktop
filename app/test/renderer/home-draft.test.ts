@@ -188,4 +188,37 @@ describe('Home has no persistent chat until first send', () => {
     expect(api.submit).not.toHaveBeenCalled()
     expect(root.find('textarea')!.value).toBe('keep this')
   })
+  it('marks what Home showed as read, tells a failed run apart and lists more on request', async () => {
+    const chats = Array.from({ length: 7 }, (_, i) => ({ ...chat(`n${i}`), title: `Chat ${i}`, unread: 1, updated_at: new Date(Date.UTC(2026, 9, 4, 12, 30 - i)).toISOString() }))
+    store.state.conversations = chats
+    api.snapshotConversation.mockImplementation(async ({ conversation_id: id }) => {
+      if (id === 'n2') throw new Error('closed')
+      return ok({ conversation: chats.find(c => c.id === id), messages: { items: [{ id: `m-${id}`, role: 'assistant', text: `**Answer** ${id}` }] }, queued: [], running: null,
+        unresolved: id === 'n3' ? [{ request_id: 'r', generation: 1 }] : id === 'n4' ? [{ request_id: 'r', generation: 0 }] : [], recent: [{ request_id: 'r', generation: 1, outcome: id === 'n1' ? 'failed' : 'completed' }] }) as never
+    })
+    const markRead = vi.fn(async ({ id }: { id: string }) => id === 'n1' ? { ok: false, error: { code: 'internal', message: 'The disk is full.', disposition: 'not_dispatched' } }
+      : ok({ conversation: { ...chats.find(c => c.id === id), unread: 0, rev: 2 } }))
+    Object.assign(api, { markRead })
+    const away = mount((await import('../../src/renderer/src/components/AwayList.vue')).default)
+    try {
+      await flush()
+      const items = () => away.root.findAll(n => n.props.class === 'away-item').map(n => n.textContent())
+      expect(items()).toHaveLength(5)
+      expect(items()[0]).toContain('Answer n0')
+      expect(items()[1]).toContain('Needs attention')
+      expect(items()[2]).toContain('New activity') // its preview could not be read
+      expect(items()[3]).toContain('Needs attention') // something there was never confirmed
+      expect(items()[4]).not.toContain('Needs attention') // that was an earlier try
+      const mark = away.root.button('Mark shown as read')
+      await mark.fire('click'); await flush()
+      expect(markRead.mock.calls.map(([params]) => params)).toEqual(['n0', 'n1', 'n3', 'n4'].map(id => ({ id, through_message_id: `m-${id}` })))
+      expect(store.state.notice).toContain('The disk is full.')
+      expect(items()[0]).toContain('Needs attention') // the four marked ones left, the failed one stayed
+      store.state.conversations = [...chats.slice(0, 6), { ...chats[6]!, updated_at: '2026-10-01T10:00:00Z' }].map(c => ({ ...c, unread: 1, rev: 3 })); await flush()
+      expect(items()).toHaveLength(5)
+      away.root.button('Show more').fire('click'); await flush()
+      expect(items()).toHaveLength(7)
+      expect(away.root.findAll(n => n.tag === 'button' && n.textContent() === 'Show more')).toHaveLength(0)
+    } finally { away.unmount() }
+  })
 })
