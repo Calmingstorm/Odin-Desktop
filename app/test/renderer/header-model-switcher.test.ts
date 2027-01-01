@@ -28,10 +28,29 @@ beforeEach(async () => {
   await flush()
 })
 afterEach(() => { mounted?.unmount(); mounted = undefined; vi.unstubAllGlobals() })
-async function open(): Promise<void> { mounted!.root.named('Change main model and reasoning effort: gpt-6.1-sol · high').fire('click'); await flush() }
-async function browse(): Promise<void> { mounted!.root.named('Choose model').fire('click'); await flush() }
+async function open(): Promise<void> { mounted!.root.named('gpt-6.1-sol · High · Change main model and reasoning effort').fire('click'); await flush() }
+async function browse(): Promise<void> { mounted!.root.findAll(n => n.props.class === 'model-heading')[0]!.fire('click'); await flush() }
 async function changeEffort(): Promise<void> { await open(); control('header-effort').type('0'); await flush() }
 describe('header main model atomic switcher', () => {
+  it('names the model buttons by the visible name and effort, even after the catalogue loads', async () => {
+    mounted!.unmount()
+    settings.meta.fields[0].desired = 'compat:sample'
+    settings.meta.fields.find((item: ConfigField) => item.path === 'openai_compatible.enabled').desired = true
+    bridge.modelsStatus.mockResolvedValueOnce(ok({ model_catalogue: { compat: [
+      { ...row('compat:sample', ['low', 'xhigh']), name: 'Sample Model' }, row('compat:no-effort', [])
+    ] } }))
+    mounted = mount((await import('../../src/renderer/src/components/HeaderModelSwitcher.vue')).default,
+      { model: { main: 'compat:sample', effort: 'xhigh', provider: 'compat' } })
+    const trigger = mounted.root.named('sample · Extra high · Change main model and reasoning effort')
+    expect(trigger.textContent()).toBe('sample · Extra high')
+    await trigger.fire('click'); await flush()
+    expect(mounted.root.named('Sample Model · Extra high · Change main model and reasoning effort').textContent()).toBe('Sample Model · Extra high')
+    mounted.root.named('Sample Model · Low · Choose model').fire('click'); await flush()
+    expect(choice('header-model', 'compat:sample').props['aria-label']).toBe('Sample Model · compat:sample · Compatible')
+    mounted.root.named('no-effort · Compatible').fire('click'); await flush()
+    expect(mounted.root.named('no-effort · Choose model').textContent()).toBe('no-effort')
+  })
+
   it('orders recognized levels by strength without inserting missing stops', async () => {
     bridge.modelsStatus.mockResolvedValueOnce(ok({ model_catalogue: { codex: [row('gpt-6.1-sol', ['high', 'low', 'xhigh'])] } }))
     await open()
@@ -142,9 +161,9 @@ describe('header main model atomic switcher', () => {
   it('discards a read after the popup closes and toggles the chip without writing', async () => {
     let resolve!: (value: unknown) => void
     bridge.modelsStatus.mockImplementation(() => new Promise((done) => { resolve = done }))
-    mounted!.root.named('Change main model and reasoning effort: gpt-6.1-sol · high').fire('click'); await flush()
+    await open()
     expect(mounted!.root.textContent()).toContain('Loading')
-    mounted!.root.named('Change main model and reasoning effort: gpt-6.1-sol · high').fire('click'); await flush()
+    await open()
     resolve(ok({ model_catalogue: { codex: [row('gpt-6.1-sol', ['high'])] } })); await flush()
     expect(mounted!.root.findAll((node) => node.props.role === 'dialog')).toHaveLength(0)
   })
@@ -158,9 +177,9 @@ describe('header main model atomic switcher', () => {
     expect(bridge.editLeaf).not.toHaveBeenCalled()
   })
   it('uses filtered single-name options, model-valid efforts and the existing atomic owner', async () => {
-    expect(mounted!.root.named('Change main model and reasoning effort: gpt-6.1-sol · high').textContent()).toBe('gpt-6.1-sol · High')
+    expect(mounted!.root.named('gpt-6.1-sol · High · Change main model and reasoning effort').textContent()).toBe('gpt-6.1-sol · High')
     await open(); await browse()
-    expect(choices('header-model').map((node) => node.props['aria-label'])).toEqual(['gpt-6.1-sol', 'gpt-6-luna'])
+    expect(choices('header-model').map((node) => node.props['aria-label'])).toEqual(['gpt-6.1-sol · Codex', 'gpt-6-luna · Codex'])
     choice('header-model', 'gpt-6-luna').fire('click'); await flush()
     expect(control('header-effort').props['aria-valuetext']).toBe('High')
     control('header-effort').type('1'); await flush()

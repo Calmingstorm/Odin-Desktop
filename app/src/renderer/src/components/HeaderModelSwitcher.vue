@@ -67,13 +67,17 @@ const choices = computed(() => {
   return options.value.map(option => {
     const provider = modelProvider(option.ref)
     const name = displayName(option.ref)
-    return { ...option, provider, name }
+    const showRef = name !== option.ref && !option.ref.endsWith(':' + name)
+    const accessibleName = [name, showRef && option.ref, providers.value[provider]].filter(Boolean).join(' · ')
+    return { ...option, provider, name, showRef, accessibleName }
   }).filter(o => words.every(word => `${o.label} ${providers.value[o.provider]}`.toLowerCase().includes(word)))
 })
 const effortLabels = new Map([['xhigh', 'Extra high'], ['none', 'Off']])
 function effortLabel(value: string): string {
   return effortLabels.get(value) ?? value.charAt(0).toUpperCase() + value.slice(1)
 }
+const mainEffort = computed(() => props.model.effort ? ` · ${effortLabel(props.model.effort)}` : '')
+const mainLabel = computed(() => `${displayName(props.model.main)}${mainEffort.value} · Change main model and reasoning effort`)
 function browse(event: KeyboardEvent): void {
   // This popup lives inside the composer form. Search must never submit a message.
   if (event.key === 'Enter' && event.target === search.value) event.preventDefault()
@@ -102,6 +106,8 @@ const efforts = computed(() => {
   return choices.every(v => levels.includes(v)) ? choices.sort((a, b) => levels.indexOf(a) - levels.indexOf(b)) : choices
 })
 const step = computed(() => efforts.value?.indexOf(effort.value) ?? -1)
+const selectedEffort = computed(() => effortPath.value && step.value >= 0 ? effortLabel(effort.value) : '')
+const pickerLabel = computed(() => [displayName(selected.value), selectedEffort.value, 'Choose model'].filter(Boolean).join(' · '))
 function setStep(index: number): void {
   const choice = efforts.value?.[index]
   if (!choice || busy.value) return
@@ -181,17 +187,17 @@ watch(() => [state.recoveryEpoch, state.app.coreInstanceId, state.app.link], () 
 
 <template>
   <div ref="wrapper" class="header-model-switcher" @focusout="leave">
-    <button ref="trigger" type="button" class="status-item chat-model" :aria-label="`Change main model and reasoning effort: ${model.main} · ${model.effort}`" aria-haspopup="dialog" :aria-expanded="open" aria-controls="header-model-dialog" :title="`Model and effort, served by ${model.provider}. Change the main model.`" @click="show">
+    <button ref="trigger" type="button" class="status-item chat-model" :aria-label="mainLabel" aria-haspopup="dialog" :aria-expanded="open" aria-controls="header-model-dialog" :title="`Model and effort, served by ${model.provider}. Change the main model.`" @click="show">
       <ProviderMark :provider="serving" :router="router || model.provider === 'openrouter'" />
-      <span class="model-name">{{ displayName(model.main) }}</span><span v-if="model.effort" class="model-effort">{{ ` · ${effortLabel(model.effort)}` }}</span>
+      <span class="model-name">{{ displayName(model.main) }}</span><span v-if="mainEffort" class="model-effort">{{ mainEffort }}</span>
     </button>
     <div v-if="open" id="header-model-dialog" class="header-model-popover" :class="{ above: placement.bottom }" :style="placement" role="dialog" aria-label="Main model and reasoning effort" :aria-busy="loading || busy">
       <p v-if="loading" role="status">Loading model choices…</p>
       <template v-else-if="rows.length">
-        <button ref="pickerButton" type="button" class="model-heading" aria-label="Choose model" :title="`${selected} · ${providers[modelProvider(selected)]} · All chats`" :aria-expanded="picking" :aria-controls="picking ? 'model-browser' : undefined" :disabled="busy || uncertain" @click="switchPane(!picking)">
+        <button ref="pickerButton" type="button" class="model-heading" :aria-label="pickerLabel" :title="`${selected} · ${providers[modelProvider(selected)]} · All chats`" :aria-expanded="picking" :aria-controls="picking ? 'model-browser' : undefined" :disabled="busy || uncertain" @click="switchPane(!picking)">
           <ProviderMark :provider="modelProvider(selected)" :router="router" />
           <span class="choice-name">{{ displayName(selected) }}</span>
-          <span v-if="effortPath && step >= 0" class="effort-name">{{ effortLabel(effort) }}</span>
+          <span v-if="selectedEffort" class="effort-name">{{ selectedEffort }}</span>
           <Icon name="chevron" :size="16" />
         </button>
         <div v-if="picking" id="model-browser">
@@ -200,9 +206,9 @@ watch(() => [state.recoveryEpoch, state.app.coreInstanceId, state.app.link], () 
         </label>
         <div id="header-model" ref="list" role="group" aria-label="Model" @keydown="browse">
           <button v-for="row in choices" :key="row.ref" type="button" class="model-choice" :value="row.ref" :title="row.label"
-            :aria-label="row.label" :aria-pressed="selected === row.ref" :disabled="busy || row.disabled" @click="chooseModel(row.ref)">
+            :aria-label="row.accessibleName" :aria-pressed="selected === row.ref" :disabled="busy || row.disabled" @click="chooseModel(row.ref)">
             <ProviderMark :provider="row.provider" :router="router" />
-            <span class="choice-name">{{ row.name }}<small v-if="row.name !== row.ref && !row.ref.endsWith(':' + row.name)">{{ row.ref }}</small></span>
+            <span class="choice-name">{{ row.name }}<small v-if="row.showRef">{{ row.ref }}</small></span>
             <span class="provider-label">{{ providers[row.provider] }}</span>
             <Icon v-if="selected === row.ref" name="check" :size="16" />
           </button>
