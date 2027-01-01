@@ -1481,8 +1481,18 @@ export interface OdinImportReport {
   public_key?: string
 }
 
+export interface ViewPreferences {
+  library?: string
+  themes?: string
+  revealUpdates?: string
+  captions?: string
+  enter?: string
+}
+
 /** The API the preload bridge exposes as `window.odin`. Nothing else crosses the bridge. */
 export interface OdinApi extends ManagementApi, SettingsShapedApi {
+  readonly viewPreferences: ViewPreferences
+  setViewPreference(key: keyof ViewPreferences, value: string): Promise<Result<null>>
   /** Profile-local app preference, not a provider readiness/completion flag. */
   getSetupReminderHidden(): Promise<Result<{ hidden: boolean }>>
   setSetupReminderHidden(hidden: boolean): Promise<Result<{ hidden: boolean }>>
@@ -1615,6 +1625,8 @@ export interface LateReceipt {
 }
 
 export const IPC = {
+  viewPreferences: 'odin:view-preferences:get',
+  setViewPreference: 'odin:view-preferences:set',
   getSetupReminderHidden: 'odin:setup-reminder:get',
   setSetupReminderHidden: 'odin:setup-reminder:set',
   getDesktopInfo: 'odin:get-desktop-info',

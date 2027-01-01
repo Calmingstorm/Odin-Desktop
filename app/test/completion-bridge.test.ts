@@ -4,7 +4,7 @@ import { MANAGEMENT_SCHEMAS, parseRequest } from '../src/main/schemas'
 const mock = vi.hoisted(() => ({ handlers: new Map<string, (event: unknown, raw: unknown) => Promise<unknown>>(), api: null as unknown, invoke: vi.fn() }))
 vi.mock('electron', () => ({
   ipcMain: { handle: (name: string, fn: (event: unknown, raw: unknown) => Promise<unknown>) => mock.handlers.set(name, fn) },
-  ipcRenderer: { invoke: mock.invoke, on: vi.fn(), removeListener: vi.fn() },
+  ipcRenderer: { invoke: mock.invoke, sendSync: () => ({}), on: vi.fn(), removeListener: vi.fn() },
   contextBridge: { exposeInMainWorld: (_name: string, value: unknown) => { mock.api = value } },
   webUtils: { getPathForFile: vi.fn() }
 }))

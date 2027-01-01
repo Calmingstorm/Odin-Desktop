@@ -32,6 +32,9 @@ const settingsShaped = Object.fromEntries(
 ) as SettingsShapedApi
 
 const api: OdinApi = {
+  // One in-memory snapshot before the renderer chooses its first theme.
+  viewPreferences: ipcRenderer.sendSync(IPC.viewPreferences),
+  setViewPreference: (key, value) => ipcRenderer.invoke(IPC.setViewPreference, { key, value }),
   getSetupReminderHidden: () => ipcRenderer.invoke(IPC.getSetupReminderHidden, {}),
   setSetupReminderHidden: (hidden) => ipcRenderer.invoke(IPC.setSetupReminderHidden, { hidden }),
   getDesktopInfo: () => ipcRenderer.invoke(IPC.getDesktopInfo, {}),

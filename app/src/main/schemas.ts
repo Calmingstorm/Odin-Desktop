@@ -7,6 +7,12 @@ const coreId = z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/)
 // Local app actions never accept paths, arguments, configuration or diagnostics.
 export const localAppSchema = z.object({}).strict()
 export const setupReminderSchema = z.object({ hidden: z.boolean() }).strict()
+// Keep the window's existing serialized values opaque, including an empty caption.
+export const setViewPreferenceSchema = z.object({
+  key: z.enum(['library', 'themes', 'revealUpdates', 'captions', 'enter']),
+  value: z.string().max(5 * 1024 * 1024)
+}).strict()
+
 // Import from Odin: an http(s) address for Odin's API with no credentials in it, and a token used for this call only.
 const odinImportUrl = z.string().min(1).max(2048).refine((value) => {
   try {

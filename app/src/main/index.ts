@@ -3,10 +3,10 @@
 // Odin runs while the app runs (D3). Closing the window keeps Odin working in the tray; Exit (tray, window menu,
 // Ctrl+Q, or the launcher's "Exit Odin" action) shuts Odin down in order and then quits the app.
 import { randomUUID } from 'node:crypto'
-import { readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import { readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, screen, shell, systemPreferences } from 'electron'
-import { IPC, type AppState, type Appearance, type CoreEvent, type LinkState, type NotificationSettings, type Settings } from '../shared/api'
+import { IPC, type AppState, type Appearance, type CoreEvent, type LinkState, type NotificationSettings, type Settings, type ViewPreferences } from '../shared/api'
 import { AppearanceController, loadAppearance } from './appearance'
 import { ArtifactStore, safeFileName } from './artifacts'
 import { AttachmentManager, type AttachmentLimits } from './attachments'
@@ -33,6 +33,7 @@ import { OdinTray, detectTray } from './tray'
 import { boundedShutdown, CleanupJournal, resourceCleanupSource, shutdownTurn, stopKeepingReceipts } from './shutdown'
 import { showNativeNotification } from './native-notifications'
 import { configureIdentity } from './identity'
+import { loadViewPreferences } from './view-preferences'
 import { WindowStateController, loadWindowState, objectRecord, restoreWindowState, windowBackend, type WindowState, type WindowBackend } from './window-state'
 
 // The OS-specific pieces (profile paths, start at login, package ownership, session end), chosen once.
@@ -105,6 +106,7 @@ function run(early: EarlyRequests): void {
   let notificationSettings = loadSettings(persisted.notifications)
   const savedAppearance = loadAppearance(persisted.appearance)
   let setupReminderHidden = persisted.setupReminderHidden === true
+  let viewPreferences = loadViewPreferences(persisted.viewPreferences)
   let savedWindowState = loadWindowState(persisted.windowState)
   let windowState: WindowStateController | null = null
   let backend: WindowBackend = 'unknown'
@@ -112,9 +114,9 @@ function run(early: EarlyRequests): void {
   // Applied to the native theme once the app is ready, before the window is created.
   let appearance: AppearanceController | null = null
   const currentAppearance = (): Appearance => appearance?.appearance ?? savedAppearance
-  const savePersisted = (): boolean =>
+  const savePersisted = (views = viewPreferences): boolean =>
     writePersisted(appStateFile, { ...persisted, noTrayNoticeShown: lifecycle.noTrayNoticeShown, notifications: notificationSettings,
-      appearance: currentAppearance(), setupReminderHidden, windowState: windowState?.snapshot() ?? savedWindowState })
+      appearance: currentAppearance(), setupReminderHidden, viewPreferences: views, windowState: windowState?.snapshot() ?? savedWindowState })
 
   const resources = join(app.getAppPath(), 'resources')
   const iconPath = join(resources, 'icon.png')
@@ -523,6 +525,11 @@ function run(early: EarlyRequests): void {
       deviceLogin,
       mainFrame: () => win?.webContents.mainFrame ?? null,
       getSettings: settings,
+      setViewPreference: (key, value) => {
+        const next = { ...viewPreferences, [key]: value }
+        if (!savePersisted(next)) throw new Error('App preferences could not be persisted')
+        viewPreferences = next
+      },
       getSetupReminderHidden: () => setupReminderHidden,
       setSetupReminderHidden: (hidden) => {
         const previous = setupReminderHidden
@@ -634,10 +641,15 @@ function run(early: EarlyRequests): void {
         void exitOdin()
       }
     })
+    const fromWindow = (event: Electron.IpcMainEvent): boolean =>
+      !!win && !lifecycle.quitting && event.sender === win.webContents
+      && event.senderFrame === win.webContents.mainFrame && event.senderFrame.url.startsWith(`${APP_ORIGIN}/`)
+    ipcMain.on(IPC.viewPreferences, (event) => {
+      // A synchronous preload request must always receive a reply, including on refusal.
+      event.returnValue = fromWindow(event) ? viewPreferences : {}
+    })
     ipcMain.on(IPC.notificationRouteReady, (event) => {
-      if (!win || lifecycle.quitting || event.sender !== win.webContents
-        || event.senderFrame !== win.webContents.mainFrame
-        || !event.senderFrame.url.startsWith(`${APP_ORIGIN}/`)) return
+      if (!fromWindow(event)) return
       notificationRouteReady = true
       drainNotificationTarget()
     })
@@ -727,6 +739,7 @@ interface PersistedState extends Record<string, unknown> {
   notifications: NotificationSettings
   appearance: Appearance
   setupReminderHidden: boolean
+  viewPreferences: ViewPreferences
   windowState: WindowState | null
 }
 
@@ -741,7 +754,11 @@ function readPersisted(path: string): Record<string, unknown> {
 /** Writes the whole state every time, so saving one setting never drops another. */
 function writePersisted(path: string, state: PersistedState): boolean {
   try {
-    writeFileSync(path, JSON.stringify(state), { mode: 0o600 })
+    const temporary = `${path}.tmp`
+    // Never follow a stale link or reuse an old file's permissions.
+    rmSync(temporary, { force: true })
+    writeFileSync(temporary, JSON.stringify(state), { mode: 0o600, flag: 'wx' })
+    renameSync(temporary, path)
     return true
   } catch {
     // Lifecycle UI writes are best effort; explicit setters still report save failure.

@@ -17,7 +17,8 @@ import {
   type Result,
   type Settings,
   type StagedAttachment,
-  type StagedBatch
+  type StagedBatch,
+  type ViewPreferences
 } from '../shared/api'
 import type { AttachmentManager } from './attachments'
 import type { ArtifactStore } from './artifacts'
@@ -52,6 +53,7 @@ import {
   odinImportPreviewSchema,
   localAppSchema,
   setupReminderSchema,
+  setViewPreferenceSchema,
   reloadSchema,
   uploadAttachmentSchema,
   usageSchema,
@@ -89,6 +91,7 @@ import { DeviceLoginBoundary } from './device-login'
 import { isSameFrame, isTrustedSender, type FrameIdentity } from './security-policy'
 
 export interface IpcDeps {
+  setViewPreference: (key: keyof ViewPreferences, value: string) => void
   /** Current profile's app-owned invitation preference, independent of core health. */
   getSetupReminderHidden?: () => boolean
   setSetupReminderHidden?: (hidden: boolean) => void
@@ -195,6 +198,10 @@ export function registerIpc(deps: IpcDeps): void {
   const unavailable: Result<never> = { ok: false, error: {
     code: 'capability_unavailable', message: 'This app capability is unavailable.', disposition: 'not_dispatched'
   } }
+  handle(IPC.setViewPreference, setViewPreferenceSchema, ({ key, value }) => {
+    deps.setViewPreference(key, value)
+    return { ok: true, result: null }
+  })
   handle(IPC.getSetupReminderHidden, localAppSchema, () => {
     if (!deps.getSetupReminderHidden) return unavailable
     const hidden = deps.getSetupReminderHidden()
