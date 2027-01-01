@@ -40,6 +40,7 @@ const uncertain = ref(false)
 const providers = computed(() => ({ codex: 'Codex', compat: router.value ? 'OpenRouter' : 'Compatible', ollama: 'Ollama' }))
 const picking = ref(false)
 const pickerButton = ref<HTMLButtonElement | null>(null)
+const effortSlider = ref<HTMLInputElement | null>(null)
 const original = ref('')
 const changed = computed(() => original.value !== JSON.stringify([selected.value, effort.value]))
 function displayName(value: string): string {
@@ -111,8 +112,10 @@ const pickerLabel = computed(() => [displayName(selected.value), selectedEffort.
 function setStep(index: number): void {
   const choice = efforts.value?.[index]
   if (!choice || busy.value) return
+  const replacingButtons = step.value < 0
   effort.value = choice
   error.value = ''
+  if (replacingButtons) void nextTick(() => (effortSlider.value ?? pickerButton.value)?.focus?.())
 }
 const valid = computed(() => !!selected.value && providerEnabled(selected.value, fields.value) && options.value.some((row) => row.ref === selected.value && !row.disabled) && (!effortPath.value || efforts.value?.includes(effort.value) === true))
 function close(restore = true): void {
@@ -222,7 +225,7 @@ watch(() => [state.recoveryEpoch, state.app.coreInstanceId, state.app.link], () 
               <div class="effort-fill" :style="{ width: `${100 * step / (efforts.length - 1)}%` }" />
             </div>
             <div class="stops" aria-hidden="true"><i v-for="value in efforts" :key="value" /></div>
-            <input id="header-effort" type="range" min="0" :max="efforts.length - 1" step="1" :value="step" :disabled="busy || uncertain"
+            <input id="header-effort" ref="effortSlider" type="range" min="0" :max="efforts.length - 1" step="1" :value="step" :disabled="busy || uncertain"
               aria-label="Reasoning effort" :aria-valuetext="effortLabel(effort)" :title="`Reasoning effort: ${effortLabel(effort)}`"
               @input="setStep(Number(($event.target as HTMLInputElement).value))" @keydown.enter.prevent="changed && save()" />
           </div>

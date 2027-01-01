@@ -87,6 +87,20 @@ describe('header main model atomic switcher', () => {
     mounted!.root.button('Cancel').fire('click'); await flush()
     expect(bridge.editLeaf).not.toHaveBeenCalled()
   })
+  it('moves focus to the slider when a supported effort replaces the choice buttons', async () => {
+    settings.meta.fields.find((item: ConfigField) => item.path === 'openai_codex.reasoning_effort').desired = 'low'
+    await open(); await browse()
+    choice('header-model', 'gpt-6-luna').fire('click'); await flush()
+    let focused: Host | undefined
+    Object.assign(Host.prototype, { __v_skip: true, focus(this: Host) { focused = this } })
+    try {
+      mounted!.root.button('High').fire('click'); await flush()
+      expect(focused?.props.id).toBe('header-effort')
+      expect(bridge.editLeaf).not.toHaveBeenCalled()
+    } finally {
+      Reflect.deleteProperty(Host.prototype, 'focus'); Reflect.deleteProperty(Host.prototype, '__v_skip')
+    }
+  })
   it('never picks an invalid effort automatically and disables unknown effort saves', async () => {
     settings.meta.fields.find((item: ConfigField) => item.path === 'openai_codex.reasoning_effort').desired = 'low'
     await open(); await browse()
