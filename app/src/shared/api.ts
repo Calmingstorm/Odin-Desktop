@@ -65,12 +65,32 @@ export interface Measured {
 export interface UsageResult {
   period: string
   tokens: Measured
+  /** Same profile and period as tokens; older cores only report the total. */
+  input_tokens?: Measured
+  output_tokens?: Measured
   /** Tokens in Odin's context now, against the budget the core derives for the model. */
   context: { used: Measured; budget: Measured }
   quota: Array<{ account: string; window: string; used_percent: Measured; resets_at: string | null }>
   /** The text Odin's /usage shows. */
   summary: string
 }
+
+export type SideChatParams = {
+  conversation_id: string
+  action: 'list' | 'ask' | 'stop' | 'dismiss'
+  id?: string
+  text?: string
+  revision?: number
+}
+export type SideUsage = { input: number | null; cached: number | null; output: number | null }
+export type SideMessage = Pick<Message, 'id' | 'created_at' | 'text'> & {
+  role: 'user' | 'assistant'; draft_to_main?: boolean; usage: SideUsage | null
+}
+export type SideThread = {
+  id: string; title: string; revision: number
+  running: boolean; error: string | null; messages: SideMessage[]; available?: boolean
+}
+export type SideChatState = { available: boolean; reason?: string; threads: SideThread[] }
 
 export type WorkKind = 'agent' | 'task' | 'loop' | 'process' | 'schedule' | 'workflow'
 export type WorkAction = 'stop' | 'cancel' | 'restart' | 'pause' | 'resume' | 'run_now' | 'steer' | 'dismiss'
@@ -93,6 +113,7 @@ export interface WorkControlParams {
   generation?: number
   conversation_id?: string
   revision?: number
+  from_panel?: true
   text?: string
 }
 
@@ -119,8 +140,13 @@ export interface WorkControlReceipt {
   jobs?: WorkJobCleanup
 }
 
+export type AgentCall = { kind: 'call'; id: string; tool: string; summary: string; arguments: string; output: string; status: string }
+export type AgentLine = { kind: 'steer' | 'parent' | 'update' | 'report' | 'result' | 'error'; text: string; at?: number | null; sequence?: number; queued?: boolean }
+export interface AgentThread { goal: string; rows: (AgentCall | AgentLine)[]; partial: boolean; preview?: string }
+
 /** Background work Odin is running or keeps: an agent, task, loop, process, schedule or workflow. */
 export interface WorkItem {
+  preview?: string
   kind: WorkKind
   id: string
   title: string
@@ -143,6 +169,8 @@ export interface WorkItem {
 export interface ToolDetail {
   tool: string
   target?: string
+  /** Inputs only, while this invocation is in flight. Never a saved result. */
+  pending?: boolean
   arguments: unknown
   previews: Array<{ label: string; text: string; truncated: boolean }>
   output: { cursor?: string; expires_at?: string }
@@ -229,6 +257,8 @@ export interface Conversation {
   updated_at: string
   unread: number
   archived: boolean
+  /** Durable opt-in at creation; absent means a normal conversation. */
+  temporary?: boolean
 }
 
 export interface SearchHit {
@@ -245,7 +275,21 @@ export interface SearchResult {
   watermark: string
 }
 
-export interface AroundResult {
+export interface ActivitySteer extends RequestRef {
+  control_command_id: string
+  event_seq: number
+  created_at: string
+  text: string
+  disposition: string
+}
+
+/** Additional ordering data, never inserted into the model's message history. */
+export interface ActivityPage {
+  activity?: { positions: Record<string, number>; steers: ActivitySteer[] }
+  tools?: Record<string, ToolEntry[]>
+}
+
+export interface AroundResult extends ActivityPage {
   items: Message[]
   has_before: boolean
   has_after: boolean
@@ -305,6 +349,7 @@ export interface TerminalOutcome extends RequestRef {
 
 export interface ToolEntry {
   invocation_id: string
+  event_seq?: number
   tool: string
   target?: string
   summary: string
@@ -323,7 +368,7 @@ export interface ControlRecord {
 }
 
 /** A conversation's authoritative state, complete through `watermark` (protocol.md, Snapshots). */
-export interface ConversationSnapshot {
+export interface ConversationSnapshot extends ActivityPage {
   watermark: string
   conversation: Conversation
   messages: { items: Message[]; has_more: boolean }
@@ -1478,20 +1523,29 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
     title?: string
     parent_id?: string
     from_message_id?: string
+    temporary?: boolean
   }): Promise<Result<{ conversation: Conversation }>>
   updateConversation(params: {
     command_id: string
     id: string
     expected_rev: number
     title?: string
+    generate_title?: true
     archived?: boolean
+    temporary?: false
   }): Promise<Result<{ conversation: Conversation }>>
-  deleteConversation(params: { command_id: string; id: string; expected_rev: number }): Promise<Result<{ disposition: string }>>
+  deleteConversation(params: {
+    command_id: string
+    id: string
+    expected_rev: number
+    /** Automatic cleanup: require an explicitly temporary chat with no work to recover. */
+    temporary_only?: true
+  }): Promise<Result<{ disposition: string }>>
   resetContext(params: { command_id: string; id: string; expected_rev: number }): Promise<Result<{ conversation: Conversation }>>
   markRead(params: { id: string; through_message_id: string }): Promise<Result<{ conversation: Conversation }>>
   search(params: { query: string; conversation_id?: string; limit?: number; cursor?: string }): Promise<Result<SearchResult>>
   messagesAround(params: { conversation_id: string; message_id: string; before?: number; after?: number }): Promise<Result<AroundResult>>
-  listMessages(params: { conversation_id: string; before?: string; limit?: number }): Promise<Result<{ items: Message[]; has_more: boolean; watermark: string }>>
+  listMessages(params: { conversation_id: string; before?: string; limit?: number }): Promise<Result<ActivityPage & { items: Message[]; has_more: boolean; watermark: string }>>
   snapshotConversation(params: { conversation_id: string; limit?: number }): Promise<Result<ConversationSnapshot>>
   submit(params: SubmitParams): Promise<Result<{ disposition: string; request_id?: string; message_id?: string }>>
   stop(params: ControlTarget): Promise<Result<{ disposition: string }>>
@@ -1516,7 +1570,8 @@ export interface OdinApi extends ManagementApi, SettingsShapedApi {
   armMicrophone(): Promise<Result<{ granted: boolean }>>
   /** The window was hidden: a recording in progress stops (the main process disarms the microphone). */
   onRecordingStop(listener: () => void): () => void
-  workList(params?: { kind?: WorkKind; conversation_id?: string }): Promise<Result<{ items: WorkItem[] }>>
+  sideChat(params: SideChatParams): Promise<Result<SideChatState>>
+  workList(params?: { kind?: WorkKind; conversation_id?: string; agent_id?: string; previews?: boolean }): Promise<Result<{ items: WorkItem[]; thread?: AgentThread | null }>>
   workControl(params: WorkControlParams): Promise<Result<WorkControlReceipt>>
   resumeRequest(params: {
     control_command_id: string
@@ -1624,6 +1679,7 @@ export const IPC = {
   attachmentProgress: 'odin:attachments:progress',
   armMicrophone: 'odin:microphone:arm',
   recordingStop: 'odin:microphone:stop',
+  sideChat: 'odin:side:chat',
   workList: 'odin:work:list',
   workControl: 'odin:work:control',
   resumeRequest: 'odin:resume',

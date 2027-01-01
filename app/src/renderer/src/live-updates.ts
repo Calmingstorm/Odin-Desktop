@@ -3,7 +3,7 @@ import { odin } from './bridge'
 import { state } from './store'
 import { loadSettings, settings } from './stores/settings'
 
-/** Tools and Personality can change the shared revision while both switches are unmounted.
+/** Tools and Personality can change the shared revision while General is unmounted.
  * An event invalidates the old schema; never attach its revision to stale values or retry a write. */
 export function useLiveUpdatesField() {
   const sameCore = computed(() => state.app.link === 'ready' && settings.metaEpoch === state.recoveryEpoch &&

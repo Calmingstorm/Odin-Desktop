@@ -3,9 +3,13 @@ import { computed, ref, onMounted, reactive } from 'vue'
 import { odin } from '../../bridge'
 import type { Appearance, NotificationChange, DesktopInfo, DisplayPictureTarget } from '../../../../shared/api'
 import ReleaseNotice from '../../components/ReleaseNotice.vue'
-import { state } from '../../store'
-import { useLiveUpdatesField } from '../../live-updates'
-import { settingsControlId } from '../../settings-accessibility'
+import { openSettings, state } from '../../store'
+import { activeTheme } from '../../themes'
+import { enterMode, saveEnterMode } from '../../composer-shortcuts'
+import { library, intervals, setRetention } from '../../library'
+import { shortcutLabel } from '../../shortcuts'
+import LiveUpdatesSwitch from '../../components/LiveUpdatesSwitch.vue'
+import { defaultCaptions, revealUpdates, saveCaptions, setRevealUpdates, workingCaptions } from '../../activity-preferences'
 import SettingsSection from '../../components/settings/SettingsSection.vue'
 import SettingsRow from '../../components/settings/SettingsRow.vue'
 import SettingsSwitch from '../../components/settings/SettingsSwitch.vue'
@@ -14,7 +18,7 @@ import AvatarPicker from '../../components/AvatarPicker.vue'
 import { displayProfile, loadDisplayProfile, saveDisplayName } from '../../stores/display-profile'
 import { settings } from '../../stores/settings'
 import { status, linkLabel } from '../../stores/status'
-import { GENERAL_LIVE_UPDATES, GENERAL_TIMEZONE } from '../../settings-presentation'
+import { GENERAL_TIMEZONE } from '../../settings-presentation'
 import { FieldDrafts, editableHere } from '../../settings-form'
 import { saveField, resetField } from '../../stores/settings'
 
@@ -35,17 +39,6 @@ const zoneOptions = computed(() => [...new Set([systemZone, zoneValue.value, 'UT
   .filter((zone) => zone === systemZone || zone === zoneValue.value || zone.toLowerCase().includes(zoneSearch.value.trim().toLowerCase())))
 const zoneEditable = computed(() => Boolean(timezone.value && editableHere(timezone.value)))
 const zoneStatus = computed(() => settings.fields.timezone)
-// Odin 4.35.0 carry: the live-updates switch (also in the chat page's top bar).
-const liveUpdates = useLiveUpdatesField()
-const liveUpdatesStatus = computed(() => settings.fields.live_updates)
-/** Remounts the switch after a refused save, so it shows the saved value again. */
-const liveUpdatesGeneration = ref(0)
-/** The canonical curated control id (the real-core smoke maps it back to the schema path `live_updates`). */
-const liveUpdatesControl = settingsControlId('curated', 'live_updates')
-async function toggleLiveUpdates(value: boolean): Promise<void> {
-  if (!liveUpdates.value || !editableHere(liveUpdates.value)) { liveUpdatesGeneration.value += 1; return }
-  if (!(await saveField(liveUpdates.value, value))) liveUpdatesGeneration.value += 1
-}
 async function pickZone(value: string): Promise<void> {
   if (!timezone.value || !zoneEditable.value || !zoneOptions.value.includes(value)) return
   zoneForm.edit(timezone.value, value)
@@ -104,6 +97,30 @@ const THEMES: Array<{ value: Appearance; label: string }> = [
 // The app's own settings, kept by the app rather than the core: startup and desktop notifications (D13).
 const notifications = computed(() => state.notifications)
 const preferenceState = reactive<Record<string, string>>({})
+const captionDraft = ref(workingCaptions.value)
+function changeCaptions(text: string): void {
+  captionDraft.value = text
+  preferenceState.captions = saveCaptions(text) ? '' : 'Could not save your captions on this device.'
+}
+const previewGeneration = ref(0)
+function previewUpdates(enabled: boolean): void {
+  preferenceState.preview = ''
+  if (setRevealUpdates(enabled)) return
+  previewGeneration.value++
+  preferenceState.preview = 'Could not save your display preference on this device.'
+}
+function changeRetention(event: Event): void {
+  const select = event.target as HTMLSelectElement
+  const saved = setRetention(Number(select.value))
+  if (!saved) select.value = String(library.retention)
+  preferenceState.retention = saved ? 'Saved.' : 'Could not save this preference on this device.'
+}
+function changeEnterMode(event: Event): void {
+  const select = event.target as HTMLSelectElement
+  const saved = saveEnterMode(select.value)
+  if (!saved) select.value = enterMode.value
+  preferenceState.composer = saved ? 'Saved.' : 'The shortcut could not be saved on this device.'
+}
 let preferenceTail: Promise<unknown> = Promise.resolve()
 let preferenceFence = 0
 async function localPreference(key: string, action: () => Promise<{ ok: boolean; result?: unknown; error?: { message: string } }>, adopt: (value: unknown) => void): Promise<boolean> {
@@ -160,14 +177,13 @@ async function quiet(key: 'start' | 'end'): Promise<void> {
 </script>
 
 <template>
-  <ReleaseNotice />
   <SettingsSection title="Your profile">
-    <SettingsRow label="Your name" description="Shown on your messages instead of “You”, and what Odin calls you." control-id="display-name">
+    <SettingsRow label="Your name" description="Shown in the sidebar and used when Odin addresses you." control-id="display-name">
       <input id="display-name" :value="nameValue" maxlength="40" placeholder="You" autocomplete="off" @input="editName" @keydown.enter.prevent="saveName" />
       <button class="ghost" aria-label="Save your name" :aria-disabled="nameState.busy || nameDraft === null" @click="saveName">Save</button>
       <template #note><p v-if="nameState.error" class="warn" role="alert">{{ nameState.error }}</p><p v-else-if="nameState.note" role="status">{{ nameState.note }}</p></template>
     </SettingsRow>
-    <SettingsRow label="Your picture" description="Shown beside your messages.">
+    <SettingsRow label="Your picture" description="Shown beside your name in the sidebar.">
       <AvatarPicker :target="userTarget" :picture="displayProfile.user" label="your picture" />
     </SettingsRow>
   </SettingsSection>
@@ -197,9 +213,30 @@ async function quiet(key: 'start' | 'end'): Promise<void> {
     <p v-else role="status">{{ settings.unavailable ? 'Time zone is unavailable.' : settings.error ? 'Time zone could not be read.' : 'Loading time zone.' }}</p>
   </SettingsSection>
   <SettingsSection title="Conversations">
-    <SettingsRow v-if="liveUpdates" :label="GENERAL_LIVE_UPDATES.label" description="Post short progress notes in the conversation while Odin works: no notification, never unread. The same switch is in the chat page's top bar." :control-id="liveUpdatesControl">
-      <SettingsSwitch :id="liveUpdatesControl" :key="liveUpdatesGeneration" :label="GENERAL_LIVE_UPDATES.label" :described-by="`${liveUpdatesControl}-description`" :checked="liveUpdates.desired === true" :disabled="liveUpdatesStatus?.status === 'saving' || !editableHere(liveUpdates)" :invalid="liveUpdatesStatus?.status === 'error'" @change="toggleLiveUpdates" />
-      <template #note><p v-if="liveUpdatesStatus?.status === 'error'" role="status">{{ liveUpdatesStatus.message }}</p></template>
+    <SettingsRow label="Delete temporary chats after" control-id="chat-retention" description="Applies to all temporary chats in Trash, including their files. Checked every minute while Desktop is connected. Open chats, drafts and active tasks are protected.">
+      <select id="chat-retention" aria-describedby="chat-retention-description" :value="library.retention" @change="changeRetention">
+        <option v-for="[minutes, label] in intervals" :key="minutes" :value="minutes">{{ label }}</option>
+      </select>
+      <template #note><p v-if="preferenceState.retention" role="status">{{ preferenceState.retention }}</p></template>
+    </SettingsRow>
+    <SettingsRow label="Enter while Odin is working" control-id="composer-enter-mode" :description="`Click follows Enter. ${shortcutLabel('Enter')} or ${shortcutLabel('click')} does the other action. Shift+Enter adds a new line.`">
+      <select id="composer-enter-mode" aria-describedby="composer-enter-mode-description" :value="enterMode" @change="changeEnterMode">
+        <option value="steer">Steer the current task</option>
+        <option value="queue">Queue a follow-up</option>
+      </select>
+      <template #note><p v-if="preferenceState.composer" role="status">{{ preferenceState.composer }}</p></template>
+    </SettingsRow>
+    <LiveUpdatesSwitch />
+    <SettingsRow label="Show updates while working" control-id="activity-preview" description="Show progress notes even when tool activity is collapsed. After the turn ends, find them inside the activity list. Turn this off to keep them inside at all times.">
+      <SettingsSwitch id="activity-preview" :key="previewGeneration" label="Show updates while working" described-by="activity-preview-description" :checked="revealUpdates" @change="previewUpdates" />
+      <template #note><p v-if="preferenceState.preview" role="alert">{{ preferenceState.preview }}</p></template>
+    </SettingsRow>
+    <SettingsRow label="Working captions" control-id="working-captions" full-width description="One phrase per line. Odin picks one per turn. Use a single line for a fixed caption, or clear the box to show just the star. Saved on this device.">
+      <textarea id="working-captions" rows="4" maxlength="2400" style="width: 100%; resize: vertical" :value="captionDraft" aria-describedby="working-captions-description" placeholder="Star only" @input="changeCaptions(($event.target as HTMLTextAreaElement).value)" />
+      <template #note>
+        <button type="button" class="ghost" :disabled="captionDraft === defaultCaptions" @click="changeCaptions(defaultCaptions)">Restore default captions</button>
+        <p v-if="preferenceState.captions" role="alert">{{ preferenceState.captions }}</p>
+      </template>
     </SettingsRow>
   </SettingsSection>
   <SettingsSection title="Appearance">
@@ -209,7 +246,11 @@ async function quiet(key: 'start' | 'end'): Promise<void> {
       </div>
       <template v-if="preferenceState.theme" #note><p role="status">{{ preferenceState.theme }}</p></template>
     </SettingsRow>
+    <SettingsRow label="Color palette" :description="`Light: ${activeTheme('light').name} · Dark: ${activeTheme('dark').name}`">
+      <button type="button" class="ghost" @click="openSettings('themes')">Explore themes</button>
+    </SettingsRow>
   </SettingsSection>
+  <ReleaseNotice />
   <SettingsSection title="Startup and notifications">
     <SettingsRow label="Start Odin when you log in" :description="`Closing the window keeps Odin running in ${keptIn}. Exit stops it.`" control-id="start-at-login">
       <SettingsSwitch id="start-at-login" label="Start Odin when you log in" data-testid="start-at-login" :checked="state.autostart" :disabled="Boolean(state.autostartUnavailable)" @change="autostart" />

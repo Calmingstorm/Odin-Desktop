@@ -103,8 +103,11 @@ describe('step-1 capability refusals in mounted renderer screens', () => {
     expect(store.state.activeId).toBeNull()
     expect(api.createConversation).not.toHaveBeenCalled()
     await sidebar.root.named('New conversation').fire('click')
-    expect(api.createConversation).toHaveBeenCalledTimes(1)
-    expect(store.state.notice).toBe('Conversations are unavailable in this core.')
+    await flush()
+    expect(api.createConversation).not.toHaveBeenCalled()
+    expect(store.homeReady()).toBe(false)
+    expect(sidebar.root.textContent()).toContain('Conversations are unavailable in this core.')
+    expect(chat.root.textContent()).toContain('Chat is unavailable in this core.')
     expect(store.state.conversations).toEqual([])
   })
 

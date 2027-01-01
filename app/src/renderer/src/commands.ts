@@ -3,6 +3,7 @@
 import { newConversation, runSearch, send, showPanel, state, stop } from './store'
 import { odin } from './bridge'
 import { attachmentsFor } from './stores/composer'
+import { openSideChats } from './stores/side-chats'
 import { loadSettings, saveField, settings } from './stores/settings'
 import { resultMessage } from './capability'
 
@@ -51,6 +52,12 @@ export const COMMANDS: PaletteCommand[] = [
     }
   },
   {
+    name: 'btw',
+    usage: '/btw [question]',
+    affects: 'Opens Side chats or asks a separate question using this chat’s context. Attachments stay here.',
+    run: openSideChats
+  },
+  {
     name: 'status',
     usage: '/status',
     affects: "Shows Odin's runtime configuration and health. Changes nothing.",
@@ -89,7 +96,7 @@ export const COMMANDS: PaletteCommand[] = [
   {
     name: 'new',
     usage: '/new',
-    affects: 'Starts a new conversation.',
+    affects: 'Opens Home. A chat is created when you send the first message.',
     run: () => newConversation()
   },
   {

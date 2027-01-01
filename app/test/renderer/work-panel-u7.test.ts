@@ -63,7 +63,7 @@ describe('U7: clean Work cards', () => {
     await workStore.loadWork()
     await render()
     const text = row().textContent()
-    for (const expected of ['Agent', 'Inspect disks', 'Running', `Started Today ${localTime(started)}`, 'Result: All disks have room.', 'Cancel', 'Steer', 'Open conversation Disk chat']) expect(text).toContain(expected)
+    for (const expected of ['Agent', 'Inspect disks', 'Running', `Started Today ${localTime(started)}`, 'Result: All disks have room.', 'Cancel', 'Steer', 'Open parent chat Disk chat']) expect(text).toContain(expected)
     for (const forbidden of ['Revision', '71', '91', '73', 'run_binding', 'Run binding', 'Settlement', 'Resource release', 'Not reported', 'None reported', 'manager_task_finished', 'unproven', 'public-binding', 'manager-binding', 'run-binding', 'immutable-generation', 'hidden-', started.toISOString()]) expect(text).not.toContain(forbidden)
     expect(view!.root.textContent()).not.toContain('reported by the core')
     expect(view!.root.findAll((node) => node.tag === 'dl')).toHaveLength(0)
@@ -105,7 +105,7 @@ describe('U7: clean Work cards', () => {
     }
   })
 
-  it('renders identical clean cards and steer help through the panel and Settings Work', async () => {
+  it('keeps clean non-agent cards in Other work and gives agents their own inline thread', async () => {
     Object.assign(window.odin, { schedulesList: vi.fn(async () => ({ ok: true, result: [] })) })
     listed = [agent(), ...(['task', 'loop', 'process', 'workflow'] as const).map((kind) => agent({
       kind, id: `${kind}-binding`, title: `${kind} report`, state: kind === 'process' ? 'exited' : 'completed', actions: [],
@@ -120,19 +120,32 @@ describe('U7: clean Work cards', () => {
     for (const component of [Panel, SettingsWork]) {
       view = mount(component)
       await flush()
+      if (component === Panel) {
+        expect(view.root.textContent()).not.toContain('task report')
+        await view.root.named('Inspect agent: Inspect disks').fire('click')
+        await flush()
+        expect(view.root.textContent()).toContain('Parent chat · Disk chat')
+        expect(view.root.find('textarea')?.props['aria-label']).toBe('Steer agent: Inspect disks')
+        panelHelp = 'The agent reads this at its next step.'
+        expect(view.root.textContent()).toContain(panelHelp)
+        await view.root.named('Back to agents').fire('click')
+        await flush()
+        await view.root.findAll(node => node.tag === 'button' && node.textContent().startsWith('Other work'))[0]!.fire('click')
+        await flush()
+      }
       const cards = view.root.findAll((node) => node.tag === 'article').map((card) => card.textContent()).sort()
-      expect(cards).toHaveLength(5)
+      expect(cards).toHaveLength(component === Panel ? 4 : 5)
       for (const text of cards) expect(text).not.toMatch(/Settlement|Resource release|run_binding|hidden-owner|unproven/)
       if (component === Panel) {
-        expect(view.root.textContent()).toContain('started from your chats.')
+        expect(view.root.textContent()).not.toContain('Inspect disks')
         panelCards = cards
-      } else expect(cards).toEqual(panelCards)
-      await view.root.named('Steer agent: Inspect disks').fire('click')
-      await flush()
-      const help = row().findAll((node) => String(node.props.id).endsWith('-steer-help'))[0]!.textContent()
-      expect(help).toBe('The agent reads this at its next step.')
-      if (component === Panel) panelHelp = help
-      else expect(help).toBe(panelHelp)
+      } else {
+        expect(cards.filter(text => !text.includes('Inspect disks'))).toEqual(panelCards)
+        await view.root.named('Steer agent: Inspect disks').fire('click')
+        await flush()
+        const help = row().findAll((node) => String(node.props.id).endsWith('-steer-help'))[0]!.textContent()
+        expect(help).toBe(panelHelp)
+      }
       view.unmount()
       view = undefined
     }
@@ -256,7 +269,7 @@ describe('U7: existing actions remain bound and safe', () => {
 
   it('opens the associated conversation and only moves focus if the initiating action still owns it', async () => {
     await render()
-    const button = view!.root.named('Open conversation Disk chat for agent: Inspect disks')
+    const button = view!.root.named('Open parent chat Disk chat for agent: Inspect disks')
     const focus = vi.fn()
     Object.assign(document, { activeElement: button, getElementById: vi.fn(() => ({ focus })) })
     workStore.work.open = true
@@ -316,7 +329,7 @@ describe('U7: existing actions remain bound and safe', () => {
 
   it('does not steal focus when someone leaves while the conversation loads', async () => {
     await render()
-    const button = view!.root.named('Open conversation Disk chat for agent: Inspect disks')
+    const button = view!.root.named('Open parent chat Disk chat for agent: Inspect disks')
     Object.assign(document, { activeElement: button })
     workStore.work.open = true
     const opening = button.fire('click', { currentTarget: button })

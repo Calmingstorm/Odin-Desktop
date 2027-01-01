@@ -32,7 +32,7 @@ async function geometry(page: Page) {
       return { x: b.x, y: b.y, width: b.width, height: b.height, right: b.right, bottom: b.bottom }
     }
     return { textarea: rect(textarea), box: rect(box), composerForm: rect(document.querySelector('.composer-form')!),
-      help: rect(document.querySelector('#composer-help')!), statusbar: rect(document.querySelector('.statusbar')!),
+      help: rect(document.querySelector('#composer-help')!), header: rect(document.querySelector('.topbar')!),
       lineHeight: parseFloat(style.lineHeight),
       chrome: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth),
       overflowY: style.overflowY, maxHeight: style.maxHeight, clientHeight: textarea.clientHeight, scrollHeight: textarea.scrollHeight,
@@ -49,8 +49,9 @@ async function initial(page: Page): Promise<void> {
 async function alignment(page: Page): Promise<void> {
   const measured = await geometry(page)
   for (const button of measured.buttons) {
-    expect(Math.abs(button.bottom - measured.textarea.bottom), `${button.name} bottom aligned with textarea`).toBeLessThanOrEqual(1)
-    expect(button.height).toBeCloseTo(38, 0)
+    expect(button.y, `${button.name} below editor`).toBeGreaterThanOrEqual(measured.textarea.bottom)
+    expect(button.bottom).toBeLessThanOrEqual(measured.box.bottom)
+    expect(button.height).toBeGreaterThanOrEqual(32)
   }
 }
 async function proof(name: string, body: (app: ElectronApplication, page: Page, record: (label: string, evidence?: unknown) => Promise<void>) => Promise<void>): Promise<void> {
@@ -243,14 +244,14 @@ test('real Composer: minimum and 200-percent bounds, bottom buttons and command 
         expect(m.documentScrollWidth).toBeLessThanOrEqual(m.documentWidth + 1)
         expect(m.documentScrollHeight).toBeLessThanOrEqual(m.documentHeight + 1)
         expect(m.messageScroll.client, 'Eight-line composer must preserve a visible history region').toBeGreaterThanOrEqual(79)
-        expect(m.composerForm.bottom, 'Composer form must not overlap the status footer').toBeLessThanOrEqual(m.statusbar.y - 1)
-        expect(m.help.bottom, 'Composer help must remain above the status footer').toBeLessThanOrEqual(m.statusbar.y - 1)
+        expect(m.composerForm.y, 'Composer must not overlap the status header').toBeGreaterThanOrEqual(m.header.bottom)
+        expect(m.help.bottom).toBeLessThanOrEqual(m.viewport.height)
         if (variant.zoom === 2 && lines === 8) {
           expect(m.textarea.height).toBeLessThan(8 * m.lineHeight + m.chrome)
           expect(m.scrollHeight, 'Draft must scroll internally rather than be clipped by the short viewport').toBeGreaterThan(m.clientHeight)
           expect(m.overflowY).toBe('auto')
         }
-        for (const box of [m.box, m.textarea, m.composerForm, m.help, m.statusbar, m.messageScroll.bounds, ...m.buttons]) {
+        for (const box of [m.box, m.textarea, m.composerForm, m.help, m.header, m.messageScroll.bounds, ...m.buttons]) {
           expect(box.x).toBeGreaterThanOrEqual(-1); expect(box.right).toBeLessThanOrEqual(m.viewport.width + 1)
           expect(box.y).toBeGreaterThanOrEqual(-1); expect(box.bottom).toBeLessThanOrEqual(m.viewport.height + 1)
           expect(box.width).toBeGreaterThan(0); expect(box.height).toBeGreaterThan(0)

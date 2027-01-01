@@ -63,7 +63,7 @@ describe('Work real-core projections and steering', () => {
     await flush()
     await form.fire('submit', { preventDefault: vi.fn() })
     expect(controls).toEqual([{
-      control_command_id: expect.any(String), kind: 'agent', id: 'public01', action: 'steer',
+      control_command_id: expect.any(String), kind: 'agent', id: 'public01', action: 'steer', from_panel: true,
       manager_generation: '2026-10-06T00:00:00Z', run_id: 'run01', generation: 3, conversation_id: 'conversation01',
       text: 'Keep this correction exactly.\nNo replacement run.'
     }])

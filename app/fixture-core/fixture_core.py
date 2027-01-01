@@ -346,6 +346,8 @@ class Core:
         self.recent: dict[str, list[dict]] = {}  # conversation_id -> latest terminal outcomes
         self.unresolved: dict[str, list[dict]] = {}  # conversation_id -> outcomes with unreconciled effects
         self.tools: dict[str, list[dict]] = {}  # request_id -> tool entries
+        self.message_positions: dict[str, int] = {}
+        self.steer_lines: dict[str, dict] = {}
         self.controls: dict[str, dict] = {}  # control_command_id -> latest disposition
         self.submissions: dict[str, dict] = {}
         self.uploads: dict[str, dict] = {}
@@ -2062,6 +2064,7 @@ class Core:
     def commit_message(self, cid: str, message: dict, *, unread: bool = True) -> None:
         self.messages[cid].append(message)
         self.emit("message.committed", "message", message["id"], {"conversation_id": cid, "message": message})
+        self.message_positions[message["id"]] = self.seq
         conv = self.conversations[cid]
         conv["updated_at"] = message["created_at"]
         if unread and message["role"] != "user":
@@ -2106,6 +2109,11 @@ class Core:
     def m_conv_update(self, params: dict, _writer) -> dict:
         conv = self.require_conversation(params.get("id"))
         self.check_rev(conv, params)
+        if params.get("generate_title"):
+            if conv["title"] not in ("Chat", "New chat") or not any(
+                    m["role"] == "user" and m.get("text") for m in self.messages[conv["id"]]):
+                raise CoreError("bad_request", "Can't generate a title. Use Rename instead.")
+            conv["title"] = "Generated fixture title"
         if "title" in params:
             conv["title"] = str(params["title"])[:200]
         if "archived" in params:
@@ -2121,6 +2129,11 @@ class Core:
         cid = conv["id"]
         if cid in self.active or self.queued.get(cid):
             raise CoreError("busy", "Odin is working in this conversation. Stop it first.", "not_dispatched")
+        for message in self.messages[cid]:
+            self.message_positions.pop(message["id"], None)
+        for key, line in list(self.steer_lines.items()):
+            if self.requests[line["request_id"]]["conversation_id"] == cid:
+                del self.steer_lines[key]
         for store in (self.conversations, self.messages, self.recent, self.unresolved, self.queued):
             store.pop(cid, None)
         for files in (self.artifacts, self.reports):
@@ -2179,6 +2192,17 @@ class Core:
         more = offset + limit < len(hits)
         return {"hits": page, "next_cursor": str(offset + limit) if more else None, "watermark": str(self.seq)}
 
+    def page_activity(self, page, running_id=None):
+        shown = {m["request_id"] for m in page if m.get("request_id")}
+        if running_id:
+            shown.add(running_id)
+        positions = {m["id"]: self.message_positions[m["id"]] for m in page
+                     if m["id"] in self.message_positions}
+        steers = [{**s, "disposition": self.controls[key]["disposition"]}
+                  for key, s in self.steer_lines.items() if s["request_id"] in shown]
+        return {"activity": {"positions": positions, "steers": steers},
+                "tools": {rid: [dict(t) for t in self.tools[rid]] for rid in sorted(shown) if self.tools.get(rid)}}
+
     def m_around(self, params: dict, _writer) -> dict:
         conv = self.require_conversation(params.get("conversation_id"))
         items = self.messages[conv["id"]]
@@ -2189,7 +2213,8 @@ class Core:
         before = max(0, min(int(20 if params.get("before") is None else params["before"]), AROUND_LIMIT))
         after = max(0, min(int(20 if params.get("after") is None else params["after"]), AROUND_LIMIT))
         start, end = max(0, index - before), min(len(items), index + after + 1)
-        return {"items": items[start:end], "has_before": start > 0, "has_after": end < len(items)}
+        return {"items": items[start:end], "has_before": start > 0, "has_after": end < len(items),
+                **self.page_activity(items[start:end])}
 
     def m_messages(self, params: dict, _writer) -> dict:
         cid = str(params.get("conversation_id"))
@@ -2203,7 +2228,8 @@ class Core:
                 raise CoreError("not_found", "message not found")
             items = items[:index]
         limit = max(1, min(int(params.get("limit") or 100), 100))
-        return {"items": items[-limit:], "has_more": len(items) > limit, "watermark": str(self.seq)}
+        return {"items": items[-limit:], "has_more": len(items) > limit, "watermark": str(self.seq),
+                **self.page_activity(items[-limit:])}
 
     def m_snapshot(self, params: dict, _writer) -> dict:
         cid = str(params.get("conversation_id"))
@@ -2220,9 +2246,6 @@ class Core:
             running = {"request_id": running_id, "generation": req["generation"], "started_at": req["started_at"]}
         queued = [{"request_id": rid, "generation": self.requests[rid]["generation"],
                    "message_id": self.requests[rid]["message_id"]} for rid in self.queued.get(cid, [])]
-        shown = {m["request_id"] for m in page if m.get("request_id")}
-        if running_id:
-            shown.add(running_id)
         bound = {q["request_id"] for q in queued} | ({running_id} if running_id else set())
         return {
             "watermark": str(self.seq),
@@ -2232,7 +2255,7 @@ class Core:
             "queued": queued,
             "recent": list(self.recent.get(cid, [])),
             "unresolved": list(self.unresolved.get(cid, [])),
-            "tools": {rid: [dict(t) for t in self.tools[rid]] for rid in sorted(shown) if self.tools.get(rid)},
+            **self.page_activity(page, running_id),
             "controls": [dict(c) for c in self.controls.values() if c["request_id"] in bound],
         }
 
@@ -2305,7 +2328,11 @@ class Core:
             return {"disposition": "closed"}
         req["steers"].append((command_id, str(params.get("text", ""))[:4000]))
         sequence = len(req["steers"])
-        self.record_control(command_id, "steer", req, "queued", emit=False, sequence=sequence)
+        text = re.sub(r"(?i)\b(password|token|secret)=\S+", r"\1=•••", req["steers"][-1][1])
+        self.record_control(command_id, "steer", req, "queued", sequence=sequence, text=text)
+        self.steer_lines[command_id] = {"control_command_id": command_id, "request_id": req["id"],
+                                        "generation": req["generation"], "event_seq": self.seq,
+                                        "created_at": self.events[-1]["at"], "text": text}
         return {"disposition": "queued", "sequence": sequence}
 
     def m_shutdown(self, _params: dict, _writer) -> dict:
@@ -2314,7 +2341,7 @@ class Core:
 
     # ------------------------------------------------------------- requests
     def record_control(self, command_id: str, kind: str, req: dict, disposition: str, *, emit: bool = True,
-                       sequence: int | None = None) -> None:
+                       sequence: int | None = None, text: str | None = None) -> None:
         record = self.controls.setdefault(command_id, {"control_command_id": command_id, "kind": kind,
                                                        "request_id": req["id"], "generation": req["generation"]})
         record["disposition"] = disposition
@@ -2324,7 +2351,7 @@ class Core:
             self.emit("control.receipt", "control", command_id,
                       {"conversation_id": req["conversation_id"], "request_id": req["id"],
                        "generation": req["generation"], "control_command_id": command_id, "kind": kind,
-                       "disposition": disposition})
+                       "disposition": disposition, **({"text": text} if text is not None else {})})
 
     def finish(self, req: dict, terminal: str, unknown_effects: int = 0) -> None:
         cid = req["conversation_id"]
@@ -2380,6 +2407,7 @@ class Core:
                            "host": record["target"]})
         self.logs.append({"timestamp": now(), "level": "INFO", "message": f"Tool {record['tool']} ran.", "tool": record["tool"]})
         self.emit("tool.started", "invocation", inv, {"conversation_id": cid, "request_id": rid, **entry})
+        entry["event_seq"] = self.seq
         if scripted and "agent" in said:
             self.spawn_work("agent", "Research agent", req, "Iteration 1 of 120", 8)
         if scripted and "process" in said:

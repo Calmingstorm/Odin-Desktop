@@ -7,6 +7,8 @@ const field = (path: string, desired: unknown): ConfigField => ({ path, desired,
 const row = (ref: string, values: string[] | null) => ({ ref, name: ref, effort_capabilities: { values, restrictions_known: values !== null, source: 'core_validation' } })
 let mounted: Mounted | undefined, bridge: Record<string, any>, listeners: Record<string, any>, settings: any, state: any
 const control = (id: string): Host => mounted!.root.findAll((node) => node.props.id === id)[0]!
+const choices = (id: string) => control(id).findAll(node => node.tag === 'button')
+const choice = (id: string, value: string) => choices(id).find(node => node.props.value === value)!
 beforeEach(async () => {
   vi.resetModules()
   listeners = {}
@@ -27,33 +29,62 @@ beforeEach(async () => {
 })
 afterEach(() => { mounted?.unmount(); mounted = undefined; vi.unstubAllGlobals() })
 async function open(): Promise<void> { mounted!.root.named('Change main model and reasoning effort: gpt-6.1-sol · high').fire('click'); await flush() }
+async function browse(): Promise<void> { mounted!.root.named('Choose model').fire('click'); await flush() }
+async function changeEffort(): Promise<void> { await open(); control('header-effort').type('0'); await flush() }
 describe('header main model atomic switcher', () => {
+  it('orders recognized levels by strength without inserting missing stops', async () => {
+    bridge.modelsStatus.mockResolvedValueOnce(ok({ model_catalogue: { codex: [row('gpt-6.1-sol', ['high', 'low', 'xhigh'])] } }))
+    await open()
+    expect(control('header-effort').value).toBe(1)
+    expect(control('header-effort').props.max).toBe(2)
+    const fill = () => mounted!.root.findAll(node => node.props.class === 'effort-fill')[0]!.props.style
+    expect(fill()).toMatchObject({ width: '50%' })
+    control('header-effort').type('0'); await flush()
+    expect(control('header-effort').props['aria-valuetext']).toBe('Low')
+    expect(fill()).toMatchObject({ width: '0%' })
+    control('header-effort').type('2'); await flush()
+    expect(fill()).toMatchObject({ width: '100%' })
+    expect(bridge.editLeaf).not.toHaveBeenCalled()
+  })
+  it('starts on effort, with a second layer for models and a non-committing Escape', async () => {
+    await open()
+    expect(control('header-model')).toBeUndefined()
+    expect(control('header-effort').props).toMatchObject({ type: 'range', 'aria-valuetext': 'High', max: 1 })
+    await browse()
+    expect(control('header-effort')).toBeUndefined()
+    listeners.keydown({ key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn() }); await flush()
+    expect(control('header-model')).toBeUndefined()
+    expect(control('header-effort').props['aria-valuetext']).toBe('High')
+    expect(bridge.editLeaf).not.toHaveBeenCalled()
+  })
   it('preserves an off saved selection but offers only enabled alternatives, cancel does not write', async () => {
     settings.meta.fields[0].desired = 'compat:no-effort'
-    await open()
-    expect(control('header-model').props.value).toBe('compat:no-effort')
-    expect(control('header-model').options.map((node) => [node.props.value, node.props.disabled])).toEqual([['compat:no-effort', true], ['gpt-6.1-sol', false], ['gpt-6-luna', false]])
+    await open(); await browse()
+    expect(choice('header-model', 'compat:no-effort').props['aria-pressed']).toBe(true)
+    expect(choices('header-model').map((node) => [node.props.value, node.props.disabled])).toEqual([['compat:no-effort', true], ['gpt-6.1-sol', false], ['gpt-6-luna', false]])
     expect(mounted!.root.textContent()).toContain('OpenAI-compatible is off. This saved selection is kept.')
+    await browse()
     expect(mounted!.root.button('Save').props.disabled).toBe(true)
     mounted!.root.button('Cancel').fire('click'); await flush()
     expect(bridge.editLeaf).not.toHaveBeenCalled()
   })
   it('never picks an invalid effort automatically and disables unknown effort saves', async () => {
     settings.meta.fields.find((item: ConfigField) => item.path === 'openai_codex.reasoning_effort').desired = 'low'
-    await open()
-    control('header-model').fire('change', { target: { value: 'gpt-6-luna' } }); await flush()
-    expect(control('header-effort').props.value).toBe('low')
-    expect(control('header-effort').options[0]!.props.disabled).toBeDefined()
+    await open(); await browse()
+    choice('header-model', 'gpt-6-luna').fire('click'); await flush()
+    expect(control('header-effort')).toBeUndefined()
+    expect(mounted!.root.textContent()).toContain('Low is unavailable')
     expect(mounted!.root.button('Save').props.disabled).toBe(true)
     settings.meta.fields.find((item: ConfigField) => item.path === 'openai_compatible.enabled').desired = true
-    control('header-model').fire('change', { target: { value: 'compat:unknown' } }); await flush()
-    expect(control('header-effort').props.disabled).toBe(true)
+    await flush()
+    await browse(); choice('header-model', 'compat:unknown').fire('click'); await flush()
+    expect(control('header-effort')).toBeUndefined()
     expect(mounted!.root.textContent()).toContain('Supported effort choices are not known')
     expect(mounted!.root.button('Save').props.disabled).toBe(true)
   })
   it('saves a model without effort capabilities with no invented effort argument', async () => {
     settings.meta.fields.find((item: ConfigField) => item.path === 'openai_compatible.enabled').desired = true
-    await open(); control('header-model').fire('change', { target: { value: 'compat:no-effort' } }); await flush()
+    await open(); await browse(); choice('header-model', 'compat:no-effort').fire('click'); await flush()
     expect(mounted!.root.findAll((node) => node.props.id === 'header-effort')).toHaveLength(0)
     mounted!.root.button('Save').fire('click'); await flush()
     expect(bridge.editLeaf).toHaveBeenCalledWith({ method: 'models.main.set', params: { model: 'compat:no-effort', expected_revision: 'r1' } })
@@ -74,21 +105,23 @@ describe('header main model atomic switcher', () => {
   })
   it('shows errors inline and keeps the draft for deliberate retry', async () => {
     bridge.editLeaf.mockResolvedValue({ ok: false, error: { code: 'validation', message: 'Rejected pair' } })
-    await open(); mounted!.root.button('Save').fire('click'); await flush()
+    await changeEffort(); mounted!.root.button('Save').fire('click'); await flush()
     expect(mounted!.root.findAll((node) => node.props.role === 'alert')[0]!.textContent()).toBe('Rejected pair')
-    expect(control('header-model').props.value).toBe('gpt-6.1-sol')
+    expect(control('header-effort').props['aria-valuetext']).toBe('Low')
+    await browse()
+    expect(choice('header-model', 'gpt-6.1-sol').props['aria-pressed']).toBe(true)
     expect(bridge.editLeaf).toHaveBeenCalledOnce()
   })
   it('reports an unknown save outcome rather than a stale field error and never retries it', async () => {
     bridge.editLeaf.mockResolvedValue({ ok: false, error: { code: 'outcome_unknown', disposition: 'outcome_unknown', message: 'Old field message' } })
-    await open(); mounted!.root.button('Save').fire('click'); await flush()
+    await changeEffort(); mounted!.root.button('Save').fire('click'); await flush()
     expect(mounted!.root.findAll((node) => node.props.role === 'alert')[0]!.textContent()).toContain('The save outcome could not be confirmed')
     expect(bridge.editLeaf).toHaveBeenCalledOnce()
   })
   it('does not reopen a cancelled popup when its in-flight save settles', async () => {
     let resolve!: (value: unknown) => void
     bridge.editLeaf.mockImplementation(() => new Promise((done) => { resolve = done }))
-    await open(); mounted!.root.button('Save').fire('click'); await flush()
+    await changeEffort(); mounted!.root.button('Save').fire('click'); await flush()
     expect(mounted!.root.button('Saving…').props.disabled).toBe(true)
     mounted!.root.button('Cancel').fire('click'); await flush()
     resolve(ok({ status: 'updated' })); await flush()
@@ -115,14 +148,24 @@ describe('header main model atomic switcher', () => {
     resolve(ok({ model_catalogue: { codex: [row('gpt-6.1-sol', ['high'])] } })); await flush()
     expect(mounted!.root.findAll((node) => node.props.role === 'dialog')).toHaveLength(0)
   })
+  it('filters by provider and name without committing or changing the draft', async () => {
+    await open(); await browse()
+    const search = mounted!.root.find('input')!
+    search.type('Codex luna'); await flush()
+    expect(choices('header-model').map(node => node.props.value)).toEqual(['gpt-6-luna'])
+    search.type(''); await flush()
+    expect(choice('header-model', 'gpt-6.1-sol').props['aria-pressed']).toBe(true)
+    expect(bridge.editLeaf).not.toHaveBeenCalled()
+  })
   it('uses filtered single-name options, model-valid efforts and the existing atomic owner', async () => {
-    expect(mounted!.root.named('Change main model and reasoning effort: gpt-6.1-sol · high').textContent()).toBe('gpt-6.1-sol · high')
-    await open()
-    expect(control('header-model').options.map((node) => node.textContent())).toEqual(['gpt-6.1-sol', 'gpt-6-luna'])
-    expect(control('header-effort').options.map((node) => node.props.value)).toEqual(['low', 'high'])
-    control('header-model').fire('change', { target: { value: 'gpt-6-luna' } }); await flush()
-    expect(control('header-effort').options.map((node) => node.props.value)).toEqual(['high', 'xhigh'])
-    control('header-effort').fire('change', { target: { value: 'xhigh' } }); await flush()
+    expect(mounted!.root.named('Change main model and reasoning effort: gpt-6.1-sol · high').textContent()).toBe('gpt-6.1-sol · High')
+    await open(); await browse()
+    expect(choices('header-model').map((node) => node.props['aria-label'])).toEqual(['gpt-6.1-sol', 'gpt-6-luna'])
+    choice('header-model', 'gpt-6-luna').fire('click'); await flush()
+    expect(control('header-effort').props['aria-valuetext']).toBe('High')
+    control('header-effort').type('1'); await flush()
+    expect(control('header-effort').props['aria-valuetext']).toBe('Extra high')
+    expect(bridge.editLeaf).not.toHaveBeenCalled()
     mounted!.root.button('Save').fire('click'); await flush()
     expect(bridge.editLeaf).toHaveBeenCalledExactlyOnceWith({ method: 'models.main.set', params: { model: 'gpt-6-luna', reasoning_effort: 'xhigh', expected_revision: 'r1' } })
     expect(mounted!.root.findAll((node) => node.props.role === 'dialog')).toHaveLength(0)

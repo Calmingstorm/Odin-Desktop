@@ -78,7 +78,8 @@ export const createConversationSchema = z
     command_id: commandId,
     title: z.string().trim().min(1).max(200).optional(),
     parent_id: coreId.optional(),
-    from_message_id: coreId.optional()
+    from_message_id: coreId.optional(),
+    temporary: z.boolean().optional()
   })
   .strict()
 
@@ -90,11 +91,16 @@ export const updateConversationSchema = z
     id: coreId,
     expected_rev: revision,
     title: z.string().trim().min(1).max(200).optional(),
-    archived: z.boolean().optional()
+    generate_title: z.literal(true).optional(),
+    archived: z.boolean().optional(),
+    temporary: z.literal(false).optional()
   })
   .strict()
+  .refine((v) => !v.generate_title || (v.title === undefined && v.archived === undefined && v.temporary === undefined),
+    { message: 'Generate title must be a separate action' })
 
 export const conversationRevisionSchema = z.object({ command_id: commandId, id: coreId, expected_rev: revision }).strict()
+export const deleteConversationSchema = conversationRevisionSchema.extend({ temporary_only: z.literal(true).optional() })
 
 export const markReadSchema = z.object({ id: coreId, through_message_id: coreId }).strict()
 
@@ -164,9 +170,20 @@ export const uploadAttachmentSchema = z.object({ id: z.uuid(), conversation_id: 
 
 export const cancelAttachmentSchema = z.object({ id: z.uuid() }).strict()
 
+export const sideChatSchema = z.object({
+  conversation_id: coreId,
+  action: z.enum(['list', 'ask', 'stop', 'dismiss']),
+  id: coreId.optional(), revision: z.number().int().positive().optional(),
+  text: z.string().trim().min(1).max(16000).optional()
+}).strict().refine(v => (v.action === 'ask') === (v.text !== undefined) &&
+  (v.id === undefined) === (v.revision === undefined) &&
+  (v.action === 'ask' || (v.action === 'list') === (v.id === undefined)))
+
 const workKind = z.enum(['agent', 'task', 'loop', 'process', 'schedule', 'workflow'])
 
-export const workListSchema = z.object({ kind: workKind.optional(), conversation_id: coreId.optional() }).strict()
+export const workListSchema = z.object({ kind: workKind.optional(), conversation_id: coreId.optional(),
+  agent_id: coreId.optional(), previews: z.boolean().optional() }).strict()
+  .refine(v => !v.agent_id || (v.kind === 'agent' && !!v.conversation_id), { message: 'Select an agent in its parent chat' })
 
 export const workControlSchema = z
   .object({
@@ -179,10 +196,12 @@ export const workControlSchema = z
     generation: z.number().int().nonnegative().optional(),
     conversation_id: coreId.optional(),
     revision: z.number().int().nonnegative().optional(),
+    from_panel: z.literal(true).optional(),
     text: z.string().min(1).optional()
   })
   .strict()
   .refine((v) => v.action !== 'steer' || (v.kind === 'agent' && Boolean(v.text)), { message: 'agent steering needs text' })
+  .refine((v) => !v.from_panel || v.action === 'steer', { message: 'Only agent steers have a sender' })
   .refine((v) => v.text === undefined || v.action === 'steer', { message: 'text is only for agent steering' })
 
 export const toolDetailSchema = z.object({ request_id: coreId, invocation_id: coreId }).strict()

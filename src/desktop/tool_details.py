@@ -4,13 +4,22 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from ..llm.secret_scrubber import scrub_output_secrets
+from ..storage_redaction import _scrub_tool_input_for_storage
 from ..tools.output_delivery import DeliveredOutput, render_page
 from ..tools.output_retention import BinarySnapshot, OutputStore
 from .artifacts import ArtifactStore, ResultReadError, _integer
 from .commands import JournalStore, canonical_json
+from .tool_activity import activity_label
+
+if TYPE_CHECKING:
+    from ..llm.types import ToolCall
+    from .delivery import RequestContext
 
 TOOL_DETAIL_SCHEMA = {
     "desktop_tool_details": {"request_id", "invocation_id", "owner", "conversation_id",
@@ -74,6 +83,13 @@ def _preview(delivered_output: str) -> tuple[list[dict], str | None, str | None]
     return previews, cursor, attachment_cursor
 
 
+@dataclass
+class _LiveCall:
+    context: RequestContext
+    block: ToolCall
+    started: bool = False
+
+
 class ToolDetailsStore:
     def __init__(self, store: JournalStore, *, output_store: OutputStore,
                  artifacts: ArtifactStore, authorize=None, preview_chars: int = 12000) -> None:
@@ -81,6 +97,7 @@ class ToolDetailsStore:
             raise ValueError("Expected bounded preview size")
         self.store, self.output_store, self.artifacts = store, output_store, artifacts
         self.authorize, self.preview_chars = authorize, preview_chars
+        self._live: dict[tuple[str, str], _LiveCall] = {}
         with store.transaction() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS desktop_tool_details (
                 request_id TEXT NOT NULL, invocation_id TEXT NOT NULL,
@@ -91,6 +108,39 @@ class ToolDetailsStore:
 
     def _allowed(self, tool, hosts, owner):
         return bool(owner and self.authorize is not None and self.authorize(tool, hosts, owner))
+
+    @contextmanager
+    def track(self, context, block):
+        """Borrow, never persist, the running inputs. Release on cancellation and exceptions too."""
+        key = context.request_id, block.id
+        call = _LiveCall(context, block)
+        self._live[key] = call
+        try:
+            yield
+        finally:
+            if self._live.get(key) is call:
+                self._live.pop(key)
+
+    def started(self, context, invocation_id, tool):
+        call = self._live.get((context.request_id, invocation_id))
+        if not call or call.context != context or call.block.name != tool:
+            return tool
+        call.started = True
+        arguments = call.block.input
+        return activity_label(tool, arguments) if isinstance(arguments, dict) else tool
+
+    def _live_detail(self, request_id, invocation_id, owner, conversation_id):
+        call = self._live.get((request_id, invocation_id))
+        if (not call or not call.started or call.context.owner_id != owner
+                or (conversation_id is not None and call.context.conversation_id != conversation_id)
+                or not self._allowed(call.block.name, (), owner)):
+            raise ResultReadError("not_found", "Tool detail is unavailable")
+        # Only inputs, never a provisional output or cursor. Input reads use the
+        # same per-tool privacy filter as the durable receipt.
+        tool = call.block.name
+        arguments = _scrub_tool_input_for_storage(tool, _plain(call.block.input))
+        return {"tool": tool, "arguments": _scrub_json(arguments), "pending": True,
+                "previews": [], "output": {}}
 
     def record(self, *, request_id: str, invocation_id: str, owner: str,
                conversation_id: str, tool: str, arguments: dict,
@@ -107,9 +157,9 @@ class ToolDetailsStore:
         if (not invocation_id or not isinstance(arguments, dict)
                 or not isinstance(delivered_output, str)):
             raise ValueError("Expected an invocation receipt")
-        arguments = _plain(arguments)
         if not self._allowed(tool, hosts, owner):
             raise ResultReadError("unauthorized", "Originating output scope is not authorized")
+        arguments = _scrub_tool_input_for_storage(tool, _plain(arguments))
         previews, inferred, inferred_attachments = _preview(delivered_output)
         cursor = cursor or inferred
         attachment_cursor = attachment_cursor or inferred_attachments
@@ -154,7 +204,9 @@ class ToolDetailsStore:
             meta = db.execute("""SELECT owner,conversation_id
                 FROM desktop_tool_details
                 WHERE request_id=? AND invocation_id=?""", (request_id, invocation_id)).fetchone()
-            if (meta is None or meta["owner"] != owner
+            if meta is None:
+                return self._live_detail(request_id, invocation_id, owner, conversation_id)
+            if (meta["owner"] != owner
                     or (conversation_id is not None
                         and meta["conversation_id"] != conversation_id)):
                 raise ResultReadError("not_found", "Tool detail is unavailable")

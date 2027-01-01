@@ -136,6 +136,7 @@ describe('Electron policy wiring without a desktop', () => {
     })
     mocks.invoke.mockResolvedValue({ ok: false, error: { code: 'offline' } })
     expect(await api.attachFiles([{ name: 'real' }])).toMatchObject({ ok: false })
+    await api.sideChat({ conversation_id: 'c1', action: 'list' })
     await api.workList(); await api.codexLoginBegin()
   })
 })

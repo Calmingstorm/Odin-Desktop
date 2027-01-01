@@ -69,7 +69,7 @@ class TranscriptSearch:
         with domain_transaction(self.transcript.store):
             if conversation_id is not None:
                 self.transcript.conversations.get(conversation_id)
-            return _scrub(self.transcript.all_messages(conversation_id)), self.events.high
+            return _scrub(self.transcript.all_messages(conversation_id, searchable=True)), self.events.high
 
     def handle(self, method: str, params: dict) -> dict:
         if type(params) is not dict:
@@ -142,8 +142,9 @@ class TranscriptSearch:
         if index is None:
             raise ConversationError("not_found", "Message not found")
         start, end = max(0, index - before), min(len(messages), index + after + 1)
-        return {"items": [self.transcript.public(message) for message in messages[start:end]],
+        page = {"items": [self.transcript.public(message) for message in messages[start:end]],
                 "has_before": start > 0, "has_after": end < len(messages)}
+        return self.transcript.with_activity(cid, page)
 
     def _current(self, request) -> str:
         if request is None or self.current_conversation is None:
@@ -170,7 +171,7 @@ class TranscriptSearch:
         return await self.read_visible_history(request, limit=limit)
 
     async def search_history(self, request, query: str, *, limit: int = 10) -> list[dict]:
-        """Search the committed transcript of every conversation in this profile.
+        """Search committed transcripts in this profile, excluding temporary conversations.
 
         Odin searches every channel's current and archived sessions; the durable
         transcript keeps visible history until deletion. The admitted request
@@ -196,7 +197,7 @@ class TranscriptSearch:
 
         with domain_transaction(self.transcript.store):
             self.transcript.conversations.get(cid)
-            messages = [item for item in self.transcript.all_messages() if not invoking(item)]
+            messages = [item for item in self.transcript.all_messages(searchable=True) if not invoking(item)]
         visible = {item["id"]: item for item in messages}
         try:
             # Scrubbing and indexing a whole profile is CPU work: keep it off the core loop.

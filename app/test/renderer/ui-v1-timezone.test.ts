@@ -56,7 +56,8 @@ it('retains failed drafts for deliberate retry and exposes read-only and non-app
   const select = mounted.root.find('select')!
   select.fire('change', { target: { value: 'Europe/Paris' } }); await flush()
   expect(mounted.root.textContent()).toContain('saved and running time zones differ')
-  expect(mounted.root.textContent()).not.toContain('Saved')
+  expect(mounted.root.findAll(node => node.props.role === 'status' && node.textContent() === 'Saved')).toHaveLength(0)
+  expect(mounted.root.textContent()).toContain('Unsaved changes')
   mounted.root.button('Save time zone').fire('click'); await flush()
   expect(saves).toHaveBeenCalledTimes(2)
   const { settings: reactiveSettings } = await import('../../src/renderer/src/stores/settings')

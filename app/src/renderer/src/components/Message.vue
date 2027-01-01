@@ -1,26 +1,27 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { odin } from '../bridge'
-import type { AudioReceipt, Message } from '../../../shared/api'
+import type { ArtifactRef, AudioReceipt, Message } from '../../../shared/api'
 import { images, showsInline, type ImageHandle } from '../artifacts'
 import { onCodeCopyClick } from '../code-copy'
 import { plainTextOf, renderMarkdown } from '../markdown'
-import { startThread, type ToolEntry } from '../store'
+import { startThread } from '../store'
 import { assistantName } from '../assistant-name'
 import { loadDisplayProfile, personalityPicture, pictureFailed, userName, userPicture } from '../stores/display-profile'
 import FileCard from './FileCard.vue'
+import ImageViewer from './ImageViewer.vue'
 import Icon from './Icon.vue'
 import ReportViewer from './ReportViewer.vue'
-import ToolActivity from './ToolActivity.vue'
 import appIcon from '../../../../resources/icon.svg'
 
 const props = defineProps<{
   message: Message
   conversationId: string
-  tools?: ToolEntry[]
   highlight?: boolean
   /** Copy and thread actions; off in the view around a search result. */
   actions?: boolean
+  /** Side messages aren't transcript positions, so they cannot start threads. */
+  copyOnly?: boolean
   /** How each audio attachment was heard (request.audio_receipts), by attachment position. */
   audio?: AudioReceipt[]
 }>()
@@ -65,27 +66,44 @@ function closeCopy(): void {
   copyButton.value?.focus()
 }
 /** blob: URLs for inline images; null once an image can't be shown, so it falls back to a file card. */
-const sources = reactive<Record<string, string | null | undefined>>({})
+const sources = reactive<Record<string, string | null | undefined>>(Object.create(null))
 
 const artifacts = computed(() => props.message.artifacts ?? [])
+const sentImages = computed<ArtifactRef[]>(() => props.message.role !== 'user' ? [] :
+  (props.message.attachments ?? []).filter(a => !a.voice_note && /^a_[0-9a-f]{32}$/.test(a.ref) &&
+    /^image\/(?:png|jpeg|webp|gif|bmp|avif|apng)$/i.test(a.mime) && a.size > 0 && a.size <= 20 * 1024 * 1024)
+    .map(a => ({ ...a, kind: 'image' as const, available: true })))
+const userImages = computed(() => sentImages.value.filter(a => sources[a.ref] !== null))
+const otherAttachments = computed(() => (props.message.attachments ?? []).map((a, index) => ({ a, index }))
+  .filter(({ a }) => !userImages.value.some(image => image.ref === a.ref)))
 const inline = computed(() => artifacts.value.filter((a) => showsInline(a) && sources[a.ref] !== null))
 const files = computed(() => artifacts.value.filter((a) => a.kind !== 'report' && (!showsInline(a) || sources[a.ref] === null)))
 const reports = computed(() => artifacts.value.filter((a) => a.kind === 'report'))
-const html = computed(() => renderMarkdown(props.message.text))
+const html = computed(() => renderMarkdown(props.message.role === 'update' ? props.message.text.replace(/^Update:\s+/i, '') : props.message.text))
 
 const held = new Map<string, ImageHandle>()
+const candidates = computed(() => [...sentImages.value, ...artifacts.value].filter(showsInline))
+const selected = ref('')
+const enlarged = computed(() => candidates.value.find(a => a.ref === selected.value && sources[a.ref]))
+watch(enlarged, image => { if (!image) selected.value = '' })
 
 function loadImages(): void {
-  for (const artifact of artifacts.value) {
-    if (!showsInline(artifact) || held.has(artifact.ref)) continue
+  for (const [key, handle] of held) {
+    if (candidates.value.some(a => a.ref === key)) continue
+    held.delete(key)
+    handle.release()
+    delete sources[key]
+  }
+  for (const artifact of candidates.value) {
+    if (held.has(artifact.ref)) continue
     const handle = images.acquire(artifact)
     held.set(artifact.ref, handle)
     sources[artifact.ref] = undefined
-    void handle.url.then((url) => (sources[artifact.ref] = url))
+    void handle.url.then(url => { if (held.get(artifact.ref) === handle) sources[artifact.ref] = url })
   }
 }
 onMounted(loadImages)
-watch(artifacts, loadImages)
+watch(candidates, loadImages)
 onBeforeUnmount(() => {
   for (const handle of held.values()) handle.release()
   held.clear()
@@ -121,10 +139,9 @@ function onImageError(ref: string): void {
 </script>
 
 <template>
-  <!-- A live-update note (Odin 4.35.0 carry): one compact line, no bubble or actions. -->
+  <!-- A progress note inside the request's activity, never a separate reply. -->
   <article v-if="message.role === 'update'" :id="`m-${message.id}`" :class="['msg-update', { highlight }]" tabindex="-1" :aria-label="messageLabel">
-    <Icon name="info" :size="14" class="update-mark" aria-hidden="true" />
-    <div class="update-body md" v-html="html" />
+    <div class="update-body md" @click="onCodeCopyClick" v-html="html" />
     <time :datetime="message.created_at" :title="new Date(message.created_at).toLocaleString()">{{ time(message.created_at) }}</time>
   </article>
   <article v-else :id="`m-${message.id}`" :class="['msg', displayRole, { highlight }]" tabindex="-1" :aria-label="messageLabel">
@@ -140,6 +157,7 @@ function onImageError(ref: string): void {
         <span class="copied" role="status" aria-atomic="true">{{ copied }}</span>
         <button ref="copyButton" class="msg-action" :aria-label="`Copy ${messageLabel}`" :aria-expanded="copyOpen" :aria-controls="`copy-${message.id}`" @click="copyOpen = !copyOpen">Copy</button>
         <button
+          v-if="!copyOnly"
           class="msg-action"
           :aria-label="`Thread from here: ${messageLabel}`"
           title="Start a new thread that carries this conversation's context up to here"
@@ -149,18 +167,27 @@ function onImageError(ref: string): void {
         </button>
       </span>
     </div>
-    <ToolActivity v-if="message.role === 'assistant' && tools?.length" :entries="tools" :request-id="message.request_id" />
     <div v-if="copyOpen" :id="`copy-${message.id}`" ref="copyChoices" class="copy-choices" @keydown.esc.prevent.stop="closeCopy">
       <button class="ghost" @click="copy('markdown')">Copy as Markdown</button>
       <button class="ghost" @click="copy('plain')">Copy as plain text</button>
     </div>
+    <div v-if="userImages.length" class="sent-images">
+      <template v-for="a in userImages" :key="a.ref">
+        <button v-if="sources[a.ref]" type="button" class="expand-image" :aria-label="`Expand ${a.name}`" @click="selected = a.ref">
+          <img :src="sources[a.ref] ?? undefined" :alt="a.name" decoding="async" @error="onImageError(a.ref)" />
+        </button>
+        <span v-else class="image-loading">Loading {{ a.name }}…</span>
+      </template>
+    </div>
     <div v-if="message.text" class="body md" @click="onCodeCopyClick" v-html="html" />
-    <ul v-if="message.attachments?.length" class="msg-attachments" aria-label="Attachments">
-      <li v-for="(a, index) in message.attachments" :key="a.ref">{{ a.voice_note ? 'Voice note' : a.name }} · {{ fileSize(a.size) }}<template v-if="hearing(index)"> · {{ hearing(index) }}</template></li>
+    <ul v-if="otherAttachments.length" class="msg-attachments" aria-label="Attachments">
+      <li v-for="{ a, index } in otherAttachments" :key="a.ref">{{ a.voice_note ? 'Voice note' : a.name }} · {{ fileSize(a.size) }}<template v-if="hearing(index)"> · {{ hearing(index) }}</template></li>
     </ul>
     <div v-if="inline.length" class="artifact-images">
       <figure v-for="a in inline" :key="a.ref" class="artifact-image">
-        <img v-if="sources[a.ref]" :src="sources[a.ref] ?? undefined" :alt="a.name" @error="onImageError(a.ref)" />
+        <button v-if="sources[a.ref]" type="button" class="expand-image" :aria-label="`Expand ${a.name}`" @click="selected = a.ref">
+          <img :src="sources[a.ref] ?? undefined" :alt="a.name" @error="onImageError(a.ref)" />
+        </button>
         <span v-else class="image-loading">Loading {{ a.name }}…</span>
         <figcaption>{{ a.name }}</figcaption>
         <FileCard :artifact="a" actions-only />
@@ -168,12 +195,16 @@ function onImageError(ref: string): void {
     </div>
     <FileCard v-for="a in files" :key="a.ref" :artifact="a" />
     <ReportViewer v-for="a in reports" :key="a.ref" :artifact="a" />
+    <ImageViewer v-if="enlarged" :key="enlarged.ref" :name="enlarged.name" :src="sources[enlarged.ref]!" @close="selected = ''" />
   </article>
 </template>
 
 <style scoped>
 article:focus-visible, button:focus-visible, .md :deep(button:focus-visible), .md :deep(a:focus-visible) { outline: 2px solid var(--accent, #91baff); outline-offset: 3px; }
-article:focus-within { content-visibility: visible; }
 .msg.assistant > .avatar { background: transparent; border-radius: 0; }
 .app-icon { display: block; width: 100%; height: 100%; }
+.sent-images { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; margin-bottom: 7px; max-width: 100%; }
+.expand-image { background: none; border: 0; padding: 0; display: block; max-width: 100%; cursor: zoom-in; border-radius: var(--radius); }
+.sent-images img { display: block; max-width: min(100%, 300px); max-height: 220px; border-radius: var(--radius-lg); border: 1px solid var(--line); }
+.sent-images:has(button + button) img { max-width: min(100%, 168px); max-height: 136px; }
 </style>

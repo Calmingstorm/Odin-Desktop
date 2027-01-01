@@ -3,14 +3,23 @@
 ## Start a conversation
 
 1. Open Odin and complete [First run](first-run.md).
-2. Choose the plus button, **New conversation**, beside **Chats** in the sidebar.
-   Type in **Message**, then choose **Send** or press **Enter**. **Shift+Enter**
-   inserts a newline.
+2. Choose **New chat** in the sidebar. Visiting Home to check **While you were
+   away** doesn't create a conversation. Type in **Message**, then choose **Send**
+   or press **Enter** to start one. **Shift+Enter** inserts a newline.
 3. Watch the pending message and task state. Sending is not task completion.
    Replies shown as answers are committed replies, not unfinished model drafts.
-4. Choose **New conversation** for another topic. Each conversation has its own
+4. Choose **New chat** for another topic. Each conversation has its own
    history and draft. Several conversations can progress independently; requests
    within one are serialized.
+
+Odin names new chats locally from the opening message, including long pastes.
+If you start with just a greeting or an attachment without text, it waits for
+a topic. It leaves commands, sensitive text and messages it can't safely
+shorten out of the sidebar title. No extra model request is made.
+
+For an existing **New chat** or **Chat**, choose **⋯ → Generate title** to try
+again using the original opening message. Use **⋯ → Rename** to choose your
+own title. Odin won't automatically replace a manual title, even **New chat**.
 
 **Message** starts at one line and grows with wrapping and inserted newlines up
 to eight visible lines, then scrolls internally. At high zoom or in a short window,
@@ -18,12 +27,12 @@ the visible height can be capped sooner to leave room for other controls. The
 short hint reads **Enter to send · Shift+Enter for a new line · / for commands**.
 Resizing changes the draft's layout, not its text or the selected conversation.
 
-The chat header shows the current core's reported model/effort and available usage
-facts. It omits context percentage when context measurement is unknown; missing
-status is not filled with guesses. Model and usage controls open their full reports.
-The bottom **Odin status** bar keeps connection state, **Status/Usage** report
-buttons and actionable warnings, including awaiting receipts, unknown effects and
-cleanup attention. A connected core is not proof a request or external effect succeeded.
+Open the model button in the composer. Click the model name to search the list,
+or use the effort slider if available. Choose **Save** to change the model for all
+chats. **Cancel** or Escape leaves the saved choice alone. The header shows the
+connection to the local engine, actionable warnings and **Codex usage**. An account
+with only a weekly allowance has no extra empty quota row. Open the corresponding
+header control for a full report. Connected does not mean a request succeeded.
 
 **OpenAI is busy. Trying again in …** means OpenAI asked Odin to wait, not
 that your account's allowance is used up. For a chat, Odin tries another ready
@@ -116,8 +125,11 @@ use your usual player or **Save as…** to keep a copy.
 
 ## Follow long work with live updates
 
-Turn on **Live updates** in the chat page's top bar, beside the model switcher, or in **Settings → General**. One
-switch covers every conversation, and it starts off.
+Turn on **Live updates** in **Settings → General → Conversations**. One switch
+covers every conversation, and it starts off. **Show updates while working** lets
+notes appear while activity is collapsed. After the task ends, expand activity
+to see them again. Turn off this second switch to keep notes inside the list at
+all times without changing whether Odin writes them.
 
 While it is on, Odin posts short notes into the conversation as he works: when each stage of the work starts,
 before a step that may take more than about 30 seconds, and for a verified finding or a change of plan. A task
@@ -133,7 +145,9 @@ conversation.
 
 While a conversation runs:
 
-- **Steer the current task** sends text guidance to its next safe boundary.
+- **Steer the current task** sends text guidance to its next safe boundary. The
+  message is muted while waiting. The checkpoint label disappears when read;
+  an unsuccessful or uncertain delivery keeps its explanation.
 - **Queue a follow-up** submits a later request without rewriting the current one.
 - **Stop**, or **Ctrl+.** (**⌘.** on macOS) in Message, asks the current request to stop. Completed
   effects remain completed; stopping does not undo a file write or remote action.
@@ -172,10 +186,12 @@ waits for it, also after you leave the chat and come back, so nothing goes twice
 - File cards offer **Open**, **Save as…** and **Show in folder**. Open uses the
   default local application; take care with untrusted files. Save as creates an
   independent copy at the destination you choose.
-- Expand tool activity to read its result. Completed replies show activity beneath
-  the reply; receipts remain inspectable even when a stopped/failed request has
-  no answer. **Load more** reads retained evidence, not another execution. Binary
-  evidence is a file, not decoded prose.
+- Expand the summary before a reply to inspect activity. Consecutive calls of the
+  same tool are grouped. Expand a group, then choose a call for its arguments and
+  output. Progress notes and steering messages keep their place. Receipts remain
+  inspectable even when a stopped or failed request has no answer. **Load more**
+  reads retained evidence, not another execution. Binary evidence is a file, not
+  decoded prose.
 - **No longer available** means the original bytes cannot be retrieved. Save an
   important available file before expiry; you protect that saved copy yourself.
 

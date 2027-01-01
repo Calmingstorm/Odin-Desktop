@@ -222,6 +222,12 @@ async def test_ipc_steer_consumed_replans_same_request_without_followup(tmp_path
         messages = snapshot["result"]["messages"]["items"]
         assert len([item for item in messages if item["role"] == "user"]) == 1
         assert messages[-1]["text"] == "Revised reply after steering."
+        activity = snapshot["result"]["activity"]
+        [steer] = activity["steers"]
+        assert steer["text"] == params["text"] and steer["disposition"] == "consumed"
+        assert activity["positions"][messages[0]["id"]] < steer["event_seq"]
+        assert steer["event_seq"] < activity["positions"][messages[-1]["id"]]
+        assert snapshot["result"]["controls"] == []
         replay = await request(reader, writer, "control.steer", params)
         assert replay["result"] == admitted["result"]
         assert provider.calls == 2

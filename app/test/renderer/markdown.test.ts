@@ -4,9 +4,46 @@ import { HIGHLIGHT_MAX_CHARS, plainTextOf, renderHtml } from '../../src/renderer
 describe('rendering committed replies', () => {
   it('highlights code and gives every code block a copy button, fenced or indented', () => {
     const fenced = renderHtml('```python\ndef f():\n    return 1\n```')
-    expect(fenced).toContain('<div class="code-block"><button type="button" class="code-copy"')
+    expect(fenced).toContain('<div class="code-block"><div class="code-bar">')
+    expect(fenced).toContain('class="code-copy"')
     expect(fenced).toContain('hljs-keyword')
-    expect(renderHtml('Run this:\n\n    make test\n')).toContain('<div class="code-block"><button type="button" class="code-copy"')
+    expect(renderHtml('Run this:\n\n    make test\n')).toContain('class="code-copy"')
+  })
+
+  it('keeps code labels inert, the toolbar accessible and the original source intact', () => {
+    const html = renderHtml('```ts filename="Message List.vue"\nconst x = 1\n```')
+    expect(html).toContain('<b>Message List.vue</b><small>TypeScript</small>')
+    expect(html).toContain('aria-label="Wrap lines" aria-pressed="true"')
+    expect(html).toContain('aria-label="Line numbers" aria-pressed="false"')
+    expect(html).toContain('aria-label="Expand code"')
+    const evil = renderHtml('```html title="<img src=x onerror=alert()>"\n</code>\n```')
+    expect(evil).not.toContain('<img')
+    expect(evil).toContain('&lt;img')
+    expect(renderHtml('```\n  a\n\n b\n```')).toContain('<pre><code>  a\n\n b\n</code></pre>')
+  })
+
+  it('recognizes quote labels and task markers without modifying escaped text or code', () => {
+    for (const kind of ['note', 'tip', 'important', 'warning', 'caution']) {
+      const html = renderHtml(`> [!${kind.toUpperCase()}]\n> An **example**.`)
+      expect(html).toContain(`class="callout ${kind}"`)
+      expect(html).toContain('<p>An <strong>example</strong>.</p>')
+      expect(html).not.toContain('[!')
+    }
+    const list = renderHtml('- [x] **done**\n- [ ] still open\n- ordinary')
+    expect(list).toContain('class="task done"')
+    expect(list).toContain('class="task todo"')
+    expect(list).toContain('<li>ordinary</li>')
+    expect(renderHtml('> [!NOTE] not a marker\n\n> `[!TIP]`\n\n> \\[!WARNING]\n\n- \\[x] literal\n\n- `[ ]`')).not.toMatch(/class="(?:callout|task)/)
+    expect(renderHtml('> [!TIP]\n>\n> Another paragraph.')).not.toContain('<p></p>')
+    expect(renderHtml('> [!TIP]\n>\n> Another paragraph.')).toContain('<p>Another paragraph.</p>')
+  })
+
+  it('wraps tables for scrolling and copying without losing numeric alignment', () => {
+    const html = renderHtml('| item | count |\n|---|---:|\n| rows | 2 |')
+    expect(html).toContain('class="copy-table"')
+    expect(html).toContain('<div class="table-scroll"><table>')
+    expect(html).toContain('text-align:right')
+    expect(html).toContain('</table></div></div>')
   })
 
   it('leaves very large code blocks unhighlighted', () => {
@@ -56,12 +93,17 @@ describe('review round 1: code copy buttons work wherever Markdown is rendered',
     ;(globalThis as unknown as { window: unknown }).window = {
       odin: { copyText: async (text: string) => (copied.push(text), { ok: true, result: { copied: true } }) }
     }
-    const { onCodeCopyClick } = await import('../../src/renderer/src/code-copy')
-    const button = { textContent: 'Copy', parentElement: { querySelector: () => ({ textContent: 'make test' }) } }
-    onCodeCopyClick({ target: { closest: (selector: string) => (selector === '.code-copy' ? button : null) } as unknown as EventTarget })
+    const { onCodeCopyClick, tableText } = await import('../../src/renderer/src/code-copy')
+    const status = { textContent: '', closest: () => null }
+    const button = { className: 'code-copy', classList: { contains: () => false }, closest: () => ({
+      querySelector: (selector: string) => selector === 'code' ? { textContent: 'make test\n' } : status
+    }) }
+    onCodeCopyClick({ target: { closest: () => button } as unknown as EventTarget })
     await new Promise((r) => setTimeout(r, 0))
-    expect(copied).toEqual(['make test'])
-    expect(button.textContent).toBe('Copied')
+    expect(copied).toEqual(['make test\n'])
+    expect(status.textContent).toBe('Copied')
+    const rows = [['A', 'B'], ['one', 'a\tb']].map(row => ({ cells: row.map(textContent => ({ textContent })) }))
+    expect(tableText({ rows } as unknown as HTMLTableElement)).toBe('A\tB\none\ta b')
     onCodeCopyClick({ target: { closest: () => null } as unknown as EventTarget }) // a click elsewhere copies nothing
     expect(copied).toHaveLength(1)
   })
