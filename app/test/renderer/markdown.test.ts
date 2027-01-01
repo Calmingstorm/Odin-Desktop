@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { HIGHLIGHT_MAX_CHARS, plainTextOf, renderHtml } from '../../src/renderer/src/markdown'
+import { previewLine } from '../../src/shared/plain-text'
 
 describe('rendering committed replies', () => {
   it('highlights code and gives every code block a copy button, fenced or indented', () => {
@@ -113,3 +114,18 @@ describe('review round 1: code copy buttons work wherever Markdown is rendered',
   })
 })
 
+describe('one line for a list', () => {
+  it('reads like the message, without marks or line breaks', () => {
+    expect(previewLine('**Largest folders**\n\n1. `/usr/lib`: 9.1 GB\n2. `/usr/share`: 4.0 GB')).toBe('Largest folders 1. /usr/lib: 9.1 GB 2. /usr/share: 4.0 GB')
+    expect(previewLine('## Result\n\nSee [the log](https://example.com/log).')).toBe('Result See the log.')
+    expect(previewLine('snake_case and 2 * 3 stay')).toBe('snake_case and 2 * 3 stay')
+    expect(previewLine('')).toBe('')
+  })
+
+  it('ends a long text with one sign and drops a mark that was cut in half', () => {
+    const line = previewLine('word '.repeat(300))
+    expect(line.length).toBeLessThanOrEqual(181)
+    expect(line.endsWith('word…')).toBe(true)
+    expect(previewLine('The **largest fold… [shortened]')).toBe('The largest fold…')
+  })
+})

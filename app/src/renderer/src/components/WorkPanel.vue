@@ -9,6 +9,7 @@ import { state } from '../store'
 import { description, elapsed, groupsFor, metadata, status } from '../agents'
 import { retryLabel } from '../retry-wait'
 import { toolLabel } from '../tool-label'
+import { previewLine } from '../../../shared/plain-text'
 import { workAnnouncement } from '../work-accessibility'
 import type { WorkItem } from '../../../shared/api'
 
@@ -55,7 +56,7 @@ const waiting = (item: WorkItem) => Math.max(0, Math.ceil(Number(metadata(item).
 function preview(item: WorkItem): string {
   if (isActive(item) && waiting(item)) return retryLabel(waiting(item))
   const text = description(item)
-  return /^[a-z]+(_[a-z]+)+$/.test(text) ? toolLabel({ tool: text, summary: text }) : text
+  return /^[a-z]+(_[a-z]+)+$/.test(text) ? toolLabel({ tool: text, summary: text }) : previewLine(text)
 }
 function choose(tab: 'other' | 'agents'): void {
   work.turn = ''

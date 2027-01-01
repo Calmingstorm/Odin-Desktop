@@ -76,3 +76,9 @@ export function plainTextOf(text: string): string {
   if (current) blocks.push(current)
   return blocks.filter((b) => b !== '').join('\n\n').trim()
 }
+
+/** One line of a text for a list: what a reader sees, without line breaks or marks that were cut in half. */
+export function previewLine(text: string, limit = 180): string {
+  const line = plainTextOf(text.slice(0, 4 * limit)).replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim()
+  return line.length > limit ? `${line.slice(0, limit).trimEnd()}…` : line.replace(/… \[shortened\]$/, '…')
+}

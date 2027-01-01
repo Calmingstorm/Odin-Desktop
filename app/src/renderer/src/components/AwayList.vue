@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { odin } from '../bridge'
 import { isBusy, markPreviewsRead, select, state } from '../store'
+import { previewLine } from '../../../shared/plain-text'
 import Icon from './Icon.vue'
 
 type Preview = { rev: number; epoch: number; through?: string; text: string; attention: boolean; busy: boolean }
@@ -33,7 +34,7 @@ watch(() => JSON.stringify([state.recoveryEpoch, rows.value.map(({ c, busy }) =>
       unresolved.some(o => o.request_id === latest?.request_id && o.generation === latest?.generation))
     // A queued user prompt may be newer than the running turn. Do not present it as a result.
     const text = busy && !running && queued.length ? 'Queued' : last?.role === 'user' ? '' : last?.text ?? ''
-    previews.value[c.id] = { rev: c.rev, through: last?.id, text: text.slice(0, 180).replace(/[*`]/g, ''), attention, busy, epoch }
+    previews.value[c.id] = { rev: c.rev, through: last?.id, text: previewLine(text), attention, busy, epoch }
   }
 }, { immediate: true })
 onBeforeUnmount(() => { generation++ })
