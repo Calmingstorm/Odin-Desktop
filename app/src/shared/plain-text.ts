@@ -82,8 +82,9 @@ export function plainTextOf(text: string): string {
 function closeMarks(part: string): string {
   /** What the parser left as plain text in the last block. One sign stands for each piece of code and each mark it understood. */
   const rest = (text: string): string => {
-    const last = md.parse(text, {}).filter((token) => ['inline', 'fence', 'code_block'].includes(token.type)).at(-1)
-    return (last?.children ?? []).map((child) => (child.type === 'text' ? child.content : '\uFFFC')).join('')
+    // In a table row that was cut, the parser adds the missing cells: those are empty.
+    const last = md.parse(text, {}).filter((token) => ['inline', 'fence', 'code_block'].includes(token.type) && token.content).at(-1)
+    return (last?.children ?? []).map((child) => (child.type === 'text' ? child.content : child.type.endsWith('break') ? '\n' : '\uFFFC')).join('')
   }
   let text = part
   if (/`$/.test(rest(text))) text = text.replace(/`+\s*$/, '') // a mark with nothing behind it yet
