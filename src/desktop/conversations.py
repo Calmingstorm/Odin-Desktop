@@ -28,6 +28,7 @@ def now() -> str:
 
 _DEFAULT_TITLES = {"Chat", "New chat"}
 _TITLE_LIMIT = 48
+_MARKERS = re.compile(r"^(?:(?:\d+[.)]|[-*]|#{1,6})\s+|>\s*)+")
 _GREETING = re.compile(
     r"^(?:(?:hi|hey|hello|hallo|moin|servus|odin|good (?:morning|afternoon|evening)|"
     r"guten (?:morgen|tag|abend)|thanks|thank you|danke|vielen dank)(?:[\s,.!?:;]+|$))+", re.I)
@@ -60,7 +61,7 @@ def _site(match: re.Match) -> str:
     return (host or "link").removeprefix("www.").rstrip(".,!;)")
 
 
-def _title_phrase(subject: str) -> str:
+def _title_phrase(subject: str, *, starts_with_site: bool) -> str:
     # Preserve dots inside filenames, hostnames and version numbers.
     subject = re.split(r"[.!?:;](?: |$)| (?:and|&) tell me\b", subject, maxsplit=1, flags=re.I)[0]
     subject = re.sub(r" (?:please|bitte)$", "", subject, flags=re.I)
@@ -79,15 +80,18 @@ def _title_phrase(subject: str) -> str:
     while words and words[-1].casefold() in _TRAILING:
         words.pop()
     title = " ".join(words).rstrip(",")
-    return title[:1].upper() + title[1:] if title else "Pasted text"
+    if not title:
+        return "Pasted text"
+    return title if starts_with_site else title[:1].upper() + title[1:]
 
 
 def _short_title(text: str) -> str | None:
     """Choose the first topic, leaving greetings and textless uploads pending."""
     fallback = "Pasted text" if text.strip() else None
     for raw in text.splitlines():
-        line = _GREETING.sub("", raw.strip())
-        if not line and raw.strip():
+        topic = _MARKERS.sub("", raw.strip())
+        line = _GREETING.sub("", topic)
+        if not line and topic:
             fallback = None
             continue
         if _LOG.match(line):
@@ -98,6 +102,7 @@ def _short_title(text: str) -> str | None:
             continue
         # Remove whole links' private parts first, then scrub before cutting a key
         # in half or losing the quotes around a credential value.
+        starts_with_site = _LINK.match(_REQUEST.sub("", line)) is not None
         line = _LINK.sub(_site, line)
         pieces, cursor = [], 0
         for start, end in iter_secret_spans(line):
@@ -108,7 +113,7 @@ def _short_title(text: str) -> str | None:
         line = _DISCLOSURE.split(line, 1)[0].strip(" ,")
         if not line or line.lower() in {"my", "mein", "your"}:
             return "Private message"
-        return _title_phrase(_REQUEST.sub("", line) or line)
+        return _title_phrase(_REQUEST.sub("", line) or line, starts_with_site=starts_with_site)
     return fallback
 
 

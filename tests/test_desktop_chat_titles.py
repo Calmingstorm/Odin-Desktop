@@ -71,6 +71,24 @@ class ShortTitleTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(_short_title(text), expected)
 
+    def test_leading_markup_and_sites_are_not_sentence_starts(self):
+        for text, expected in (
+            ("1. check disk\n2. check memory", "Check disk"),
+            ("1) check disk", "Check disk"),
+            ("- item one", "Item one"),
+            ("* please run the tests", "Run the tests"),
+            ("# check the build", "Check the build"),
+            ("> ### 2. Hi Odin, check disk", "Check disk"),
+            (">quoted text", "Quoted text"),
+            ("1.2 release notes", "1.2 release notes"),
+            ("https://www.youtube.com/watch?v=123 summarize this video",
+             "youtube.com summarize this video"),
+            ("- Please https://EXAMPLE.org/private", "example.org"),
+            ("www.example.org/docs", "example.org"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_short_title(text), expected)
+
     def test_topic_boundaries_and_fallbacks(self):
         for text, expected in (
             ("\n---\nHi Odin!\nPlease check disk space.\nOther context", "Check disk space"),
