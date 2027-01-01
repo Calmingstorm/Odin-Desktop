@@ -11,14 +11,27 @@ import { retryLabel } from '../retry-wait'
 import { toolLabel } from '../tool-label'
 import type { WorkItem } from '../../../shared/api'
 
+const props = defineProps<{ modal?: boolean }>()
 const panel = ref<HTMLElement | null>(null)
 const refresh = ref<HTMLButtonElement | null>(null)
 let opener: HTMLElement | null = null
 const backButton = ref<HTMLButtonElement | null>(null)
 const thread = ref<InstanceType<typeof AgentThread> | null>(null)
-function escape(): void {
-  if (selected.value) back()
-  else close()
+function onKey(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!props.modal && selected.value) back()
+    else close()
+  } else if (props.modal && event.key === 'Tab' && panel.value) {
+    const stops = Array.from(panel.value.querySelectorAll<HTMLElement>('button:not(:disabled), textarea, summary, a[href], [tabindex="0"]'))
+      .filter(el => el.getClientRects().length)
+    const first = stops[0], last = stops.at(-1)
+    if (document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault()
+      ;(event.shiftKey ? last : first)?.focus()
+    }
+  }
 }
 const closed = reactive(new Set<string>())
 const now = ref(Date.now())
@@ -27,7 +40,7 @@ const groups = computed(() => groupsFor(agents.value, state.activeId, work.turn)
 const otherCount = computed(() => work.items.length - agents.value.length)
 const showOther = computed(() => work.tab === 'other' || (work.tab === 'auto' && !agents.value.length && otherCount.value > 0))
 const selected = computed(() => agents.value.find(item => item.id === work.selected))
-const title = (cid: string) => state.conversations.find(chat => chat.id === cid)?.title || 'Parent chat unavailable'
+const title = (cid: string) => state.conversations.find(chat => chat.id === cid)?.title
 const waiting = (item: WorkItem) => Math.max(0, Math.ceil(Number(metadata(item).retry_at || 0) - now.value / 1000))
 function preview(item: WorkItem): string {
   if (isActive(item) && waiting(item)) return retryLabel(waiting(item))
@@ -74,6 +87,9 @@ onMounted(() => {
   refresh.value?.focus?.()
   void loadWork()
 })
+watch(() => props.modal, modal => {
+  if (modal && !panel.value?.contains(document.activeElement)) refresh.value?.focus()
+}, { flush: 'post' })
 
 function restoreFocus(): void {
   if (opener?.isConnected && typeof opener.focus === 'function') opener.focus()
@@ -83,21 +99,27 @@ function restoreFocus(): void {
 function close(): void {
   work.open = false
   restoreFocus()
+  // A folded sidebar or inert chat cannot receive focus until the shell updates.
+  void nextTick(() => {
+    if (document.activeElement === document.body && state.view === 'chat') {
+      if (opener?.isConnected && !opener.closest('.sidebar') && opener !== document.body) opener.focus()
+      else document.querySelector<HTMLElement>('.open-sidebar, .shell:not(.collapsed) .work-toggle')?.focus()
+    }
+  })
 }
 
-// An inline region, not a modal. Tab may leave it; the rest of chat stays available.
 onBeforeUnmount(() => {
   if (panel.value?.contains?.(document.activeElement)) restoreFocus()
 })
 </script>
 
 <template>
-  <section ref="panel" class="work-panel" aria-label="Work" @keydown.esc.prevent.stop="escape">
+  <section ref="panel" class="work-panel" aria-label="Work" :role="modal ? 'dialog' : undefined" :aria-modal="modal || undefined" @keydown="onKey">
     <header class="work-head">
-      <button v-if="selected" ref="backButton" class="back" aria-label="Back to agents" @click="back"><Icon name="chevron" :size="15" />Agents</button>
+      <button v-if="selected" ref="backButton" class="back" aria-label="Back to agents" @click="back"><Icon name="chevron" :size="15" />Back to agents</button>
       <strong v-else>Work</strong>
       <button ref="refresh" class="icon-btn" aria-label="Refresh work" title="Refresh work" @click="reload"><Icon name="refresh" :size="16" /><span class="sr-only">Refresh</span></button>
-      <button class="icon-btn" :aria-label="work.wide ? 'Restore panel' : 'Expand panel'" :title="work.wide ? 'Restore panel' : 'Expand panel'" @click="work.wide = !work.wide"><Icon :name="work.wide ? 'shrink' : 'expand'" :size="18" /></button>
+      <button v-if="!modal" class="icon-btn" :aria-label="work.wide ? 'Restore panel' : 'Expand panel'" :title="work.wide ? 'Restore panel' : 'Expand panel'" @click="work.wide = !work.wide"><Icon :name="work.wide ? 'shrink' : 'expand'" :size="18" /></button>
       <button class="icon-btn" aria-label="Close work" title="Close work" @click="close"><Icon name="close" :size="16" /></button>
     </header>
     <AgentThread v-if="selected" :key="selected.id" ref="thread" :item="selected" :parent="title(selected.conversation_id ?? '')" :now="now" />
@@ -116,7 +138,7 @@ onBeforeUnmount(() => {
           <p v-if="!work.error && !groups.length" class="work-empty">{{ work.loaded ? (work.turn ? 'No agents retained for this turn.' : 'No work from agents yet. When an agent starts, its thread will appear here.') : 'Loading agents…' }}</p>
           <div v-for="group in groups" :key="group.cid" class="agent-group">
             <button class="group-head" :aria-expanded="!closed.has(group.cid)" @click="closed.has(group.cid) ? closed.delete(group.cid) : closed.add(group.cid)">
-              <Icon name="chevron" :size="14" /><span>{{ title(group.cid) }}</span>
+              <Icon name="chevron" :size="14" /><span>{{ title(group.cid) || 'Parent chat unavailable' }}</span>
               <small v-if="group.cid === state.activeId" class="current">This chat</small>
               <small v-else>{{ group.agents.length }} {{ group.agents.length === 1 ? 'agent' : 'agents' }}</small>
             </button>

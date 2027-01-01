@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Result, WorkControlReceipt, WorkItem } from '../../src/shared/api'
 import { flush, mount, type Host, type Mounted } from './component-host'
 
+// The object renderer has no browser DOM for sanitizing result markdown.
+vi.mock('../../src/renderer/src/markdown', () => ({ renderMarkdown: (text: string) => text }))
+
 let view: Mounted | undefined
 let workStore: typeof import('../../src/renderer/src/stores/work')
 let store: typeof import('../../src/renderer/src/store')
@@ -122,13 +125,23 @@ describe('U7: clean Work cards', () => {
       await flush()
       if (component === Panel) {
         expect(view.root.textContent()).not.toContain('task report')
+        view.root.named('Expand panel').fire('click'); await flush()
+        expect(workStore.work.wide).toBe(true)
+        view.root.named('Restore panel').fire('click'); await flush()
+        expect(workStore.work.wide).toBe(false)
+        const calls = vi.mocked(window.odin.workList).mock.calls.length
+        await vi.advanceTimersByTimeAsync(1500)
+        expect(window.odin.workList).toHaveBeenCalledTimes(calls + 1)
         await view.root.named('Inspect agent: Inspect disks').fire('click')
         await flush()
         expect(view.root.textContent()).toContain('Parent chat · Disk chat')
         expect(view.root.find('textarea')?.props['aria-label']).toBe('Steer agent: Inspect disks')
         panelHelp = 'The agent reads this at its next step.'
         expect(view.root.textContent()).toContain(panelHelp)
-        await view.root.named('Back to agents').fire('click')
+        const back = view.root.named('Back to agents')
+        expect(back.textContent().trim()).toBe('Back to agents')
+        expect(view.root.named('Stop agent: Inspect disks').textContent().trim()).toBe('Stop agent')
+        await back.fire('click')
         await flush()
         await view.root.findAll(node => node.tag === 'button' && node.textContent().startsWith('Other work'))[0]!.fire('click')
         await flush()
@@ -139,6 +152,9 @@ describe('U7: clean Work cards', () => {
       if (component === Panel) {
         expect(view.root.textContent()).not.toContain('Inspect disks')
         panelCards = cards
+        await view.root.findAll(node => node.tag === 'button' && node.textContent().startsWith('Agents'))[0]!.fire('click')
+        await flush()
+        expect(view.root.named('Inspect agent: Inspect disks')).toBeDefined()
       } else {
         expect(cards.filter(text => !text.includes('Inspect disks'))).toEqual(panelCards)
         await view.root.named('Steer agent: Inspect disks').fire('click')
@@ -265,6 +281,69 @@ describe('U7: existing actions remain bound and safe', () => {
     await flush()
     expect(textarea.value).toBe('')
     expect(row().textContent()).toContain("Steer queued; the agent hasn't read it yet. (sequence 5)")
+  })
+
+  it('marks only returned updates, names remaining work and opens the parent from an agent thread', async () => {
+    listed = [agent({ state: 'completed', actions: ['stop'] })]
+    const rows = [
+      { kind: 'update', text: 'Reading disks.' },
+      { kind: 'update', text: 'First attempt.', sent_back: true },
+      { kind: 'result', text: 'All checked.' }
+    ]
+    Object.assign(window.odin, { workList: async () => ({ ok: true, result: { items: listed, thread: { goal: '', rows, partial: false } } }) })
+    await workStore.loadWork()
+    Object.assign(workStore.work, { open: true, selected: listed[0]!.id })
+    view = mount((await import('../../src/renderer/src/components/WorkPanel.vue')).default)
+    await flush()
+    const articles = view.root.findAll(node => node.tag === 'article').map(node => node.textContent())
+    expect(articles[0]).not.toContain('Sent back')
+    expect(articles[1]).toContain('Sent back for more work')
+    expect(articles[1]).toContain('First attempt.')
+    expect(articles[1]).not.toContain('Final result')
+    expect(articles[2]).toContain('Final result')
+    expect(articles[2]).not.toContain('Sent back')
+    expect(view.root.named('Stop remaining work: Inspect disks').textContent().trim()).toBe('Stop remaining work')
+    const stopping = view.root.named('Stop remaining work: Inspect disks').fire('click')
+    expect(controls[0]).toMatchObject({ action: 'stop', id: 'public-binding' })
+    land!({ ok: false, error: { code: 'unavailable', message: 'Unavailable' } })
+    await stopping
+    const parent = view.root.button('Parent chat · Disk chat')
+    const focus = vi.fn()
+    Object.assign(document, { activeElement: parent, getElementById: vi.fn(() => ({ focus })) })
+    const opening = parent.fire('click', { currentTarget: parent })
+    expect(store.state.activeId).toBe('chat-binding')
+    snapshotLand!({ ok: true, result: { conversation: store.state.conversations[0], watermark: '0', messages: { items: [], has_more: false }, running: null, queued: [], recent: [], unresolved: [], tools: {}, controls: [] } })
+    await opening
+    expect(workStore.work.open).toBe(false)
+    expect(document.getElementById).toHaveBeenCalledWith('conversation-history')
+    expect(focus).toHaveBeenCalledOnce()
+  })
+
+  it('wraps Tab within modal Work and closes straight from a thread with no available parent', async () => {
+    store.state.conversations = []
+    Object.assign(workStore.work, { open: true, selected: listed[0]!.id })
+    view = mount((await import('../../src/renderer/src/components/WorkPanel.vue')).default, { modal: true })
+    await flush()
+    expect(view.root.textContent()).toContain('Parent chat unavailable')
+    expect(view.root.findAll(node => node.tag === 'button' && node.textContent().includes('Parent chat'))).toHaveLength(0)
+    const panel = view.root.find('section')!
+    const first = Object.assign(view.root.named('Back to agents'), { focus: vi.fn(), getClientRects: () => [1] })
+    const last = Object.assign(view.root.named('Send steer to agent: Inspect disks'), { focus: vi.fn(), getClientRects: () => [1] })
+    Object.assign(panel, { querySelectorAll: () => [first, last, { getClientRects: () => [] }] })
+    for (const shiftKey of [true, false]) {
+      Object.assign(document, { activeElement: shiftKey ? first : last })
+      const preventDefault = vi.fn()
+      panel.fire('keydown', { key: 'Tab', shiftKey, preventDefault })
+      expect(preventDefault).toHaveBeenCalledOnce()
+      expect((shiftKey ? last : first).focus).toHaveBeenCalledOnce()
+    }
+    Object.assign(document, { activeElement: document.body })
+    const focus = vi.fn()
+    Object.assign(document, { querySelector: vi.fn(() => ({ focus })) })
+    panel.fire('keydown', { key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn() })
+    await flush()
+    expect(workStore.work.open).toBe(false)
+    expect(focus).toHaveBeenCalled()
   })
 
   it('opens the associated conversation and only moves focus if the initiating action still owns it', async () => {

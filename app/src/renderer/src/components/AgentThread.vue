@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { AgentThread, WorkItem } from '../../../shared/api'
 import { odin } from '../bridge'
+import { select, state } from '../store'
 import { assistantName } from '../assistant-name'
 import { blocks, description, elapsed, metadata, phase, status, uncertain } from '../agents'
 import { work, workKey, controlWork, isActive, loadWork } from '../stores/work'
@@ -13,7 +14,7 @@ import AgentMark from './AgentMark.vue'
 import WelcomeMark from './WelcomeMark.vue'
 import Icon from './Icon.vue'
 
-const props = defineProps<{ item: WorkItem; parent: string; now: number }>()
+const props = defineProps<{ item: WorkItem; parent?: string; now: number }>()
 const snapshot = ref<AgentThread | null>(null)
 const rows = computed(() => blocks(snapshot.value))
 const scroll = ref<HTMLElement | null>(null)
@@ -23,6 +24,7 @@ const busy = computed(() => Boolean(work.busy[workKey(props.item)]))
 const running = computed(() => isActive(props.item))
 const canSteer = computed(() => running.value && props.item.actions.includes('steer') && !error.value)
 const stopAction = computed(() => props.item.actions.find(a => a === 'cancel' || a === 'stop'))
+const stopLabel = computed(() => running.value ? 'Stop agent' : 'Stop remaining work')
 const draft = computed({ get: () => work.drafts[props.item.id] ?? '', set: text => { work.drafts[props.item.id] = text } })
 const canSend = computed(() => canSteer.value && !busy.value && !!draft.value.trim())
 const note = computed(() => {
@@ -83,6 +85,17 @@ defineExpose({ read })
 watch(() => [props.item.state, metadata(props.item).last_consumed_sequence, metadata(props.item).inbox_sequence, props.item.settlement?.state].join('|'), () => void read(), { immediate: true })
 onBeforeUnmount(() => { epoch++; clearTimeout(timer) })
 
+async function openParent(event: MouseEvent): Promise<void> {
+  const id = props.item.conversation_id
+  if (!id) return
+  const button = event.currentTarget
+  await select(id)
+  if (state.activeId !== id || document.activeElement !== button) return
+  work.open = false
+  await nextTick()
+  document.getElementById('conversation-history')?.focus()
+}
+
 async function send(): Promise<void> {
   if (!canSend.value) return
   const item = props.item, text = draft.value
@@ -111,7 +124,8 @@ function enter(event: KeyboardEvent): void {
           <span v-if="!running && status(item, now) === 'Needs attention'">· {{ item.state }}</span>
         </div>
       </div>
-      <div class="parent"><Icon name="chats" :size="14" /><span :title="parent">Parent chat · {{ parent }}</span></div>
+      <button v-if="parent && item.conversation_id" class="parent work-link" :title="parent" @click="openParent"><Icon name="chats" :size="14" /><span>Parent chat · {{ parent }}</span></button>
+      <div v-else class="parent">Parent chat unavailable</div>
     </header>
     <div ref="scroll" class="thread-body" tabindex="0" role="region" :aria-label="`Activity of ${item.title}`" @click="onCodeCopyClick">
       <p v-if="uncertain(item)" class="warn">The outcome is not confirmed.</p>
@@ -145,6 +159,7 @@ function enter(event: KeyboardEvent): void {
               <template v-if="row.line.kind === 'parent'"><WelcomeMark :size="22" /><strong>{{ actor }}</strong></template>
               <template v-else><AgentMark :title="item.title" :size="22" /><strong>{{ item.title }}</strong></template>
               <span v-if="row.line.kind === 'result'">{{ item.state === 'completed' ? 'Final result' : 'Partial result' }}</span>
+              <span v-if="row.line.kind === 'update' && row.line.sent_back" class="warn">Sent back for more work</span>
               <span v-if="row.line.kind === 'report'">Report</span><time>{{ time(row.line.at) }}</time>
             </div>
             <div v-if="row.line.kind === 'result'" class="md" v-html="renderMarkdown(row.line.text)" />
@@ -158,7 +173,7 @@ function enter(event: KeyboardEvent): void {
       <form v-if="canSteer || stopAction" @submit.prevent="send">
         <textarea v-if="canSteer" v-model="draft" :readonly="busy" :aria-label="`Steer agent: ${item.title}`" :placeholder="`Steer ${item.title}…`" rows="1" @keydown.enter="enter" />
         <div class="agent-actions">
-          <button v-if="stopAction" type="button" class="stop-agent" :disabled="busy" :aria-label="`Stop agent: ${item.title}`" title="Stops the agent, its descendants and their jobs" @click="controlWork(item, stopAction)"><Icon name="stop" :size="15" />{{ running ? 'Stop agent' : 'Stop remaining work' }}</button>
+          <button v-if="stopAction" type="button" class="stop-agent" :disabled="busy" :aria-label="`${stopLabel}: ${item.title}`" title="Stops the agent, its descendants and their jobs" @click="controlWork(item, stopAction)"><Icon name="stop" :size="15" />{{ stopLabel }}</button>
           <button v-if="canSteer" type="submit" class="agent-send" :aria-label="`Send steer to agent: ${item.title}`" title="Send steer (Enter) · New line (Shift+Enter)" :aria-disabled="!canSend"><Icon name="send" :size="18" /></button>
         </div>
       </form>
@@ -179,6 +194,8 @@ h2, .parent span, .by strong { white-space: nowrap; overflow: hidden; text-overf
 .state-line { color: var(--accent-text); }
 .state-line span:not(.status-text) { color: var(--muted); }
 .parent { grid-column: span 2; }
+button.parent { color: var(--accent-text); min-width: 0; }
+button.parent:hover { text-decoration: underline; }
 .thread-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 21px var(--pad); line-height: 1.6; }
 .thread-body:focus-visible { outline-offset: -3px; }
 .by { margin-bottom: 8px; }

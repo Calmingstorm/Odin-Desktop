@@ -6,6 +6,15 @@ import ChatStatus from '../../src/renderer/src/components/ChatStatus.vue'
 import appIcon from '../../resources/icon.svg'
 import { state } from '../../src/renderer/src/store'
 import { work } from '../../src/renderer/src/stores/work'
+import App from '../../src/renderer/src/App.vue'
+
+vi.mock('../../src/renderer/src/store', async original => ({
+  ...await original<typeof import('../../src/renderer/src/store')>(), init: vi.fn()
+}))
+vi.mock('../../src/renderer/src/components/ConversationList.vue', () => ({ default: { render: () => null } }))
+vi.mock('../../src/renderer/src/components/MessageList.vue', () => ({ default: { render: () => null } }))
+vi.mock('../../src/renderer/src/components/Composer.vue', () => ({ default: { render: () => null } }))
+vi.mock('../../src/renderer/src/views/Settings.vue', () => ({ default: { render: () => null } }))
 
 function named(root: Host, label: string): Host {
   const found = root.findAll((host) => host.tag === 'button' && host.props['aria-label'] === label)
@@ -38,6 +47,9 @@ describe('the sidebar', () => {
     state.appearance = 'system'
     work.open = false
     work.items = []
+    state.activeId = null
+    state.homeDraft = null
+    state.search.open = false
   })
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -56,6 +68,99 @@ describe('the sidebar', () => {
     expect(named(root, 'Work').props['aria-expanded']).toBe(false)
     // Icons are decorative; each button's name is its label.
     expect(root.findAll((host) => host.tag === 'svg').every((svg) => svg.props['aria-hidden'] === 'true')).toBe(true)
+    unmount()
+  })
+
+  function shell(width: number) {
+    const changes = new Set<() => void>()
+    const matchMedia = (query: string) => ({
+      get matches() { return width < Number(query.match(/(\d+)px/)?.[1]) },
+      addEventListener: (_: string, fn: () => void) => changes.add(fn),
+      removeEventListener: (_: string, fn: () => void) => changes.delete(fn)
+    })
+    const focus = vi.fn()
+    const querySelector = vi.fn(() => ({ focus }))
+    vi.stubGlobal('document', { activeElement: null, body: {}, querySelector })
+    vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn(), matchMedia,
+      odin: { workList: async () => ({ ok: true, result: { items: [] } }) } })
+    const view = mount(App)
+    return { ...view, changes, focus, querySelector, resize: async (size: number) => {
+      width = size
+      changes.forEach(change => change())
+      await flush()
+    } }
+  }
+
+  it.each([980, 900, 760])('folds only for Work at %i px and restores the list on close', async width => {
+    const { root, resize, unmount, changes } = shell(width)
+    const sidebar = root.find('aside')!
+    expect(sidebar.style.display).not.toBe('none')
+    named(root, 'Work').fire('click')
+    await flush()
+    expect(sidebar.style.display).toBe('none')
+    expect(root.find('main')!.props.inert).toBe(false)
+    expect(named(root, 'New chat').props.title).toBe('New chat')
+    await resize(1100)
+    expect(sidebar.style.display).not.toBe('none')
+    await resize(width)
+    expect(sidebar.style.display).toBe('none')
+    named(root, 'Close work').fire('click')
+    await flush()
+    expect(sidebar.style.display).not.toBe('none')
+    expect(root.find('header')!.findAll(node => node.props['aria-label'] === 'New chat')).toHaveLength(0)
+    named(root, 'Work').fire('click')
+    await flush()
+    named(root, 'Open sidebar').fire('click')
+    await flush()
+    expect(work.open).toBe(false)
+    expect(sidebar.style.display).not.toBe('none')
+    unmount()
+    expect(changes.size).toBe(0)
+  })
+
+  it('keeps a manual fold through Work and resize, and starts a chat with message focus', async () => {
+    state.activeId = 'existing'
+    const { root, resize, focus, querySelector, unmount } = shell(1280)
+    named(root, 'Close sidebar').fire('click')
+    await flush()
+    work.open = true
+    await resize(900)
+    named(root, 'Close work').fire('click')
+    await resize(1280)
+    expect(root.find('aside')!.style.display).toBe('none')
+    focus.mockClear()
+    const button = named(root.find('header')!, 'New chat')
+    expect(button.props.title).toBe('New chat')
+    await button.fire('click')
+    expect(state.activeId).toBeNull()
+    expect(state.homeDraft).toBeTruthy()
+    expect(querySelector).toHaveBeenLastCalledWith('textarea[aria-label="Message"]')
+    expect(focus).toHaveBeenCalledOnce()
+    unmount()
+  })
+
+  it('makes Work modal only below 760 and moves focus inside on resize', async () => {
+    const { root, resize, unmount } = shell(720)
+    named(root, 'Open sidebar').fire('click')
+    await flush()
+    named(root, 'Work').fire('click')
+    await flush()
+    const panel = root.findAll(node => node.props['aria-label'] === 'Work' && node.tag === 'section')[0]!
+    expect(panel.props).toMatchObject({ role: 'dialog', 'aria-modal': true })
+    expect(root.find('main')!.props.inert).toBe(true)
+    await resize(760)
+    expect(panel.props.role).toBeUndefined()
+    expect(root.find('main')!.props.inert).toBe(false)
+    const focus = vi.fn()
+    Object.assign(panel, { contains: () => false })
+    Object.assign(named(root, 'Refresh work'), { focus })
+    await resize(720)
+    expect(focus).toHaveBeenCalledOnce()
+    panel.fire('keydown', { key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn() })
+    await flush()
+    expect(work.open).toBe(false)
+    expect(root.find('main')!.props.inert).toBe(false)
+    expect(root.find('aside')!.style.display).toBe('none')
     unmount()
   })
 

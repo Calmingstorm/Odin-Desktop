@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { init, markReadIfAttentive, openSettings, state } from './store'
+import { init, markReadIfAttentive, newConversation, openSettings, state } from './store'
 import FirstRunBanner from './components/FirstRunBanner.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import CleanupNotice from './components/CleanupNotice.vue'
@@ -41,19 +41,36 @@ watch(() => state.view, async (view) => {
   }
 })
 
-const small = window.matchMedia?.('(max-width: 760px)')
+const small = window.matchMedia?.('(width < 760px)')
+const narrow = window.matchMedia?.('(width < 1100px)')
 const compact = ref(small?.matches ?? false)
-const collapsed = ref(compact.value)
-const overlay = computed(() => compact.value && !collapsed.value && state.view === 'chat')
+const foldForWork = ref(narrow?.matches ?? false)
+const workOpen = computed(() => state.view === 'chat' && work.open)
+const workModal = computed(() => compact.value && workOpen.value)
+// Folding the list to make room for Work never changes the user's desktop choice.
+const folded = ref(false)
+const mobileOpen = ref(false)
+const collapsed = computed(() => compact.value ? !mobileOpen.value : folded.value || (foldForWork.value && workOpen.value))
+const overlay = computed(() => compact.value && mobileOpen.value && state.view === 'chat')
 function resize(): void {
   compact.value = small?.matches ?? false
-  collapsed.value = compact.value
+  foldForWork.value = narrow?.matches ?? false
+  mobileOpen.value = false
 }
 function toggleSidebar(): void {
-  collapsed.value = !collapsed.value
+  if (compact.value) mobileOpen.value = !mobileOpen.value
+  else {
+    folded.value = !collapsed.value
+    if (foldForWork.value) work.open = false
+  }
   void nextTick(() => document.querySelector<HTMLElement>(collapsed.value ? '.open-sidebar' : '.close-sidebar')?.focus())
 }
-function dismissMobile(): void { if (compact.value) collapsed.value = true }
+async function startChat(): Promise<void> {
+  await newConversation()
+  await nextTick()
+  if (state.view === 'chat' && !state.search.open) document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus()
+}
+function dismissMobile(): void { mobileOpen.value = false }
 watch(() => state.activeId, dismissMobile)
 watch(() => state.view, dismissMobile)
 watch(() => state.view === 'chat' && !state.search.open, (shown) => {
@@ -61,7 +78,7 @@ watch(() => state.view === 'chat' && !state.search.open, (shown) => {
 }, { flush: 'post' })
 function onKey(event: KeyboardEvent): void {
   // Background view shortcuts are not part of a modal's keyboard context.
-  if (dialog.current) return
+  if (dialog.current || workModal.value) return
   if (state.view === 'chat' && commandKey(event) && ((event.shiftKey && event.key.toLowerCase() === 'f') || event.key.toLowerCase() === 'k')) {
     event.preventDefault()
     dismissMobile()
@@ -79,11 +96,13 @@ function onKey(event: KeyboardEvent): void {
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   small?.addEventListener?.('change', resize)
+  narrow?.addEventListener?.('change', resize)
   void init()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
   small?.removeEventListener?.('change', resize)
+  narrow?.removeEventListener?.('change', resize)
 })
 
 const active = computed(() => state.conversations.find((c) => c.id === state.activeId) ?? null)
@@ -94,19 +113,19 @@ const home = computed(() => {
   return !!v?.hasData && !c?.inherited_from && !v.messages.length && !v.running && !v.queued.length && !v.unresolved.length &&
     !v.recent.length && !state.jump && !state.pending.some(p => p.conversation_id === state.activeId)
 })
-const workOpen = computed(() => state.view === 'chat' && work.open)
 </script>
 
 <template>
   <div class="shell" :class="{ 'work-open': workOpen, 'work-wide': workOpen && work.wide, 'settings-open': state.view === 'settings', collapsed }">
-    <CleanupNotice />
+    <CleanupNotice :inert="workModal" />
     <div v-if="overlay" class="side-shade" @click="toggleSidebar" />
     <Sidebar v-show="state.view === 'chat' && !collapsed" @collapse="toggleSidebar" @navigate="dismissMobile">
       <ConversationList @navigate="dismissMobile" />
     </Sidebar>
-    <main v-if="state.view === 'chat'" class="main" :class="{ home }" :inert="overlay">
+    <main v-if="state.view === 'chat'" class="main" :class="{ home }" :inert="overlay || workModal">
       <header class="topbar">
         <button v-if="collapsed" class="icon-btn open-sidebar" aria-label="Open sidebar" title="Open sidebar" @click="toggleSidebar"><Icon name="sidebar" :size="18" /></button>
+        <button v-if="collapsed" class="icon-btn" aria-label="New chat" title="New chat" @click="startChat"><Icon name="compose" :size="18" /></button>
         <button v-if="collapsed" class="icon-btn" aria-label="Search chats" title="Search chats" @click="state.search.open = true"><Icon name="search" :size="18" /></button>
         <h1 :class="{ 'sr-only': home }">{{ home ? 'New chat' : active?.title ?? 'Odin' }}</h1>
         <ChatStatus />
@@ -120,7 +139,7 @@ const workOpen = computed(() => state.view === 'chat' && work.open)
       <AwayList v-if="home" />
     </main>
     <SettingsView v-else class="main" />
-    <WorkPanel v-if="workOpen" class="work-column" :inert="overlay" />
+    <WorkPanel v-if="workOpen" class="work-column" :modal="workModal" />
     <ConfirmDialog />
   </div>
 </template>
