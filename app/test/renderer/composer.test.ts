@@ -101,7 +101,7 @@ describe('composer attachments', () => {
     expect(bridge.calls.setDraft.at(-1)).toEqual([key, ''])
     await composer.showDraft('c2', () => true)
     await vi.advanceTimersByTimeAsync(500)
-    expect(bridge.calls.setDraft.at(-1)).toEqual(['c2', 'review the screenshot'])
+    expect(bridge.calls.setDraft.slice(-2)).toEqual([['c2', 'review the screenshot'], [key, '']])
     expect(composer.box.text).toBe('review the screenshot')
     expect(composer.attachmentsFor(key)).toHaveLength(0)
     const sending = composer.uploadStaged('c2')

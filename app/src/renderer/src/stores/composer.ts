@@ -121,16 +121,17 @@ export function draftRevision(conversationId: string): number {
 }
 
 /** Keeps the draft in memory now and in the profile shortly after typing stops. */
-export function saveDraft(conversationId: string, text: string): void {
+export function saveDraft(conversationId: string, text: string, immediate = false): void {
   if (gone.has(conversationId)) return
   revisions.set(conversationId, draftRevision(conversationId) + 1)
   composer.drafts[conversationId] = text
   const pending = saveTimers.get(conversationId)
   if (pending) clearTimeout(pending)
-  // Don't let a quick exit after the first send bring the Home draft back.
-  if (conversationId === HOME_DRAFT && !text) {
+  // Main already debounces disk writes and flushes on Quit. It cannot flush a
+  // last Home edit, a handoff or a clear still waiting on a renderer timer.
+  if (conversationId === HOME_DRAFT || immediate || !text) {
     saveTimers.delete(conversationId)
-    void odin.setDraft(conversationId, '')
+    void odin.setDraft(conversationId, text)
     return
   }
   saveTimers.set(
@@ -162,7 +163,7 @@ export async function stageForBox(id: string, operation: () => Promise<void>): P
 export function adoptHomeDraft(key: string, id: string): boolean {
   if (!isHomeKey(key) || !id || isHomeKey(id) || gone.has(id) || composer.staging[key] ||
       composer.drafts[id] || attachmentsFor(id).length || box.owner !== key) return false
-  saveDraft(id, box.text)
+  saveDraft(id, box.text, true)
   saveDraft(key, '')
   composer.attachments[id] = attachmentsFor(key)
   delete composer.attachments[key]
