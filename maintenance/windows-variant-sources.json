@@ -3,7 +3,7 @@
   "src/__main__.py:_disarm_finalize_watchdog -> src.desktop.platform.windows_process:disarm_finalize_watchdog": "c3b2549cb032167eae4d7df851ebe10effce0d36f4669515665384e98868fff9",
   "src/__main__.py:_enable_process_containment -> src.desktop.platform.windows_process:enable_process_containment": "06d3be4b7c8efd611c0040ccf72d73b711123f74e31f71e48af449132d7a4e44",
   "src/__main__.py:_finalize_and_exit -> src.desktop.platform.windows_process:finalize_and_exit": "d8bd7365a2670a8f2a4e19bc3f9b98b2b8b691c3b214563dafe27148a69b0abd",
-  "src/__main__.py:main -> src.desktop.platform.windows_process:core_main": "b351c12bc625ef73f0ad00872030b8cef22641c90b97bba4ab28b99570a09688",
+  "src/__main__.py:main -> src.desktop.platform.windows_process:core_main": "0b9497446a19cc49b2fad21dc1e27eb421b9ac9e5f80040fdfdb80db9355be07",
   "src/agents/results.py:publish_result -> src.desktop.platform.windows_engine:publish_result": "c13a252117ee1297c70b7926e9b95b5bf220d98f650ebc777fe2c7fe2bfbb77e",
   "src/audio/_capability.py:_requirements -> src.desktop.platform.windows_audio:requirements": "4e4cdfecb5d4227e9f4bc3b67fe054557d4d3cd80ec6f3d8ac392d1e5809b53d",
   "src/audio/_worker.py:_run -> src.desktop.platform.windows_audio:run": "4ce5d10b97036ee3ed875ae14b7507de779e9f0d45b7d242f5af4809f9d7b10d",
