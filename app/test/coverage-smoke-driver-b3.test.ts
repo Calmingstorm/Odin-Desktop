@@ -16,7 +16,7 @@ vi.mock('node:fs', () => ({ readFileSync: ports.read, writeFileSync: ports.write
 vi.mock('node:path', async (original) => (await original<typeof import('node:path')>()).posix)
 vi.mock('electron', () => ({ dialog: { showOpenDialog: ports.open, showSaveDialog: ports.save } }))
 const root = '/tmp/odrc-inert-driver', out = root + '/result.png'
-const sections = ['General', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy']
+const sections = ['General', 'Themes', 'Models and providers', 'Personality', 'Tools', 'Skills', 'MCP servers', 'Hosts and access', 'Work', 'Data and privacy']
 const missing = 'No LLM provider available. Please try again later.'
 const submission = 'real-core smoke unavailable provider check'
 const skillCode = 'inert constant fixture, never evaluated'
@@ -66,7 +66,8 @@ function fixture(provider = false, seeded = false, fault = '') {
     ports.files.set(root + '/work-proof.json', JSON.stringify({ conversation_id: 'c_chat', report_id: 'report', recovery_id: 'recovery' }))
     for (const name of ['background', 'report']) ports.files.set(root + '/' + name + '-effects', 'one\n')
   }
-  let section = '', input = '', search = '', dialogKind = '', title = 'Chat', panelText = '', setupNote = ''
+  // `title` names the open chat. Empty is the start page, where a profile without a chat begins.
+  let section = '', input = '', search = '', dialogKind = '', title = provider || seeded ? 'Chat' : '', panelText = '', setupNote = '', steered = ''
   let searching = false
   let compat = false, modelConfigured = false, resumePending = provider, attached = false, compatibleSetupOpen = false
   let skill = false, skillRuns = 0, mcp = false, mcpEnabled = false, revision = 0
@@ -77,7 +78,7 @@ function fixture(provider = false, seeded = false, fault = '') {
   let running: any = null, queued: any[] = []
   const messages: any[] = provider ? [{ id: 'm_seed', role: 'user', text: 'Preserved request', request_id: 'r_seed' }] : []
   const recent: any[] = [], histories: any[] = [], webhookMessages: any[] = [], clicks: string[] = [], operations: any[] = [], journal = new Map<string, any>()
-  const conversations = [{ id: 'c_chat', title: 'Chat' }]
+  const conversations = provider || seeded ? [{ id: 'c_chat', title: 'Chat' }] : []
   const advancedPaths = ADVANCED_FIELDS.map(({ path }) => path)
   const advancedObservations: Array<{ kind: string; values: string[] }> = []
   const schema = () => ({ revision: String(revision), fields: [
@@ -111,7 +112,7 @@ function fixture(provider = false, seeded = false, fault = '') {
       resumePending = false; const request = { request_id: 'r_seed', generation: 2, conversation_id: 'c_chat' }
       event('request.started', request); complete(request); return
     }
-    if (mode === 'steer') { operations.push(['steer', running.request_id, value]); return }
+    if (mode === 'steer') { operations.push(['steer', running.request_id, value]); steered = value; return }
     // Codex with no account: the real box keeps the message after checking with the core.
     const setup: any = status().first_run
     if (mode !== 'queue' && !value.startsWith('[hold-') && ['fresh', 'incomplete'].includes(setup.state) && setup.provider === 'codex' && setup.credential_present === false) {
@@ -148,7 +149,12 @@ function fixture(provider = false, seeded = false, fault = '') {
       case 'audit.query': return ok([])
       case 'logs.search': return ok({ entries: [], count: 0 })
       case 'turn_state.list': return ok({ availability: 'available' })
-      case 'conversations.list': return ok({ items: conversations })
+      case 'conversations.list': return ok({ items: [...conversations] })
+      case 'conversations.create': {
+        expect(params.command_id).toBeTruthy()
+        const conversation = { id: 'c_new', title: params.title }; conversations.push(conversation)
+        return ok({ conversation })
+      }
       case 'submission.send': {
         // A direct submission reaches the core even with no provider, and fails visibly.
         const request = { request_id: 'r_' + (++nextId).toString(16), generation: 1, conversation_id: params.conversation_id }
@@ -239,7 +245,10 @@ function fixture(provider = false, seeded = false, fault = '') {
     if (selector === '.message-scroll .msg.notice .body') return missing
     if (selector === '.message-scroll .outcome') return 'The task failed.'
     if (selector === '[data-testid="composer-setup-note"]') return setupNote
-    if (selector === '.message-scroll') return messages.length ? messages.map(m => m.text).join('\n') + ' waiting for Odin' : seeded && title === 'Chat' ? 'Harmless catch-up notice Due: yesterday late by 1 Omitted slots: 1' : 'Ask Odin anything.'
+    if (selector === '.steer-message .steer-text') return steered
+    if (selector === '.steer-message .steer-state') return 'waiting for Odin to read it'
+    if (selector === '.studio') return 'Light palettes Odin selected Design a theme'
+    if (selector === '.message-scroll') return messages.length ? messages.map(m => m.text).join('\n') : seeded && title === 'Chat' ? 'Harmless catch-up notice Due: yesterday late by 1 Omitted slots: 1' : 'Ask Odin anything.'
     if (selector === '.composer .panel-text') return panelText
     if (selector === '.report-body') return reportPage ? 'no rerun' : 'produced once'
     if (selector === '.link-text') return 'Connected'
@@ -290,6 +299,7 @@ function fixture(provider = false, seeded = false, fault = '') {
     if (absent.has(selector)) return 0
     if (selector.endsWith(' .capability-unavailable')) return selector.startsWith('section[aria-label="Computer use"]') ? 1 : 0
     if (selector === '.conv-row') return conversations.length
+    if (selector === '.conv.active') return title ? 1 : 0
     if (selector === '.msg') return seeded ? 2 : messages.length
     // While the box holds a message, nothing new is committed to the transcript.
     if (selector === '.message-scroll .msg.user') return setupNote ? 0 : 1
@@ -337,7 +347,7 @@ function fixture(provider = false, seeded = false, fault = '') {
         if ((selector === 'Status' || selector === 'Usage') && fault !== `inert-${selector.toLowerCase()}-report`) panelText = selector === 'Status' ? '0.1.0.dev1' : '0 measured tokens'
         if (selector === '.composer .panel button') panelText = ''
         if (selector === 'button[title="Settings (Ctrl+,)"]') section ||= 'General'
-        else if (selector.includes('New conversation')) { conversations.push({ id: 'c_new', title: 'New chat' }); title = 'New chat' }
+        else if (selector === 'button.new-conversation') title = ''
         else if (selector === '.composer button[type=submit]') submit()
         else if (selector === '.composer button.danger') { const stopped = running; operations.push(['stop', stopped.request_id]); complete(stopped, 'cancelled'); event('request.cancelled', stopped) }
         else if (selector === '.tool-output button') outputPages++
@@ -378,6 +388,7 @@ function fixture(provider = false, seeded = false, fault = '') {
         ].map(row => ({ querySelector: (selector: string) => ({ textContent: selector === '.settings-row-label' ? row.label : row.value }) })) : []
       }] : []
       if (selector === '.settings-nav-item') return sections.map(label => ({ innerText: label }))
+      if (selector === '.conv-row .conv') return conversations.map(row => ({ textContent: row.title, click: () => { clicks.push(selector); title = row.title } }))
       if (selector === '.settings-body :is(input, select, textarea, output, div)[id^="settings-curated-"]:not([id^="settings-curated-record-"])') {
         const paths = section === 'Advanced settings' ? advancedPaths.filter(path => !(fault === 'missing-advanced-owner' && path === advancedPaths[0])) : []
         advancedObservations.push({ kind: 'owners', values: paths })
